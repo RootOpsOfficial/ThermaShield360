@@ -26,12 +26,28 @@ Scope: branch `fix/real-data-integrity`. Items marked (unverified-live) were typ
 ## Reliability
 Async route rejections are routed to a central error handler (Express 4 would otherwise hang/crash). DataUnavailableError → 503 + Retry-After; bad coordinates → 400.
 
+## Batch 2 (continuation)
+| Area | Problem | Fix |
+|------|---------|-----|
+| Early-warning page + `longRangeEarlyWarning.ts` | Own flat 38.5/40 °C thresholds (+UHI) | Day classification now comes from the shared classifier (`day.heatwaveStatus`); indeterminate days are surfaced, never counted as safe; wording says model-derived |
+| `resolveLocationOrWard` | Locations outside the curated wards borrowed the nearest ward's population/vulnerability/UHI and defaulted to 145000 / 58 / 1.8 | `WardInfo` profile fields are nullable; `profileAvailable` flag; curated wards typed `CuratedWardInfo` |
+| `calculateCompositeRiskScore` | Missing WBGT/UTCI returned score 10 "Low" | Returns `available:false`; missing ward vulnerability gives a documented partial score (hazard + exposure re-normalised /0.7) with `partial:true` |
+| `/api/citizen/heat-risk`, `/api/citizen/my-risk` | Hourly timeline from fixed temperature offsets, fixed peak windows, fixed driver percentages, fixed 5-day trend labels, server-UTC hour, "High Confidence · Verified ground station" | Timeline from the real hourly series, periods derived from it, drivers = the real additive terms of the score, local-hour exposure, honest provenance text |
+| Same routes | Invented capacities (250/500/150), heat-stroke beds (8), fallback place names, "Network Active & Monitored" | Nulls and "not verified" statuses; Google Places data only |
+| `/api/citizen/local-risk-map` | Synthetic neighbouring "sectors" with invented vulnerability/UHI/canopy/pop | Curated wards within 15 km, or only the resolved location |
+| `/api/location/resolve` | `elevationMeters: 560` | null |
+| `MyHeatRiskPage` | Fixed hourly/driver fallbacks, default 'Moderate', "local calibrated baseline" | Unavailable state, no fabricated series |
+| `InteractiveGisMap` | Heat-wave layer coloured by hard-coded ward ids | "Ward-level heat-wave data not available" |
+| `CitizenContext` | Custom-location pseudo-ward (150000 / 58 / 1.8) | Nulls, `profileAvailable:false` |
+
+Tests: 41 offline unit tests (added: composite partial/unavailable, NWS heat-index reference value, WBGT monotonicity, disaster registry sanitizer).
+
 ## Known remaining issues (not fixed)
-- Custom-location pseudo-ward in `CitizenContext.setCustomLocation` uses placeholder population/vulnerability/UHI values (client display).
-- `EarlyWarningHeatwavePage` still uses its own flat 38.5/40 °C thresholds + UHI offset (labelled model-derived, not the classifier).
-- `longRangeEarlyWarning`, human-impact/mortality/hospitalization engines, healthcare/municipal demographics: not audited in depth.
-- `googleWeatherService.ts` is dead code with fabricated defaults (no importers).
-- NASA POWER normals are coarse; no station-based normals.
+- Curated ward data (`geoData.ts`, healthcare dynamic wards in `healthcareWorkspaceService.ts`) are authors' estimates, not verified against census/municipal sources. They are labelled "curated" but their provenance is undocumented. `healthcareWorkspaceService` also generates per-city "dynamic wards" that need review.
+- `/api/citizen/heat-impact`, human-impact / mortality / hospitalization engines, routing engine (`bestTimeToLeave` fixed strings), `multiHorizonLadder` thresholds (38/40 °C), `CitizenHomePage` 38 °C trigger, `healthcareWorkspaceService` 38.5/40.5 °C triggers: not yet reconciled with the shared classifier.
+- Long-range module: `unifiedConfidencePct ... ?? 0` still shows 0 where a confidence is unavailable (type is numeric).
+- `googleWeatherService.ts` dead code with fabricated defaults (no importers).
+- NASA POWER normals are coarse; no station-based normals. Solar input is DNI, not GHI (documented limitation).
 - Security (documented, not changed): CORS wildcard `*.pages.dev`/`*.workers.dev`, public `/api/data/*` diagnostics, Supabase public-read RLS (`USING (true)`) on weather tables, no auth on most API routes.
 - No live verification of any provider (sandbox blocks them). No browser/responsive testing.
-- IMD: official API key is IP-bound; register ONE static IPv4 (dedicated Render outbound IP needs a paid Pro workspace; free-plan shared ranges are not suitable). Render region discrepancy (render.yaml oregon vs reported Singapore) unresolved.
+- IMD: official API key is IP-bound; register ONE static IPv4 (dedicated Render outbound IP needs a paid Pro workspace; shared ranges unsuitable). Render region discrepancy (render.yaml oregon vs reported Singapore) unresolved.

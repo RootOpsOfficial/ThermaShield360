@@ -615,19 +615,36 @@ const clamp100 = (v: number) => Math.min(100, Math.max(0, v));
  */
 export function compositeRiskBreakdown(
   wbgt: number,
-  vulnerabilityIndex: number,
+  vulnerabilityIndex: number | null,
   hourOfDay: number,
-  uhiOffset: number
+  uhiOffset: number | null
 ): {
   exposureFactor: number;
+  /** true when ward vulnerability is unavailable: score uses hazard + exposure only, re-normalised (weights 0.5/0.2 -> /0.7) */
+  partial: boolean;
   components: { key: 'thermal_hazard' | 'uhi_offset' | 'vulnerability' | 'exposure'; points: number }[];
 } {
   const exposureFactor = exposureFactorForHour(hourOfDay);
+  // A missing UHI offset means "no ward adjustment applied" (0), not a guessed offset.
+  const uhi = uhiOffset ?? 0;
   // Base hazard normalized from WBGT (22C = 0, 34C = 100)
   const hazardBase = clamp100(((wbgt - 22) / (34 - 22)) * 100);
-  const hazardWithUhi = clamp100(((wbgt + uhiOffset - 22) / (34 - 22)) * 100);
+  const hazardWithUhi = clamp100(((wbgt + uhi - 22) / (34 - 22)) * 100);
+  if (vulnerabilityIndex === null) {
+    const k = 1 / 0.7;
+    return {
+      exposureFactor,
+      partial: true,
+      components: [
+        { key: 'thermal_hazard', points: hazardBase * 0.5 * k },
+        { key: 'uhi_offset', points: (hazardWithUhi - hazardBase) * 0.5 * k },
+        { key: 'exposure', points: exposureFactor * 100 * 0.2 * k },
+      ],
+    };
+  }
   return {
     exposureFactor,
+    partial: false,
     components: [
       { key: 'thermal_hazard', points: hazardBase * 0.5 },
       { key: 'uhi_offset', points: (hazardWithUhi - hazardBase) * 0.5 },
@@ -643,15 +660,16 @@ export function compositeRiskBreakdown(
 export function calculateCompositeRiskScore(
   wbgt: number | null,
   utci: number | null,
-  vulnerabilityIndex: number,
+  vulnerabilityIndex: number | null,
   hourOfDay: number,
-  uhiOffset: number
-): { score: number; level: RiskLevel } {
+  uhiOffset: number | null
+): { score: number; level: RiskLevel; partial: boolean; available: boolean } {
   if (wbgt === null || utci === null) {
-    return { score: 10, level: 'Low' };
+    // No validated thermal input: there is NO risk assessment (callers must show "not available", not "Low").
+    return { score: 0, level: 'Low', partial: false, available: false };
   }
 
-  const { components } = compositeRiskBreakdown(wbgt, vulnerabilityIndex, hourOfDay, uhiOffset);
+  const { components, partial } = compositeRiskBreakdown(wbgt, vulnerabilityIndex, hourOfDay, uhiOffset);
   const compositeScore = Math.round(components.reduce((a, c) => a + c.points, 0));
 
   const boundedScore = Math.min(100, Math.max(5, compositeScore));
@@ -661,7 +679,7 @@ export function calculateCompositeRiskScore(
   else if (boundedScore >= 55) level = 'High';
   else if (boundedScore >= 35) level = 'Moderate';
 
-  return { score: boundedScore, level };
+  return { score: boundedScore, level, partial, available: true };
 }
 
 /**

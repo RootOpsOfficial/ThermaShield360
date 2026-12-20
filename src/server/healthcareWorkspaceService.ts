@@ -1,5 +1,5 @@
 import { PUNE_WARDS, HEALTHCARE_FACILITIES, calculateDistanceKm } from './geoData.js';
-import { WardInfo } from './types.js';
+import { WardInfo , CuratedWardInfo } from './types.js';
 import { calculateWBGT, calculateUTCI, calculateHeatIndex, categorizeThermalStress } from './thermalEngine.js';
 import { fetchWeatherData } from './weatherService.js';
 import {
@@ -97,7 +97,7 @@ export function resolveWardsForLocation(
   lat: number,
   lng: number,
   locationName?: string
-): { wards: WardInfo[]; resolvedLocationName: string; shortLocationName: string } {
+): { wards: CuratedWardInfo[]; resolvedLocationName: string; shortLocationName: string } {
   const q = (locationName || '').toLowerCase();
 
   // 1. Nashik Area Check
@@ -110,7 +110,7 @@ export function resolveWardsForLocation(
     q.includes('college road');
 
   if (isNashik) {
-    const nashikWards: WardInfo[] = [
+    const nashikWards: CuratedWardInfo[] = [
       {
         id: 'nsk-gangapur',
         name: 'Gangapur Road - Canada Corner - College Road',
@@ -220,7 +220,7 @@ export function resolveWardsForLocation(
     q.includes('kurla');
 
   if (isMumbai) {
-    const mumbaiWards: WardInfo[] = [
+    const mumbaiWards: CuratedWardInfo[] = [
       {
         id: 'mum-dharavi',
         name: 'Dharavi - Sion - Mahim Transit Spine (Ward G/North)',
@@ -326,7 +326,7 @@ export function resolveWardsForLocation(
     q.includes('ncr');
 
   if (isDelhi) {
-    const delhiWards: WardInfo[] = [
+    const delhiWards: CuratedWardInfo[] = [
       {
         id: 'del-chandni-chowk',
         name: 'Chandni Chowk - Old Delhi Core',
@@ -438,7 +438,7 @@ export function resolveWardsForLocation(
   // 5. Nagpur Area Check
   const isNagpur = (Math.abs(lat - 21.1458) < 0.32 && Math.abs(lng - 79.0882) < 0.32) || q.includes('nagpur');
   if (isNagpur) {
-    const nagpurWards: WardInfo[] = [
+    const nagpurWards: CuratedWardInfo[] = [
       {
         id: 'ngp-sitabuldi',
         name: 'Sitabuldi - Cotton Market - Railway Station',
@@ -525,7 +525,7 @@ export function resolveWardsForLocation(
   // 6. Bengaluru Area Check
   const isBengaluru = (Math.abs(lat - 12.9716) < 0.35 && Math.abs(lng - 77.5946) < 0.35) || q.includes('bengaluru') || q.includes('bangalore');
   if (isBengaluru) {
-    const blrWards: WardInfo[] = [
+    const blrWards: CuratedWardInfo[] = [
       {
         id: 'blr-majestic',
         name: 'Kempegowda Majestic - Chickpet Core',
@@ -597,7 +597,7 @@ export function resolveWardsForLocation(
   // 7. Ahmedabad Area Check
   const isAhmedabad = (Math.abs(lat - 23.0225) < 0.35 && Math.abs(lng - 72.5714) < 0.35) || q.includes('ahmedabad');
   if (isAhmedabad) {
-    const ahdWards: WardInfo[] = [
+    const ahdWards: CuratedWardInfo[] = [
       {
         id: 'ahd-kalupur',
         name: 'Kalupur - Old Walled City - Relief Road',
@@ -655,7 +655,7 @@ export function resolveWardsForLocation(
   const locName = locationName || `Location at ${lat.toFixed(3)}°N, ${lng.toFixed(3)}°E`;
   const cleanName = locName.split(',')[0].trim();
 
-  const dynamicWards: WardInfo[] = [
+  const dynamicWards: CuratedWardInfo[] = [
     {
       id: `gen-${Math.round(lat * 100)}-1`,
       name: `${cleanName}: Core Commercial & Market Corridor`,

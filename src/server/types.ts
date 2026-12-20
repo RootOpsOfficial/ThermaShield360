@@ -11,15 +11,27 @@ export interface WardInfo {
   regionType?: 'Maharashtra' | 'National' | 'Local';
   center: [number, number]; // [lat, lng]
   bounds: [number, number][]; // Polygon coordinates
-  population: number;
-  vulnerableCount: number; // Seniors, outdoor workers, children
-  treeCanopyPct: number;
-  builtDensityPct: number;
-  vulnerabilityIndex: number; // 0 - 100
-  uhiOffsetDegC: number;
+  // Ward profile attributes exist only for curated wards (profileAvailable). Otherwise null — never guessed/borrowed.
+  population: number | null;
+  vulnerableCount: number | null; // Seniors, outdoor workers, children
+  treeCanopyPct: number | null;
+  builtDensityPct: number | null;
+  vulnerabilityIndex: number | null; // 0 - 100
+  uhiOffsetDegC: number | null;
   highRiskAreas: string[];
   lowRiskAreas: string[];
+  profileAvailable?: boolean;
 }
+
+/** A ward from the curated ward dataset: all profile attributes are present. */
+export type CuratedWardInfo = WardInfo & {
+  population: number;
+  vulnerableCount: number;
+  treeCanopyPct: number;
+  builtDensityPct: number;
+  vulnerabilityIndex: number;
+  uhiOffsetDegC: number;
+};
 
 export interface WeatherCurrent {
   temp: number;
@@ -388,10 +400,10 @@ export interface CitizenHeatRiskResponse {
     trend: 'increasing' | 'decreasing' | 'peak' | 'steady' | 'lowest';
     note?: string;
   }>;
-  peakRiskPeriod: string;
-  lowestRiskPeriod: string;
-  riskIncreasingTime: string;
-  riskDecreasingTime: string;
+  peakRiskPeriod: string | null;
+  lowestRiskPeriod: string | null;
+  riskIncreasingTime: string | null;
+  riskDecreasingTime: string | null;
   riskDrivers: Array<{
     name: string;
     category: string;
@@ -409,9 +421,9 @@ export interface CitizenHeatRiskResponse {
     riskLevel: RiskLevel;
     currentStatus: string;
     isCurrentWard: boolean;
-    builtDensityPct?: number;
-    treeCanopyPct?: number;
-    uhiOffsetDegC?: number;
+    builtDensityPct?: number | null;
+    treeCanopyPct?: number | null;
+    uhiOffsetDegC?: number | null;
   }>;
   riskExplanation: string;
   dataStatus: DataSourceLabel;
@@ -436,9 +448,10 @@ export interface LocalRiskMapAreaFeature {
     humidity: number;
     wind_speed: number;
     solar_irradiance: number;
-    uhi_offset: number;
-    built_density_pct: number;
-    tree_canopy_pct: number;
+    uhi_offset: number | null;
+    built_density_pct: number | null;
+    tree_canopy_pct: number | null;
+    profile_available?: boolean;
     is_current_area: boolean;
     center: [number, number];
   };
@@ -557,12 +570,14 @@ export interface CitizenMyRiskData {
     points: string[];
   };
   vulnerability: {
-    score: number;
-    level: string;
-    builtDensityPct: number;
-    treeCanopyPct: number;
-    vulnerablePopulation: number;
-    uhiOffsetDegC: number;
+    score: number | null;
+    level: string | null;
+    builtDensityPct: number | null;
+    treeCanopyPct: number | null;
+    vulnerablePopulation: number | null;
+    uhiOffsetDegC: number | null;
+    /** false when no curated ward profile exists for the location */
+    profileAvailable?: boolean;
     explanation: string;
     factors: Array<{
       factor: string;
@@ -574,9 +589,9 @@ export interface CitizenMyRiskData {
   exposure: {
     score: number;
     level: string;
-    peakHours: string;
+    peakHours: string | null;
     solarIrradiance: number;
-    daytimeWindow: string;
+    daytimeWindow: string | null;
     explanation: string;
   };
   riskDrivers: Array<{
@@ -611,16 +626,16 @@ export interface CitizenMyRiskData {
     utci: number;
     trend: string;
   }>;
-  peakRiskPeriod: string;
+  peakRiskPeriod: string | null;
   nearbyProtection: {
-    waterPoints: { count: number; nearestDistanceKm: number; nearestName: string; status: string };
-    coolingCentres: { count: number; nearestDistanceKm: number; nearestName: string; capacityAvailable: number; status: string };
-    shadeAreas: { count: number; nearestDistanceKm: number; nearestName: string; status: string };
-    healthcare: { count: number; nearestDistanceKm: number; nearestName: string; availableHeatBeds: number; status: string };
+    waterPoints: { count: number; nearestDistanceKm: number | null; nearestName: string | null; status: string };
+    coolingCentres: { count: number; nearestDistanceKm: number | null; nearestName: string | null; capacityAvailable: number | null; status: string };
+    shadeAreas: { count: number; nearestDistanceKm: number | null; nearestName: string | null; status: string };
+    healthcare: { count: number; nearestDistanceKm: number | null; nearestName: string | null; availableHeatBeds: number | null; status: string };
     totalFacilitiesCount: number;
     availabilityStatus: string;
     expectedProtectionDemand: 'High' | 'Moderate' | 'Critical';
-    protectionGap: string;
+    protectionGap: string | null;
     nearestPoints: Array<{
       id: string;
       name: string;

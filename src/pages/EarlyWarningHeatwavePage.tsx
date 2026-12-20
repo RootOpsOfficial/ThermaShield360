@@ -237,12 +237,15 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
   // Ward micro-climate offset — the same offset the server applies to the
   // operational heatwave classification, so the panel and the API always agree.
   const uhiOffsetC = location.ward?.uhiOffsetDegC ?? 0;
-  const HEATWAVE_THRESHOLD_C = 38.5;
-  const SEVERE_HEATWAVE_THRESHOLD_C = 40.0;
 
   const adjustedMaxOf = (day: WeatherDailyForecast): number => Math.round((day.tempMax + uhiOffsetC) * 10) / 10;
-  const isHeatwaveDay = (day: WeatherDailyForecast): boolean => adjustedMaxOf(day) >= HEATWAVE_THRESHOLD_C;
-  const isSevereDay = (day: WeatherDailyForecast): boolean => adjustedMaxOf(day) >= SEVERE_HEATWAVE_THRESHOLD_C;
+  // Classification comes from the shared server classifier (IMD numeric criteria on model data, with
+  // climatological normals and region). The page no longer carries its own thresholds. 'Indeterminate'
+  // means the normal/region needed for an official-style classification was unavailable: it is NOT counted.
+  const isHeatwaveDay = (day: WeatherDailyForecast): boolean => day.heatwaveStatus === 'Heatwave' || day.heatwaveStatus === 'Severe Heatwave';
+  const isSevereDay = (day: WeatherDailyForecast): boolean => day.heatwaveStatus === 'Severe Heatwave';
+  const isIndeterminateDay = (day: WeatherDailyForecast): boolean => day.heatwaveStatus === 'Indeterminate';
+  const d1to5Indeterminate = days1to5.filter(isIndeterminateDay).length;
   const peakAdjustedOf = (days: WeatherDailyForecast[]): number | null =>
     days.length > 0 ? Math.round(Math.max(...days.map(adjustedMaxOf)) * 10) / 10 : null;
 
@@ -710,7 +713,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
               {d1to5HeatwaveCount} / {days1to5.length || 0} Days
             </span>
             <span className="text-[10px] text-slate-500 font-medium">
-              Meeting heat-wave threshold (≥{HEATWAVE_THRESHOLD_C}°C UHI-adjusted)
+              Model-derived, IMD criteria{d1to5Indeterminate > 0 ? ` • ${d1to5Indeterminate} day(s) indeterminate (no climate normal)` : ''}
             </span>
           </div>
 

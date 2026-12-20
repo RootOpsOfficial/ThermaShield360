@@ -121,15 +121,18 @@ export const InteractiveGisMap: React.FC<InteractiveGisMapProps> = ({
   };
 
   const getWardColor = (ward: WardInfo): { fill: string; stroke: string; label: string } => {
+    const NO_DATA = { fill: '#F1F5F9', stroke: '#94A3B8', label: 'No ward data' };
+    if (activeLayer !== 'Heatwave Risk' && (ward.vulnerabilityIndex === null || ward.uhiOffsetDegC === null)) return NO_DATA;
+    const vuln = ward.vulnerabilityIndex as number;
     if (activeLayer === 'Overall Heat Risk') {
-      if (ward.vulnerabilityIndex >= 75) return { fill: '#FEE2E2', stroke: '#EF4444', label: 'Extreme' };
-      if (ward.vulnerabilityIndex >= 55) return { fill: '#FFEDD5', stroke: '#F97316', label: 'High' };
-      if (ward.vulnerabilityIndex >= 40) return { fill: '#FEF9C3', stroke: '#EAB308', label: 'Moderate' };
+      if (vuln >= 75) return { fill: '#FEE2E2', stroke: '#EF4444', label: 'Extreme' };
+      if (vuln >= 55) return { fill: '#FFEDD5', stroke: '#F97316', label: 'High' };
+      if (vuln >= 40) return { fill: '#FEF9C3', stroke: '#EAB308', label: 'Moderate' };
       return { fill: '#DCFCE7', stroke: '#22C55E', label: 'Low' };
     }
 
     if (activeLayer === 'Thermal Stress') {
-      const uhi = ward.uhiOffsetDegC;
+      const uhi = ward.uhiOffsetDegC as number;
       if (uhi >= 2.5) return { fill: '#FEE2E2', stroke: '#EF4444', label: 'Extreme Thermal Stress' };
       if (uhi >= 1.6) return { fill: '#FFEDD5', stroke: '#F97316', label: 'High Thermal Stress' };
       if (uhi >= 1.0) return { fill: '#FEF9C3', stroke: '#EAB308', label: 'Moderate Thermal Stress' };
@@ -137,14 +140,14 @@ export const InteractiveGisMap: React.FC<InteractiveGisMapProps> = ({
     }
 
     if (activeLayer === 'Heatwave Risk') {
-      if (ward.id === 'ward-21' || ward.id === 'ward-18') return { fill: '#FEE2E2', stroke: '#DC2626', label: 'Severe Heatwave Alert' };
-      if (ward.id === 'ward-14' || ward.id === 'ward-25') return { fill: '#FFEDD5', stroke: '#EA580C', label: 'Heatwave Warning' };
-      return { fill: '#FEF9C3', stroke: '#CA8A04', label: 'Heat Advisory' };
+      // Previously hard-coded by ward id (fabricated). No ward-level heat-wave source exists; heat-wave status
+      // is assessed per location (see Heatwave pages), not per ward polygon.
+      return { fill: '#F1F5F9', stroke: '#94A3B8', label: 'Ward-level heat-wave data not available' };
     }
 
     if (activeLayer === 'Vulnerability') {
-      if (ward.vulnerabilityIndex >= 75) return { fill: '#FCE7F3', stroke: '#DB2777', label: 'High Urban Vulnerability' };
-      if (ward.vulnerabilityIndex >= 50) return { fill: '#EDE9FE', stroke: '#8B5CF6', label: 'Moderate Vulnerability' };
+      if (vuln >= 75) return { fill: '#FCE7F3', stroke: '#DB2777', label: 'High Urban Vulnerability' };
+      if (vuln >= 50) return { fill: '#EDE9FE', stroke: '#8B5CF6', label: 'Moderate Vulnerability' };
       return { fill: '#E0F2FE', stroke: '#0284C7', label: 'Low Vulnerability' };
     }
 
@@ -364,7 +367,7 @@ export const InteractiveGisMap: React.FC<InteractiveGisMapProps> = ({
                   fontWeight="500"
                   className="pointer-events-none"
                 >
-                  UHI +{ward.uhiOffsetDegC}°C
+                  {ward.uhiOffsetDegC !== null ? `UHI +${ward.uhiOffsetDegC}°C` : 'UHI n/a'}
                 </text>
               </g>
             );

@@ -125,16 +125,18 @@ export const HeatRiskMapPage: React.FC = () => {
             </div>
             <span
               className={`px-3 py-1 rounded-xl text-xs font-extrabold ${
-                selectedWard.vulnerabilityIndex >= 70
+                (selectedWard.vulnerabilityIndex ?? -1) >= 70
                   ? 'bg-red-100 text-red-700'
-                  : selectedWard.vulnerabilityIndex >= 50
+                  : (selectedWard.vulnerabilityIndex ?? -1) >= 50
                   ? 'bg-orange-100 text-orange-700'
                   : 'bg-emerald-100 text-emerald-700'
               }`}
             >
-              {selectedWard.vulnerabilityIndex >= 70
+              {selectedWard.vulnerabilityIndex === null
+                ? 'No ward data'
+                : (selectedWard.vulnerabilityIndex ?? -1) >= 70
                 ? 'High Risk'
-                : selectedWard.vulnerabilityIndex >= 50
+                : (selectedWard.vulnerabilityIndex ?? -1) >= 50
                 ? 'Moderate Risk'
                 : 'Low Risk'}
             </span>
@@ -143,19 +145,19 @@ export const HeatRiskMapPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="p-3 rounded-xl bg-slate-50 border border-black/5">
               <span className="text-[10px] text-slate-400 block font-bold">Tree Canopy</span>
-              <span className="text-base font-extrabold text-emerald-700">{selectedWard.treeCanopyPct}%</span>
+              <span className="text-base font-extrabold text-emerald-700">{selectedWard.treeCanopyPct ?? '—'}{selectedWard.treeCanopyPct !== null ? '%' : ''}</span>
             </div>
             <div className="p-3 rounded-xl bg-slate-50 border border-black/5">
               <span className="text-[10px] text-slate-400 block font-bold">Built Density</span>
-              <span className="text-base font-extrabold text-slate-900">{selectedWard.builtDensityPct}%</span>
+              <span className="text-base font-extrabold text-slate-900">{selectedWard.builtDensityPct ?? '—'}{selectedWard.builtDensityPct !== null ? '%' : ''}</span>
             </div>
             <div className="p-3 rounded-xl bg-slate-50 border border-black/5">
               <span className="text-[10px] text-slate-400 block font-bold">UHI Heat Offset</span>
-              <span className="text-base font-extrabold text-orange-600">+{selectedWard.uhiOffsetDegC}°C</span>
+              <span className="text-base font-extrabold text-orange-600">{selectedWard.uhiOffsetDegC !== null ? `+${selectedWard.uhiOffsetDegC}°C` : '—'}</span>
             </div>
             <div className="p-3 rounded-xl bg-slate-50 border border-black/5">
               <span className="text-[10px] text-slate-400 block font-bold">Vulnerable Population</span>
-              <span className="text-base font-extrabold text-slate-900">{selectedWard.vulnerableCount.toLocaleString()}</span>
+              <span className="text-base font-extrabold text-slate-900">{selectedWard.vulnerableCount?.toLocaleString() ?? '—'}</span>
             </div>
           </div>
         </div>

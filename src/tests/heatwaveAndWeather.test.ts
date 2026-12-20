@@ -382,6 +382,34 @@ async function riskTests() {
   });
 }
 
+async function engineTests() {
+  console.log('\n[thermal engine integrity]');
+  const te = await import('../server/thermalEngine.js');
+  await test('composite score: missing thermal input is NOT a "Low" assessment', () => {
+    const r = te.calculateCompositeRiskScore(null, null, 50, 14, 1);
+    assert.equal(r.available, false);
+  });
+  await test('composite score: missing ward vulnerability gives a partial (re-normalised) score, not a borrowed value', () => {
+    const full = te.calculateCompositeRiskScore(30, 36, 60, 13, 1.5);
+    const part = te.calculateCompositeRiskScore(30, 36, null, 13, null);
+    assert.equal(part.partial, true);
+    assert.equal(full.partial, false);
+    const b = te.compositeRiskBreakdown(30, null, 13, null);
+    assert.ok(!b.components.some((c) => c.key === 'vulnerability'));
+    assert.equal(part.score, Math.min(100, Math.max(5, Math.round(b.components.reduce((a, c) => a + c.points, 0)))));
+  });
+  await test('heat index matches NWS reference (90°F/70% RH ≈ 105.9°F ≈ 41.1°C) within 1°C', () => {
+    const hi = te.calculateHeatIndex(32.2, 70) as unknown as number;
+    assert.ok(Math.abs(hi - 41.1) <= 1.0, `got ${hi}`);
+  });
+  await test('WBGT rises with humidity and with solar load (monotonic sanity)', () => {
+    const a = te.calculateWBGT(34, 30, 300, 2) as number;
+    const b = te.calculateWBGT(34, 70, 300, 2) as number;
+    const c = te.calculateWBGT(34, 30, 800, 2) as number;
+    assert.ok(b > a && c > a);
+  });
+}
+
 async function disasterTests() {
   console.log('\n[disaster registry sanitizer]');
   const { REGIONAL_JURISDICTIONS } = await import('../data/disasterData.js');
@@ -409,6 +437,7 @@ async function disasterTests() {
 
 (async () => {
   try {
+    await engineTests();
     await disasterTests();
     await classifierTests();
     await statusTests();

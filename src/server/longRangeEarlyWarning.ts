@@ -38,9 +38,13 @@ import {
   fetchClimatologyBaseline,
 } from '../services/earlyWarning/climatologyBaseline.js';
 
-/** ThermaShield urban heatwave watch threshold (IMD-aligned, urban UHI adjusted). */
+/**
+ * Reference temperature used ONLY to summarise how heat-prone the climatology is (see seasonal horizon text).
+ * It is NOT used to declare heat waves: day classification comes from the shared IMD-criteria classifier
+ * (heatwaveClassifier.ts), applied in weatherService.ts using region and climatological normals.
+ */
 export const HEATWAVE_THRESHOLD_C = 38.5;
-/** IMD plains severe-heatwave threshold used consistently across ThermaShield. */
+/** Reference for severity banding of climatological normals only (not a declaration). */
 export const SEVERE_HEATWAVE_THRESHOLD_C = 40.0;
 
 const MONTH_LABELS = [
@@ -93,12 +97,6 @@ function shortDate(isoDate: string): string {
   if (parts.length !== 3) return isoDate;
   const monthShort = MONTH_LABELS[parseInt(parts[1], 10) - 1]?.slice(0, 3) ?? parts[1];
   return `${monthShort} ${parts[2]}`;
-}
-
-function classifyAdjustedMax(adjustedMaxC: number): DayClassification {
-  if (adjustedMaxC >= SEVERE_HEATWAVE_THRESHOLD_C) return 'Severe Heatwave';
-  if (adjustedMaxC >= HEATWAVE_THRESHOLD_C) return 'Heatwave';
-  return 'None';
 }
 
 function severityFromAdjustedMax(adjustedMaxC: number | null): 'Extreme' | 'High' | 'Moderate' | 'Low' {
@@ -430,10 +428,13 @@ export async function generateLongRangeEarlyWarning(
       tempMin: day.tempMin,
       feelsLikeMax: day.feelsLikeMax,
       adjustedMax,
-      classification: classifyAdjustedMax(adjustedMax),
+      // Shared classifier result (IMD criteria on model data). 'Indeterminate' is NOT counted as a heat wave.
+      classification:
+        day.heatwaveStatus === 'Severe Heatwave' ? 'Severe Heatwave' : day.heatwaveStatus === 'Heatwave' ? 'Heatwave' : 'None',
     };
   });
 
+  const indeterminateDays = dailyList.filter((d) => d.heatwaveStatus === 'Indeterminate').length;
   const episode = detectFirstEpisode(preparedDays);
   const peakDailyMaxC =
     preparedDays.length > 0 ? round1(Math.max(...preparedDays.map((d) => d.adjustedMax))) : null;
@@ -551,9 +552,9 @@ export async function generateLongRangeEarlyWarning(
     verdict: episode ? 'HEATWAVE IS COMING' : 'NO HEATWAVE COMING',
     statusHeadline:
       episode !== null
-        ? `Heatwave threshold (${HEATWAVE_THRESHOLD_C}°C UHI-adjusted maximum) breached for ${episode.lengthDays} consecutive day(s) from ${shortDate(preparedDays[episode.startIndex].date)}.`
+        ? `Model-derived: IMD heat-wave criteria met for ${episode.lengthDays} consecutive day(s) from ${shortDate(preparedDays[episode.startIndex].date)}. Not an official IMD warning.`
         : forecastDays > 0
-        ? `No day in the live ${forecastDays}-day forecast breaches the ${HEATWAVE_THRESHOLD_C}°C UHI-adjusted heatwave threshold.`
+        ? `No day in the live ${forecastDays}-day forecast meets the IMD heat-wave criteria (model-derived).${indeterminateDays > 0 ? ` ${indeterminateDays} day(s) could not be classified (climate normal unavailable) — not treated as safe.` : ''}`
         : 'No verified operational forecast is available for this location.',
     unifiedConfidencePct: operationalBasis === 'UNAVAILABLE' ? 0 : operationalConfidencePct ?? 0,
     consensusConfidencePct: fusionAgreementPct ?? 0,

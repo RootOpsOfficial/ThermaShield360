@@ -1,4 +1,4 @@
-import { WardInfo, ProtectionPoint, HealthcareFacility } from './types.js';
+import { WardInfo, ProtectionPoint, HealthcareFacility , CuratedWardInfo } from './types.js';
 
 // Haversine formula to compute great-circle distance in kilometers
 export function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -34,7 +34,7 @@ export function pointInPolygon(point: [number, number], vs: [number, number][]):
 // ==============================================================================
 // 1. MAHARASHTRA STATEWIDE WARDS & MUNICIPAL DIVISIONS
 // ==============================================================================
-export const MAHARASHTRA_WARDS: WardInfo[] = [
+export const MAHARASHTRA_WARDS: CuratedWardInfo[] = [
   // --- Pune Municipal Corporation (PMC) ---
   {
     id: 'ward-14',
@@ -779,7 +779,7 @@ export const MAHARASHTRA_WARDS: WardInfo[] = [
 // ==============================================================================
 // 2. NATIONAL CAPITALS & METROPOLITAN WARDS ACROSS INDIA
 // ==============================================================================
-export const NATIONAL_WARDS: WardInfo[] = [
+export const NATIONAL_WARDS: CuratedWardInfo[] = [
   // --- Delhi NCR (National Capital Region) ---
   {
     id: 'ward-del-01',
@@ -1328,20 +1328,20 @@ export const NATIONAL_WARDS: WardInfo[] = [
 // ==============================================================================
 // 3. COMBINED COMPREHENSIVE NATIONAL & MAHARASHTRA DATASET
 // ==============================================================================
-export const ALL_REGIONAL_WARDS: WardInfo[] = [
+export const ALL_REGIONAL_WARDS: CuratedWardInfo[] = [
   ...MAHARASHTRA_WARDS,
   ...NATIONAL_WARDS,
 ];
 
 // Backward compatibility: export PUNE_WARDS representing Pune urban wards
-export const PUNE_WARDS: WardInfo[] = ALL_REGIONAL_WARDS.filter(
+export const PUNE_WARDS: CuratedWardInfo[] = ALL_REGIONAL_WARDS.filter(
   (w) => w.city === 'Pune' || w.name.includes('Pune')
 );
 
 /**
  * Resolve any lat/lng coordinate across India to the nearest or enclosing administrative ward.
  */
-export function resolveWardByCoords(lat: number, lng: number): WardInfo {
+export function resolveWardByCoords(lat: number, lng: number): CuratedWardInfo {
   // 1. Check exact polygon enclosure across regional wards with proximity sanity check
   for (const ward of ALL_REGIONAL_WARDS) {
     const distCenter = calculateDistanceKm(lat, lng, ward.center[0], ward.center[1]);

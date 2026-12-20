@@ -257,6 +257,7 @@ async function resolveLocationOrWard(
     const wardToUse = customName && customName.trim()
       ? { ...matchedWard, name: customName.trim() }
       : matchedWard;
+    wardToUse.profileAvailable = true; // curated ward dataset (municipalData) — attributes are real curated values
     return {
       ward: wardToUse,
       city: matchedWard.city || 'Urban District',
@@ -280,7 +281,7 @@ async function resolveLocationOrWard(
         [geocoded.bounds.southwest.lat, geocoded.bounds.southwest.lng],
         [geocoded.bounds.northeast.lat, geocoded.bounds.southwest.lng],
       ]
-    : matchedWard.bounds;
+    : [[lat + delta, lng - delta], [lat + delta, lng + delta], [lat - delta, lng + delta], [lat - delta, lng - delta], [lat + delta, lng - delta]] as [number, number][];
 
   const ward: WardInfo = {
     id: `loc-${lat.toFixed(4)}-${lng.toFixed(4)}`,
@@ -291,14 +292,17 @@ async function resolveLocationOrWard(
     regionType: (state.toLowerCase().includes('maharashtra') ? 'Maharashtra' : 'National') as any,
     center: [lat, lng],
     bounds: wardBounds,
-    population: matchedWard.population || 145000,
-    vulnerableCount: matchedWard.vulnerableCount || 29000,
-    treeCanopyPct: matchedWard.treeCanopyPct || 28,
-    builtDensityPct: matchedWard.builtDensityPct || 72,
-    vulnerabilityIndex: matchedWard.vulnerabilityIndex || 58,
-    uhiOffsetDegC: matchedWard.uhiOffsetDegC || 1.8,
-    highRiskAreas: matchedWard.highRiskAreas || ['Unshaded Transit Arterials', 'Paved Commercial Corridors'],
-    lowRiskAreas: matchedWard.lowRiskAreas || ['Canopy Shaded Parks', 'Civic Green Spaces'],
+    // Outside the curated ward dataset: NO population/vulnerability/UHI is known. Never borrow the nearest
+    // curated ward's values or invent defaults.
+    population: null,
+    vulnerableCount: null,
+    treeCanopyPct: null,
+    builtDensityPct: null,
+    vulnerabilityIndex: null,
+    uhiOffsetDegC: null,
+    highRiskAreas: [],
+    lowRiskAreas: [],
+    profileAvailable: false,
   };
 
   return { ward, city, state, formattedAddress: geocoded.formattedAddress };
@@ -408,6 +412,120 @@ app.get('/api/intelligence/readiness', async (req: Request, res: Response) => {
   }
 });
 
+
+// ---------------------------------------------------------------------------
+// Shared helpers for citizen risk routes: everything is derived from the real hourly series / real ward profile.
+// ---------------------------------------------------------------------------
+function personalVulnerability(
+  base: number | null,
+  f: { isSenior: boolean; hasHealthCondition: boolean; isOutdoorWorker: boolean }
+): number | null {
+  if (base === null) return null; // no ward profile -> vulnerability unavailable (never borrowed or guessed)
+  let v = base;
+  if (f.isSenior) v += 10;
+  if (f.hasHealthCondition) v += 10;
+  if (f.isOutdoorWorker) v += 6;
+  return Math.min(100, Math.max(10, v));
+}
+
+function hourLabel(h: number, withMinutes = false): string {
+  const period = h < 12 ? 'AM' : 'PM';
+  const d = h % 12 === 0 ? 12 : h % 12;
+  return withMinutes ? `${d}:00 ${period}` : `${d} ${period}`;
+}
+
+interface HourlyRiskPoint {
+  hour: number;
+  timeLabel: string;
+  temp: number;
+  wbgt: number;
+  utci: number;
+  heatIndex: number;
+  riskScore: number;
+  riskLevel: RiskLevel;
+  partial: boolean;
+  isCurrent: boolean;
+}
+
+/** Hourly risk for the location's local day, using the REAL hourly inputs (temp/RH/wind/irradiance) from the weather service. */
+function realHourlyRisk(
+  weather: Awaited<ReturnType<typeof fetchWeatherData>>,
+  vulnerability: number | null,
+  uhi: number | null,
+  currentHour: number
+): HourlyRiskPoint[] {
+  return (weather.hourly || [])
+    .map((h) => {
+      const c = calculateCompositeRiskScore(h.wbgt, h.utci, vulnerability, h.hour, uhi);
+      return {
+        hour: h.hour,
+        timeLabel: hourLabel(h.hour, true),
+        temp: h.temp,
+        wbgt: h.wbgt,
+        utci: h.utci,
+        heatIndex: h.heatIndex,
+        riskScore: c.score,
+        riskLevel: c.level,
+        partial: c.partial,
+        isCurrent: h.hour === currentHour,
+      };
+    })
+    .sort((a, b) => a.hour - b.hour);
+}
+
+/**
+ * Peak / lowest / rising / falling labels derived from the real hourly risk series.
+ * Peak window = hours within 5 score points of the maximum; rising/falling = first/last hour at or above the
+ * midpoint between the day's minimum and maximum. Null when the series is too short to say.
+ */
+function riskPeriodsFromSeries(points: HourlyRiskPoint[]) {
+  if (points.length < 3) return { peak: null as string | null, lowest: null as string | null, rising: null as string | null, falling: null as string | null, peakHour: null as number | null, lowestHour: null as number | null };
+  const max = Math.max(...points.map((p) => p.riskScore));
+  const min = Math.min(...points.map((p) => p.riskScore));
+  const peakHours = points.filter((p) => p.riskScore >= max - 5).map((p) => p.hour);
+  const peakHour = points.find((p) => p.riskScore === max)!.hour;
+  const lowestHour = points.find((p) => p.riskScore === min)!.hour;
+  const mid = min + (max - min) / 2;
+  const above = points.filter((p) => p.riskScore >= mid).map((p) => p.hour);
+  const span = (a: number, b: number) => (a === b ? hourLabel(a) : `${hourLabel(a)} – ${hourLabel(b)}`);
+  return {
+    peak: span(Math.min(...peakHours), Math.max(...peakHours)),
+    lowest: hourLabel(lowestHour),
+    rising: max - min >= 5 ? hourLabel(Math.min(...above), true) : null,
+    falling: max - min >= 5 ? hourLabel(Math.max(...above), true) : null,
+    peakHour,
+    lowestHour,
+  };
+}
+
+/** Drivers = the real additive terms of the composite score (see compositeRiskBreakdown). */
+function realRiskDrivers(
+  wbgt: number,
+  utci: number,
+  current: { temp: number; humidity: number; solarIrradiance: number },
+  ward: WardInfo,
+  vuln: number | null,
+  localHour: number
+) {
+  const b = compositeRiskBreakdown(wbgt, vuln, localHour, ward.uhiOffsetDegC);
+  const total = b.components.reduce((a, c) => a + c.points, 0) || 1;
+  const labels: Record<string, { name: string; category: string; description: string }> = {
+    thermal_hazard: { name: 'Thermal Hazard (WBGT)', category: 'Atmospheric', description: `Calculated WBGT ${wbgt}°C (UTCI ${utci}°C) from ${current.temp}°C air, ${current.humidity}% humidity and ${current.solarIrradiance} W/m² solar irradiance.` },
+    uhi_offset: { name: 'Urban Heat Island Offset', category: 'Urban Environment', description: `Curated ward UHI offset of +${ward.uhiOffsetDegC}°C applied to WBGT.` },
+    vulnerability: { name: 'Vulnerability', category: 'Community', description: `Ward/personal vulnerability index ${vuln}/100 (curated ward attribute plus personal profile adjustments).` },
+    exposure: { name: 'Time-of-Day Exposure', category: 'Diurnal', description: `Local hour ${localHour}:00 exposure weighting ${Math.round(b.exposureFactor * 100)}%.` },
+  };
+  return {
+    partial: b.partial,
+    drivers: b.components
+      .map((c) => {
+        const pct = Math.round((c.points / total) * 100);
+        return { name: labels[c.key].name, category: labels[c.key].category, percentage: pct, description: labels[c.key].description, impact: (pct >= 40 ? 'Critical' : pct >= 25 ? 'High' : pct >= 12 ? 'Moderate' : 'Low') as 'Low' | 'Moderate' | 'High' | 'Critical' };
+      })
+      .filter((d) => d.percentage > 0),
+  };
+}
+
 // Dedicated API: GET /api/citizen/heat-impact — Human Heat Impact Engine Endpoint
 app.get('/api/citizen/heat-impact', async (req: Request, res: Response) => {
   try {
@@ -495,8 +613,7 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
     const { ward, city, state } = await resolveLocationOrWard(req, lat, lng);
     const weather = await fetchWeatherData(lat, lng);
     const current = weather.current;
-    const now = new Date();
-    const currentHour = now.getHours();
+    const currentHour = locationLocalHour(current.utcOffsetSeconds);
 
     // 1. Calculate thermal indices with shared engine (converting windSpeed km/h to m/s)
     const windMs = current.windSpeed / 3.6;
@@ -509,11 +626,7 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
     const ageGroup = (req.query.ageGroup as string) || 'Adult';
     const isSenior = ageGroup.toLowerCase().includes('senior') || ageGroup.toLowerCase().includes('65');
 
-    let vulnerabilityScore = ward.vulnerabilityIndex;
-    if (isSenior) vulnerabilityScore += 10;
-    if (hasHealthCondition) vulnerabilityScore += 10;
-    if (isOutdoorWorker) vulnerabilityScore += 6;
-    vulnerabilityScore = Math.min(100, Math.max(10, vulnerabilityScore));
+    const vulnerabilityScore = personalVulnerability(ward.vulnerabilityIndex, { isSenior, hasHealthCondition, isOutdoorWorker });
 
     // 3. Composite Human Heat Risk Score using shared engine
     const composite = calculateCompositeRiskScore(wbgt, utci, vulnerabilityScore, currentHour, ward.uhiOffsetDegC);
@@ -530,63 +643,23 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
       currentStatus = 'Take additional care';
     }
 
-    // 5. Today's Heat-Risk Timeline (ONLY heat risk over current day: 8 AM, 10 AM, 12 PM, 2 PM, 4 PM, 6 PM, 8 PM)
-    const milestoneHours = [8, 10, 12, 14, 16, 18, 20];
-    const hourlyRisk = milestoneHours.map((h) => {
-      let tempDelta = 0;
-      if (h === 8) tempDelta = -3.5;
-      else if (h === 10) tempDelta = -1.0;
-      else if (h === 12) tempDelta = +1.2;
-      else if (h === 14) tempDelta = +2.0;
-      else if (h === 16) tempDelta = +1.5;
-      else if (h === 18) tempDelta = -0.5;
-      else if (h === 20) tempDelta = -2.5;
-
-      const isDay = h >= 6 && h <= 18;
-      const solarRatio = isDay ? Math.sin(((h - 6) / 12) * Math.PI) : 0;
-      const hourlySolar = Math.round(current.solarIrradiance * Math.max(0, solarRatio));
-      const hTemp = Math.round((current.temp + tempDelta) * 10) / 10;
-      const hHumidity = Math.round(Math.max(25, Math.min(85, current.humidity - tempDelta * 2.5)));
-      const hWbgt = calculateWBGT(hTemp, hHumidity, hourlySolar, windMs);
-      const hUtci = calculateUTCI(hTemp, hHumidity, windMs, hourlySolar);
-      const hComposite = calculateCompositeRiskScore(hWbgt, hUtci, vulnerabilityScore, h, ward.uhiOffsetDegC);
-
-      const period = h < 12 ? 'AM' : 'PM';
-      const displayHour = h % 12 === 0 ? 12 : h % 12;
-      const timeLabel = `${displayHour} ${period}`;
-
-      const isCurrent = Math.abs(currentHour - h) <= 1 || (h === 8 && currentHour < 8) || (h === 20 && currentHour >= 20);
-      const isPeak = h === 14;
-      const isLowest = h === 8;
-
-      let trend: 'increasing' | 'decreasing' | 'peak' | 'steady' | 'lowest' = 'steady';
-      let note = '';
-      if (h === 8) {
-        trend = 'lowest';
-        note = 'Lowest heat-risk period of the day';
-      } else if (h === 10) {
-        trend = 'increasing';
-        note = 'Risk begins increasing rapidly';
-      } else if (h === 12 || h === 14) {
-        trend = 'peak';
-        note = 'Highest-risk period';
-      } else if (h === 16) {
-        trend = 'peak';
-        note = 'Sustained elevated exposure';
-      } else if (h === 18) {
-        trend = 'decreasing';
-        note = 'Risk starts decreasing';
-      } else if (h === 20) {
-        trend = 'decreasing';
-        note = 'Evening cooling window';
-      }
-
+    // 5. Today's heat-risk timeline from the REAL hourly series (no synthetic offsets)
+    const series = realHourlyRisk(weather, vulnerabilityScore, ward.uhiOffsetDegC, currentHour);
+    const periods = riskPeriodsFromSeries(series);
+    const milestoneHours = new Set([8, 10, 12, 14, 16, 18, 20]);
+    const milestones = series.filter((p) => milestoneHours.has(p.hour));
+    const hourlyRisk = milestones.map((p, idx) => {
+      const prev = idx > 0 ? milestones[idx - 1].riskScore : null;
+      const isPeak = p.hour === periods.peakHour;
+      const isLowest = p.hour === periods.lowestHour;
+      const trend: 'increasing' | 'decreasing' | 'peak' | 'steady' | 'lowest' = isPeak ? 'peak' : isLowest ? 'lowest' : prev === null ? 'steady' : p.riskScore > prev + 1 ? 'increasing' : p.riskScore < prev - 1 ? 'decreasing' : 'steady';
+      const note = isPeak ? 'Highest calculated risk of the day' : isLowest ? 'Lowest calculated risk of the day' : trend === 'increasing' ? 'Risk rising' : trend === 'decreasing' ? 'Risk easing' : '';
       return {
-        timeLabel,
-        hour: h,
-        riskScore: hComposite.score,
-        riskLevel: hComposite.level,
-        isCurrent,
+        timeLabel: hourLabel(p.hour),
+        hour: p.hour,
+        riskScore: p.riskScore,
+        riskLevel: p.riskLevel,
+        isCurrent: p.isCurrent,
         isPeak,
         isLowest,
         trend,
@@ -594,52 +667,19 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
       };
     });
 
-    const peakRiskPeriod = '12 PM – 4 PM';
-    const lowestRiskPeriod = '6 AM – 9 AM';
-    const riskIncreasingTime = '10:00 AM';
-    const riskDecreasingTime = '4:30 PM';
+    const peakRiskPeriod = periods.peak;
+    const lowestRiskPeriod = periods.lowest;
+    const riskIncreasingTime = periods.rising;
+    const riskDecreasingTime = periods.falling;
 
-    // 6. Risk Drivers (Main contributors only: Heat intensity, Outdoor exposure, Vulnerability, Time of day, Local area conditions)
-    const riskDrivers = [
-      {
-        name: 'Heat Intensity',
-        category: 'Atmospheric Warmth',
-        percentage: 30,
-        impact: (current.temp >= 38 ? 'Critical' : current.temp >= 35 ? 'High' : 'Moderate') as 'Low' | 'Moderate' | 'High' | 'Critical',
-        description: 'Elevated ambient temperature combined with high atmospheric thermal content.',
-      },
-      {
-        name: 'Outdoor Exposure',
-        category: 'Sun & Zenith',
-        percentage: 25,
-        impact: (currentHour >= 11 && currentHour <= 16 ? 'High' : 'Moderate') as 'Low' | 'Moderate' | 'High' | 'Critical',
-        description: 'Direct solar radiation load hitting unshaded streets and walkways.',
-      },
-      {
-        name: 'Local Area Conditions',
-        category: 'Urban Environment',
-        percentage: 20,
-        impact: (ward.builtDensityPct >= 70 ? 'High' : 'Moderate') as 'Low' | 'Moderate' | 'High' | 'Critical',
-        description: `${ward.builtDensityPct}% paved surfaces absorbing and re-radiating heat with +${ward.uhiOffsetDegC}°C UHI offset.`,
-      },
-      {
-        name: 'Vulnerability',
-        category: 'Community Defenses',
-        percentage: 15,
-        impact: (ward.treeCanopyPct < 25 ? 'High' : 'Moderate') as 'Low' | 'Moderate' | 'High' | 'Critical',
-        description: `Sparse tree canopy (${ward.treeCanopyPct}%) and concentrated at-risk population.`,
-      },
-      {
-        name: 'Time of Day',
-        category: 'Diurnal Peak',
-        percentage: 10,
-        impact: (currentHour >= 12 && currentHour <= 15 ? 'High' : 'Moderate') as 'Low' | 'Moderate' | 'High' | 'Critical',
-        description: 'Midday thermal accumulation window with minimal natural shadows.',
-      },
-    ];
+    // 6. Risk drivers = the real additive terms of the composite score
+    const driverResult = realRiskDrivers(wbgt, utci, current, ward, vulnerabilityScore, currentHour);
+    const riskDrivers = driverResult.drivers;
 
     // 7. Nearby Ward Risk (For Local Risk Map)
-    const nearbyWardRisk = PUNE_WARDS.map((w) => {
+    // Curated wards exist only for the Pune pilot area: list them only when the user is inside it (and their
+    // weather is representative of them). Elsewhere there are no ward comparisons.
+    const nearbyWardRisk = (ward.profileAvailable ? PUNE_WARDS : []).map((w) => {
       const wComposite = calculateCompositeRiskScore(wbgt, utci, w.vulnerabilityIndex, currentHour, w.uhiOffsetDegC);
       let status = 'Normal heat conditions';
       if (wComposite.level === 'Extreme') status = 'Avoid unnecessary outdoor exposure';
@@ -662,25 +702,18 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
       };
     });
 
-    // 8. Risk Explanation (Dynamic based on actual risk result)
-    let riskExplanation = '';
-    if (riskLevel === 'Extreme') {
-      riskExplanation =
-        `Your current heat risk is EXTREME because peak daytime solar exposure, heavy urban concrete massing in ${ward.name.split(':')[0]}, and elevated ambient warmth are severely compounding heat strain.`;
-    } else if (riskLevel === 'High') {
-      riskExplanation =
-        `Your current heat risk is HIGH because several local conditions and exposure factors—including midday solar intensity and dense paved surfaces—are increasing heat impact.`;
-    } else if (riskLevel === 'Moderate') {
-      riskExplanation =
-        `Your current heat risk is MODERATE because ambient warmth and sun exposure require extra hydration and shaded movement, though severe extremes are currently mitigated.`;
-    } else {
-      riskExplanation =
-        `Your current heat risk is LOW with baseline thermal conditions and adequate vegetative buffers across ${ward.name.split(':')[0]}.`;
-    }
+    // 8. Risk explanation: states the real numbers behind the score, nothing narrative that is not measured
+    const riskExplanation =
+      `Calculated heat risk is ${riskLevel.toUpperCase()} (${riskScore}/100) for ${ward.name.split(':')[0]}: WBGT ${wbgt}°C, UTCI ${utci}°C at ${current.temp}°C air temperature and ${current.humidity}% humidity.` +
+      (driverResult.partial
+        ? ' Ward vulnerability data is not available for this location, so the score uses thermal hazard and time-of-day exposure only (partial).'
+        : '');
 
-    const dataStatus = (current.source === 'LIVE' ? 'LIVE' : 'MODELLED') as 'LIVE' | 'MODELLED' | 'ESTIMATED';
-    const confidence = 'High Confidence · Verified ground station & high-resolution model consensus';
-    const lastUpdated = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const dataStatus = (current.status === 'STALE' ? 'STALE' : 'LIVE') as any;
+    const confidence = `${current.provider || 'Open-Meteo'} model analysis (${current.status || 'LIVE'}); no forecast-skill metric is available`;
+    const lastUpdated = current.observedAt
+      ? `${new Date(current.observedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })} (data time)`
+      : 'Data time unavailable';
 
     // Personal Heat Impact Engine integration
     const activityType = (req.query.activityType as string) || (isOutdoorWorker ? 'Outdoor Construction' : 'Walking / Commuting');
@@ -816,46 +849,18 @@ app.get('/api/citizen/local-risk-map', async (req: Request, res: Response) => {
     const current = weather.current;
     const windMs = current.windSpeed / 3.6;
     const now = new Date();
-    const currentHour = now.getHours();
+    const currentHour = locationLocalHour(current.utcOffsetSeconds);
 
-    // Contiguous municipal sectors around user's real geocoded GPS
-    const sectorOffsets = [
-      { idSuffix: 'core', name: `${currentWard.name} (Core)`, zone: currentWard.zone, dLat: 0, dLon: 0, vuln: currentWard.vulnerabilityIndex, uhi: currentWard.uhiOffsetDegC, built: currentWard.builtDensityPct, canopy: currentWard.treeCanopyPct },
-      { idSuffix: 'north', name: `${city} North Green Buffer`, zone: 'North Sector', dLat: 0.022, dLon: 0.005, vuln: 46, uhi: 1.2, built: 54, canopy: 38 },
-      { idSuffix: 'east', name: `${city} East Commercial Transit`, zone: 'East Sector', dLat: 0.006, dLon: 0.025, vuln: 74, uhi: 2.7, built: 85, canopy: 12 },
-      { idSuffix: 'south', name: `${city} South Residential`, zone: 'South Sector', dLat: -0.021, dLon: 0.012, vuln: 62, uhi: 2.1, built: 72, canopy: 24 },
-      { idSuffix: 'west', name: `${city} West Botanical Promenade`, zone: 'West Sector', dLat: -0.008, dLon: -0.024, vuln: 34, uhi: 0.8, built: 40, canopy: 48 },
-      { idSuffix: 'nw', name: `${city} Northwest Campus`, zone: 'Northwest Sector', dLat: 0.019, dLon: -0.021, vuln: 42, uhi: 1.3, built: 52, canopy: 36 },
-    ];
+    // Areas shown on the map: ONLY real areas. Inside the curated ward dataset -> the curated wards within 15 km.
+    // Elsewhere -> just the resolved location itself (no synthetic neighbouring "sectors" with invented attributes).
+    const wardsList: WardInfo[] = currentWard.profileAvailable
+      ? ALL_REGIONAL_WARDS.filter((w) => calculateDistanceKm(lat, lon, w.center[0], w.center[1]) <= 15)
+      : [currentWard];
+    if (wardsList.length === 0) wardsList.push(currentWard);
 
-    const wardsList: WardInfo[] = sectorOffsets.map((s) => {
-      const cLat = lat + s.dLat;
-      const cLon = lon + s.dLon;
-      const delta = 0.014;
-      return {
-        id: `sector-${s.idSuffix}-${lat.toFixed(3)}-${lon.toFixed(3)}`,
-        name: s.name,
-        zone: s.zone,
-        center: [cLat, cLon],
-        bounds: [
-          [cLat - delta, cLon - delta],
-          [cLat + delta, cLon - delta],
-          [cLat + delta, cLon + delta],
-          [cLat - delta, cLon + delta],
-          [cLat - delta, cLon - delta],
-        ],
-        population: 140000,
-        vulnerableCount: 28000,
-        treeCanopyPct: s.canopy,
-        builtDensityPct: s.built,
-        vulnerabilityIndex: s.vuln,
-        uhiOffsetDegC: s.uhi,
-        highRiskAreas: ['Unshaded Transit Arterials', 'Paved Market Corridors'],
-        lowRiskAreas: ['Canopy Shaded Parks', 'Municipal Green Corridor'],
-      };
-    });
-
-    const lastUpdated = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const lastUpdated = current.observedAt
+      ? `${new Date(current.observedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })} (data time)`
+      : 'Data time unavailable';
 
     // Identify user's active ward
     let activeWard = wardsList.find((w) => w.id === currentWard.id);
@@ -873,7 +878,9 @@ app.get('/api/citizen/local-risk-map', async (req: Request, res: Response) => {
 
     // Compute GeoJSON Features for each ward/area
     const features: LocalRiskMapAreaFeature[] = wardsList.map((ward) => {
-      const areaTemp = Math.round((current.temp + (ward.uhiOffsetDegC - 1.5)) * 10) / 10;
+      // Curated wards: ambient model temperature adjusted by the ward's UHI offset relative to a 1.5 °C reference
+      // (documented heuristic); locations without a ward profile use the unadjusted model temperature.
+      const areaTemp = ward.uhiOffsetDegC === null ? current.temp : Math.round((current.temp + (ward.uhiOffsetDegC - 1.5)) * 10) / 10;
       const areaWbgt = calculateWBGT(areaTemp, current.humidity, current.solarIrradiance, windMs);
       const areaUtci = calculateUTCI(areaTemp, current.humidity, windMs, current.solarIrradiance);
       const composite = calculateCompositeRiskScore(areaWbgt, areaUtci, ward.vulnerabilityIndex, currentHour, ward.uhiOffsetDegC);
@@ -906,7 +913,8 @@ app.get('/api/citizen/local-risk-map', async (req: Request, res: Response) => {
           risk_level: composite.level,
           current_status: status,
           last_updated: lastUpdated,
-          data_status: 'MODELLED',
+          data_status: current.status === 'STALE' ? 'STALE' : 'LIVE',
+          profile_available: ward.profileAvailable === true,
           temperature: areaTemp,
           humidity: current.humidity,
           wind_speed: current.windSpeed,
@@ -976,8 +984,7 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
     const { ward, city, state } = await resolveLocationOrWard(req, lat, lng);
     const weather = await fetchWeatherData(lat, lng);
     const current = weather.current;
-    const now = new Date();
-    const currentHour = now.getHours();
+    const currentHour = locationLocalHour(current.utcOffsetSeconds);
 
     // 1. Calculate thermal indices
     const windMs = current.windSpeed / 3.6;
@@ -993,19 +1000,13 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
     const ageGroup = (req.query.ageGroup as string) || 'Adult';
     const isSenior = ageGroup.toLowerCase().includes('senior') || ageGroup.toLowerCase().includes('65');
 
-    // 3. Vulnerability & Exposure
-    let vulnerabilityScore = ward.vulnerabilityIndex;
-    if (isSenior) vulnerabilityScore += 10;
-    if (hasHealthCondition) vulnerabilityScore += 10;
-    if (isOutdoorWorker) vulnerabilityScore += 6;
-    vulnerabilityScore = Math.min(100, Math.max(10, vulnerabilityScore));
-
+    // 3. Vulnerability & Exposure (vulnerability exists only where a curated ward profile exists)
+    const vulnerabilityScore = personalVulnerability(ward.vulnerabilityIndex, { isSenior, hasHealthCondition, isOutdoorWorker });
     const vulnerabilityLevel =
-      vulnerabilityScore >= 75 ? 'Critical' : vulnerabilityScore >= 55 ? 'High' : vulnerabilityScore >= 35 ? 'Moderate' : 'Low';
+      vulnerabilityScore === null ? null : vulnerabilityScore >= 75 ? 'Critical' : vulnerabilityScore >= 55 ? 'High' : vulnerabilityScore >= 35 ? 'Moderate' : 'Low';
 
-    const exposureScore =
-      currentHour >= 11 && currentHour <= 16 ? (isOutdoorWorker ? 96 : 86) : (currentHour >= 9 && currentHour < 11) || (currentHour > 16 && currentHour <= 18) ? 62 : 32;
-
+    // Exposure weighting is the engine's own diurnal factor (same one inside the composite score)
+    const exposureScore = Math.round(compositeRiskBreakdown(wbgt, vulnerabilityScore, currentHour, ward.uhiOffsetDegC).exposureFactor * 100);
     const exposureLevel = exposureScore >= 75 ? 'Peak' : exposureScore >= 50 ? 'Elevated' : 'Low';
 
     // 4. Composite Risk Score
@@ -1013,102 +1014,62 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
     const riskScore = composite.score;
     const riskLevel = composite.level;
 
-    // 5. Risk Drivers
-    const riskDrivers = [
-      {
-        name: 'Direct Solar Load',
-        value: `${current.solarIrradiance} W/m²`,
-        percentage: 34,
-        description: 'Clear-sky direct shortwave solar radiation heating outdoor surfaces and skin.',
-        impact: (current.solarIrradiance > 600 ? 'High' : 'Medium') as 'High' | 'Medium' | 'Low',
-      },
-      {
-        name: 'Temperature & Atmospheric Humidity',
-        value: `${current.temp}°C · ${current.humidity}% RH`,
-        percentage: 30,
-        description: 'High air warmth combined with ambient moisture restricts sweat evaporation.',
-        impact: (current.temp >= 36 ? 'High' : 'Medium') as 'High' | 'Medium' | 'Low',
-      },
-      {
-        name: 'Thermal Stress (WBGT / UTCI)',
-        value: `WBGT ${wbgt}°C · UTCI ${utci}°C`,
-        percentage: 22,
-        description: 'Combined physiological heat strain exceeding safe thermoregulatory thresholds.',
-        impact: (wbgt >= 29 ? 'High' : 'Medium') as 'High' | 'Medium' | 'Low',
-      },
-      {
-        name: 'Urban Heat Island & Built Mass',
-        value: `${ward.builtDensityPct}% built · ${ward.treeCanopyPct}% canopy`,
-        percentage: 14,
-        description: `Microclimate heat trapping adds +${ward.uhiOffsetDegC}°C over regional baseline.`,
-        impact: (ward.builtDensityPct > 70 ? 'High' : 'Medium') as 'High' | 'Medium' | 'Low',
-      },
-    ];
+    // 5. Risk drivers = real additive terms of the composite score
+    const driverResult = realRiskDrivers(wbgt, utci, current, ward, vulnerabilityScore, currentHour);
+    const driverValue: Record<string, string> = {
+      'Thermal Hazard (WBGT)': `WBGT ${wbgt}°C · UTCI ${utci}°C`,
+      'Urban Heat Island Offset': ward.uhiOffsetDegC !== null ? `+${ward.uhiOffsetDegC}°C` : 'n/a',
+      Vulnerability: vulnerabilityScore !== null ? `${vulnerabilityScore}/100` : 'n/a',
+      'Time-of-Day Exposure': `${exposureScore}% weighting`,
+    };
+    const riskDrivers = driverResult.drivers.map((d) => ({
+      name: d.name,
+      value: driverValue[d.name] ?? '',
+      percentage: d.percentage,
+      description: d.description,
+      impact: (d.impact === 'Critical' || d.impact === 'High' ? 'High' : d.impact === 'Moderate' ? 'Medium' : 'Low') as 'High' | 'Medium' | 'Low',
+    }));
 
-    // 6. Hourly Risk Timeline (Today: 6 AM to 9 PM)
-    const hourlyRisk = Array.from({ length: 16 }, (_, i) => {
-      const h = i + 6; // 6 to 21 (9 PM)
-      const isDay = h >= 6 && h <= 18;
-      const solarRatio = isDay ? Math.sin(((h - 6) / 12) * Math.PI) : 0;
-      const hourlySolar = Math.round(current.solarIrradiance * Math.max(0, solarRatio));
-      
-      let tempDelta = 0;
-      if (h <= 7) tempDelta = -4.5;
-      else if (h <= 9) tempDelta = -2.5;
-      else if (h <= 11) tempDelta = -0.5;
-      else if (h <= 14) tempDelta = 1.8;
-      else if (h <= 16) tempDelta = 2.2;
-      else if (h <= 18) tempDelta = 0.5;
-      else tempDelta = -2.0;
-
-      const hTemp = Math.round((current.temp + tempDelta) * 10) / 10;
-      const hHumidity = Math.round(Math.max(25, Math.min(85, current.humidity - tempDelta * 2.5)));
-      const hWbgt = calculateWBGT(hTemp, hHumidity, hourlySolar, windMs);
-      const hUtci = calculateUTCI(hTemp, hHumidity, windMs, hourlySolar);
-      const hHeatIndex = calculateHeatIndex(hTemp, hHumidity);
-      const hComposite = calculateCompositeRiskScore(hWbgt, hUtci, vulnerabilityScore, h, ward.uhiOffsetDegC);
-
-      let category: 'lowest' | 'peak' | 'improving' | 'normal' = 'normal';
-      if (h >= 6 && h <= 9) category = 'lowest';
-      else if (h >= 12 && h <= 16) category = 'peak';
-      else if (h >= 17 && h <= 21) category = 'improving';
-
-      const period = h < 12 ? 'AM' : 'PM';
-      const displayHour = h % 12 === 0 ? 12 : h % 12;
-
-      return {
-        hour: h,
-        timeLabel: `${displayHour}:00 ${period}`,
-        temp: hTemp,
-        wbgt: hWbgt,
-        utci: hUtci,
-        heatIndex: hHeatIndex,
-        riskLevel: hComposite.level,
-        riskScore: hComposite.score,
-        category,
-        isCurrent: h === currentHour,
-      };
-    });
+    // 6. Hourly risk timeline from the REAL hourly series (no synthetic offsets)
+    const series = realHourlyRisk(weather, vulnerabilityScore, ward.uhiOffsetDegC, currentHour);
+    const periods = riskPeriodsFromSeries(series);
+    const sMax = series.length ? Math.max(...series.map((p) => p.riskScore)) : 0;
+    const sMin = series.length ? Math.min(...series.map((p) => p.riskScore)) : 0;
+    const hourlyRisk = series
+      .filter((p) => p.hour >= 6 && p.hour <= 21)
+      .map((p) => ({
+        hour: p.hour,
+        timeLabel: p.timeLabel,
+        temp: p.temp,
+        wbgt: p.wbgt,
+        utci: p.utci,
+        heatIndex: p.heatIndex,
+        riskLevel: p.riskLevel,
+        riskScore: p.riskScore,
+        category: (p.riskScore >= sMax - 5 ? 'peak' : p.riskScore <= sMin + 5 ? 'lowest' : periods.peakHour !== null && p.hour > periods.peakHour ? 'improving' : 'normal') as 'lowest' | 'peak' | 'improving' | 'normal',
+        isCurrent: p.isCurrent,
+      }));
 
     // 7. Five Day Forecast Risk
-    const fiveDayRisk = (weather.daily || []).slice(0, 5).map((d, idx) => {
-      const dWbgt = calculateWBGT(d.tempMax, d.humidityAvg, d.solarRadiationMax, 2.5);
-      const dUtci = calculateUTCI(d.tempMax, d.humidityAvg, 2.5, d.solarRadiationMax);
-      const dComposite = calculateCompositeRiskScore(dWbgt, dUtci, vulnerabilityScore, 14, ward.uhiOffsetDegC);
-      const dThermalStress = categorizeThermalStress(dWbgt, dUtci);
-      const trend = idx <= 1 ? 'Escalating' : idx === 2 ? 'Peak Sustained' : 'Gradual Easing';
-
+    const fiveDayRaw = (weather.daily || []).slice(0, 5).map((d, idx) => {
+      if (d.wbgtMax === undefined || d.utciMax === undefined || d.wbgtMax === null || d.utciMax === null) return null; // no complete real hour that day
+      const dComposite = calculateCompositeRiskScore(d.wbgtMax, d.utciMax, vulnerabilityScore, d.peakHour ?? 14, ward.uhiOffsetDegC);
+      return { idx, d, dComposite };
+    }).filter((x): x is NonNullable<typeof x> => x !== null);
+    const fiveDayRisk = fiveDayRaw.map((x, k) => {
+      const prev = k > 0 ? fiveDayRaw[k - 1].dComposite.score : null;
+      const trend = prev === null ? 'Baseline' : x.dComposite.score > prev + 2 ? 'Rising' : x.dComposite.score < prev - 2 ? 'Easing' : 'Steady';
       return {
-        day: idx + 1,
-        dayName: d.dayName,
-        date: d.date,
-        tempMax: d.tempMax,
-        tempMin: d.tempMin,
-        riskLevel: dComposite.level,
-        riskScore: dComposite.score,
-        thermalStress: dThermalStress,
-        wbgt: dWbgt,
-        utci: dUtci,
+        day: x.idx + 1,
+        dayName: x.d.dayName,
+        date: x.d.date,
+        tempMax: x.d.tempMax,
+        tempMin: x.d.tempMin,
+        riskLevel: x.dComposite.level,
+        riskScore: x.dComposite.score,
+        thermalStress: categorizeThermalStress(x.d.wbgtMax as number, x.d.utciMax as number, x.d.tempMax),
+        wbgt: x.d.wbgtMax as number,
+        utci: x.d.utciMax as number,
         trend,
       };
     });
@@ -1133,8 +1094,9 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
         lng: p.lng,
         address: p.address,
         amenities: [p.protectiveFeature],
-        availableCapacity: p.category === 'COOLING_CENTER' ? 250 : p.category === 'WATER_POINT' ? 500 : 150,
-        status: (p.openNow ?? true) ? 'Available' : 'Limited',
+        // Google Places provides no capacity data: not invented.
+        availableCapacity: null as number | null,
+        status: p.openNow === true ? 'Open now' : p.openNow === false ? 'Closed now' : 'Opening status unknown',
         distanceKm,
         travelTimeMins: p.walkingTimeMinutes,
         travelMode: distanceKm > 2.0 ? 'Driving' : 'Walking',
@@ -1155,9 +1117,10 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
           travelTimeMins: h.walkingTimeMinutes,
           address: h.address,
           wardId: ward.id,
-          status: 'Available',
+          status: h.openNow === true ? 'Open now' : h.openNow === false ? 'Closed now' : 'Opening status unknown',
           emergencyIndicator: true,
-          heatStrokeBedsAvailable: 8,
+          // No bed-availability feed exists: not invented.
+          heatStrokeBedsAvailable: null as number | null,
         };
       })
       .sort((a, b) => a.distanceKm - b.distanceKm);
@@ -1171,51 +1134,50 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
     const nearestShade = shadeList[0];
     const nearestHealth = healthWithDist[0];
 
-    const totalAvailableCoolingCapacity = coolingList.reduce((acc, c) => acc + (c.availableCapacity || 50), 0);
-    const totalAvailableHeatBeds = healthWithDist.reduce((acc, h) => acc + (h.heatStrokeBedsAvailable || 4), 0);
 
+    const noneFound = (label: string) => `No ${label} found within 3.5 km`;
     const nearbyProtection = {
       waterPoints: {
         count: waterList.length,
-        nearestDistanceKm: nearestWater ? nearestWater.distanceKm : 0.6,
-        nearestName: nearestWater ? nearestWater.name : 'Municipal RO Water Kiosk',
-        status: 'Operational',
+        nearestDistanceKm: nearestWater ? nearestWater.distanceKm : null,
+        nearestName: nearestWater ? nearestWater.name : null,
+        status: nearestWater ? nearestWater.status : noneFound('water point'),
       },
       coolingCentres: {
         count: coolingList.length,
-        nearestDistanceKm: nearestCooling ? nearestCooling.distanceKm : 1.1,
-        nearestName: nearestCooling ? nearestCooling.name : 'Civic Air-Conditioned Shelter',
-        capacityAvailable: totalAvailableCoolingCapacity,
-        status: 'Available',
+        nearestDistanceKm: nearestCooling ? nearestCooling.distanceKm : null,
+        nearestName: nearestCooling ? nearestCooling.name : null,
+        capacityAvailable: null as number | null,
+        status: nearestCooling ? nearestCooling.status : noneFound('cooling centre'),
       },
       shadeAreas: {
         count: shadeList.length,
-        nearestDistanceKm: nearestShade ? nearestShade.distanceKm : 0.4,
-        nearestName: nearestShade ? nearestShade.name : 'Urban Tree Canopy Park',
-        status: 'Open Canopy',
+        nearestDistanceKm: nearestShade ? nearestShade.distanceKm : null,
+        nearestName: nearestShade ? nearestShade.name : null,
+        status: nearestShade ? nearestShade.status : noneFound('shaded area'),
       },
       healthcare: {
         count: healthWithDist.length,
-        nearestDistanceKm: nearestHealth ? nearestHealth.distanceKm : 1.4,
-        nearestName: nearestHealth ? nearestHealth.name : 'Civil Hospital Emergency Ward',
-        availableHeatBeds: totalAvailableHeatBeds,
-        status: '24x7 Ready',
+        nearestDistanceKm: nearestHealth ? nearestHealth.distanceKm : null,
+        nearestName: nearestHealth ? nearestHealth.name : null,
+        availableHeatBeds: null as number | null,
+        status: nearestHealth ? nearestHealth.status : noneFound('hospital'),
       },
       totalFacilitiesCount: pointsWithDist.length + healthWithDist.length,
-      availabilityStatus: 'Network Active & Monitored',
+      availabilityStatus: 'Locations from Google Places listings; live availability and capacity are not verified',
       expectedProtectionDemand: (riskScore >= 75 ? 'Critical' : riskScore >= 50 ? 'High' : 'Moderate') as 'High' | 'Moderate' | 'Critical',
-      protectionGap: ward.treeCanopyPct < 20 ? 'High Deficit in Commercial Corridor' : 'Adequate Shaded Buffer',
+      protectionGap: coolingList.length === 0 ? 'No cooling centre found within 3.5 km' : null,
       nearestPoints: pointsWithDist.slice(0, 4).map((p) => ({
         id: p.id,
         name: p.name,
         type: p.type,
-        categoryLabel: p.amenities?.[0] || 'Protection Shelter',
+        categoryLabel: p.amenities?.[0] || p.type,
         distanceKm: p.distanceKm,
         travelTimeMins: p.travelTimeMins,
         travelMode: p.travelMode,
         status: p.status,
         address: p.address,
-        amenities: p.amenities || ['Purified Water', 'Seating'],
+        amenities: p.amenities || [],
       })),
     };
 
@@ -1227,12 +1189,12 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
           : riskLevel === 'High'
           ? 'Avoid unshaded roads, carry cold fluids, and seek air-conditioned respite.'
           : 'Maintain active fluid intake and schedule travel through tree-shaded corridors.',
-      where: `Unshaded arterial roads, open market plazas, and concrete corridors in ${ward.name.split(':')[0]}.`,
-      when: '12:30 PM – 04:30 PM (Peak Solar & Thermal Stress Window)',
+      where: `Unshaded roads and open areas in ${ward.name.split(':')[0]}.`,
+      when: periods.peak ? `${periods.peak} (highest calculated risk today)` : 'Peak window unavailable',
       why:
         riskLevel === 'Extreme'
           ? `Extreme thermal stress with WBGT ${wbgt}°C and UTCI ${utci}°C restricts core body cooling; severe heat stroke hazard.`
-          : `High ambient solar irradiance (${current.solarIrradiance} W/m²) and humidity rapidly deplete electrolyte reserves.`,
+          : `Calculated WBGT ${wbgt}°C with ${current.solarIrradiance} W/m² solar irradiance and ${current.humidity}% humidity.`,
     };
 
     // 10. Safety Advice
@@ -1275,62 +1237,57 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
         explanation: thermalExp.explanation,
         points: thermalExp.points,
       },
-      vulnerability: {
-        score: vulnerabilityScore,
-        level: vulnerabilityLevel,
-        builtDensityPct: ward.builtDensityPct,
-        treeCanopyPct: ward.treeCanopyPct,
-        vulnerablePopulation: ward.vulnerableCount,
-        uhiOffsetDegC: ward.uhiOffsetDegC,
-        explanation: `${vulnerabilityLevel} vulnerability driven by ${ward.builtDensityPct}% built surface density and ${ward.vulnerableCount.toLocaleString()} vulnerable residents.`,
-        factors: [
-          {
-            factor: 'Urban Built Mass',
-            value: `${ward.builtDensityPct}% paved surfaces`,
-            impact: ward.builtDensityPct >= 75 ? 'High' : 'Medium',
-            description: 'Asphalt and concrete surfaces absorb solar radiation and re-radiate heat.',
+      vulnerability: ward.profileAvailable && vulnerabilityScore !== null
+        ? {
+            score: vulnerabilityScore,
+            level: vulnerabilityLevel,
+            profileAvailable: true,
+            builtDensityPct: ward.builtDensityPct,
+            treeCanopyPct: ward.treeCanopyPct,
+            vulnerablePopulation: ward.vulnerableCount,
+            uhiOffsetDegC: ward.uhiOffsetDegC,
+            explanation: `${vulnerabilityLevel} vulnerability from the curated ward profile (${ward.builtDensityPct}% built surface, ${ward.vulnerableCount?.toLocaleString()} vulnerable residents) plus personal profile adjustments.`,
+            factors: [
+              { factor: 'Urban Built Mass', value: `${ward.builtDensityPct}% paved surfaces`, impact: (ward.builtDensityPct ?? 0) >= 75 ? 'High' : 'Medium', description: 'Curated ward attribute.' },
+              { factor: 'Tree Canopy', value: `${ward.treeCanopyPct}% canopy`, impact: (ward.treeCanopyPct ?? 100) < 25 ? 'High' : 'Medium', description: 'Curated ward attribute.' },
+              { factor: 'Urban Heat Island (UHI)', value: `+${ward.uhiOffsetDegC}°C`, impact: (ward.uhiOffsetDegC ?? 0) >= 2.0 ? 'High' : 'Medium', description: 'Curated ward attribute (not a live measurement).' },
+              { factor: 'Vulnerable Population', value: `${ward.vulnerableCount?.toLocaleString()} persons`, impact: (ward.vulnerableCount ?? 0) > 35000 ? 'High' : 'Medium', description: 'Curated ward attribute.' },
+            ],
+          }
+        : {
+            score: null,
+            level: null,
+            profileAvailable: false,
+            builtDensityPct: null,
+            treeCanopyPct: null,
+            vulnerablePopulation: null,
+            uhiOffsetDegC: null,
+            explanation: 'Ward vulnerability data is not available for this location (no curated ward profile). The risk score uses thermal hazard and time-of-day exposure only.',
+            factors: [],
           },
-          {
-            factor: 'Canopy Coverage Deficit',
-            value: `${ward.treeCanopyPct}% tree canopy`,
-            impact: ward.treeCanopyPct < 25 ? 'High' : 'Medium',
-            description: 'Tree foliage provides natural evapotranspiration cooling and direct solar shielding.',
-          },
-          {
-            factor: 'Urban Heat Island (UHI)',
-            value: `+${ward.uhiOffsetDegC}°C elevation`,
-            impact: ward.uhiOffsetDegC >= 2.0 ? 'High' : 'Medium',
-            description: 'Microclimate temperature premium over rural background baselines.',
-          },
-          {
-            factor: 'Vulnerable Population',
-            value: `${ward.vulnerableCount.toLocaleString()} at-risk persons`,
-            impact: ward.vulnerableCount > 35000 ? 'High' : 'Medium',
-            description: 'High proportion of seniors, infants, and informal outdoor laborers.',
-          },
-        ],
-      },
       exposure: {
         score: exposureScore,
         level: exposureLevel,
-        peakHours: '12:30 PM – 04:30 PM',
+        peakHours: periods.peak,
         solarIrradiance: current.solarIrradiance,
-        daytimeWindow: '10:00 AM – 05:30 PM',
-        explanation:
-          exposureScore >= 75
-            ? 'High solar zenith angle and clear skies create intense radiant skin exposure.'
-            : 'Moderate solar angle with lower thermal absorption rates.',
+        daytimeWindow: (() => {
+          const sun = (weather.hourly || []).filter((h) => h.solarRadiation > 0).map((h) => h.hour);
+          return sun.length ? `${hourLabel(Math.min(...sun), true)} – ${hourLabel(Math.max(...sun), true)}` : null;
+        })(),
+        explanation: `Exposure weighting ${exposureScore}% for local hour ${currentHour}:00, with ${current.solarIrradiance} W/m² direct normal irradiance.`,
       },
       riskDrivers,
       hourlyRisk,
       fiveDayRisk,
-      peakRiskPeriod: '12:30 PM – 04:30 PM',
+      peakRiskPeriod: periods.peak,
       nearbyProtection,
       recommendedAction,
       safetyAdvice,
-      lastUpdated: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }),
-      dataStatus: current.source || 'LIVE',
-      dataSource: current.source === 'LIVE' ? 'LIVE (Open-Meteo & Ground IMD Stations)' : 'MODELLED (IMD GFS Microclimate Ensembles)',
+      lastUpdated: current.observedAt
+        ? `${new Date(current.observedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })} (data time)`
+        : 'Data time unavailable',
+      dataStatus: current.status === 'STALE' ? 'STALE' : (current.source || 'LIVE'),
+      dataSource: `${current.provider || 'Open-Meteo'} model analysis (${current.status || 'LIVE'}); WBGT/UTCI/heat index calculated by ThermaShield 360`,
     };
 
     res.json(responseData);
@@ -1363,8 +1320,8 @@ app.get('/api/location/resolve', async (req: Request, res: Response) => {
     state,
     formattedAddress,
     country: 'India',
-    elevationMeters: 560,
-    urbanHeatIslandScore: ward.uhiOffsetDegC > 2.0 ? 'High UHI' : 'Moderate UHI',
+    elevationMeters: null,
+    urbanHeatIslandScore: ward.uhiOffsetDegC === null ? null : ward.uhiOffsetDegC > 2.0 ? 'High UHI' : 'Moderate UHI',
     allWards: ALL_REGIONAL_WARDS,
     landmarks: landmarks.length > 0 ? landmarks : REGIONAL_LANDMARKS.filter((l) => !ward.city || l.city === ward.city),
   });
@@ -1603,11 +1560,11 @@ app.get('/api/risk/long-range-warning', async (req: Request, res: Response) => {
       lat,
       lng,
       ward: {
-        uhiOffsetDegC: ward.uhiOffsetDegC,
+        uhiOffsetDegC: ward.uhiOffsetDegC ?? undefined,
         city: ward.city,
         state: ward.state,
         zone: ward.zone,
-        vulnerabilityIndex: ward.vulnerabilityIndex,
+        vulnerabilityIndex: ward.vulnerabilityIndex ?? undefined,
       },
     });
     res.json(report);

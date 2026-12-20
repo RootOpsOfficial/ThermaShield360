@@ -5,7 +5,7 @@ Branch: `fix/real-data-integrity` (local; based on main `d9ee6ed`). Nothing push
 ## Status (verified in the sandbox)
 - `npm run lint` (tsc --noEmit): PASS (0 errors)
 - `npm run build`: PASS
-- `npm run test:unit`: 37 passed, 0 failed (offline, fixtures built to Open-Meteo's documented schema; NOT live data)
+- `npm run test:unit`: 41 passed, 0 failed (offline, fixtures built to Open-Meteo's documented schema; NOT live data)
 - `npm test` (existing `src/testPipeline.ts`): FAILS offline — it asserts live provider data; the sandbox cannot reach providers (pre-existing, environmental)
 - Server smoke test (dummy Supabase env, no provider access): `/health` 200; weather endpoints return structured 503 "NOT AVAILABLE" (never synthetic values); invalid coords return 400.
 
@@ -30,3 +30,7 @@ Branch: `fix/real-data-integrity` (local; based on main `d9ee6ed`). Nothing push
 2. Review remaining pages for responsive glitches in a real browser.
 3. Healthcare/municipal engines: remove or label any invented demographics.
 4. Decide IMD registration (one static IPv4) when ready.
+
+## Continuation log
+- Batch 2 (commit 2): early-warning classifier unification, pseudo-ward removal, My Heat Risk / local-risk-map rewrite, MyHeatRisk unavailable state. See audit doc "Batch 2".
+- Next: reconcile remaining 38/40 °C triggers (healthcare, ladder, citizen home, routing), review heat-impact/mortality engines, healthcare dynamic wards, long-range confidence zeros, then a networked live-verification pass.

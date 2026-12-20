@@ -322,7 +322,7 @@ export function getCitizenAlerts(
   }
 
   // 4. Ward vulnerability context — static, curated ward attributes only; no sensor claims.
-  if ((isHigh || isExtreme) && ward.uhiOffsetDegC > 0) {
+  if ((isHigh || isExtreme) && ward.profileAvailable && ward.uhiOffsetDegC !== null && ward.uhiOffsetDegC > 0) {
     alerts.push({
       id: 'alert-loc-4',
       type: 'Location-Specific Alert',

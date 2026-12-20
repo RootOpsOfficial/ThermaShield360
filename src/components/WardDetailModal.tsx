@@ -69,12 +69,12 @@ export const WardDetailModal: React.FC<WardDetailModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
             <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
               <span className="text-[10px] font-bold text-slate-400 uppercase">Population</span>
-              <p className="text-lg font-black text-slate-800 mt-0.5">{ward.population.toLocaleString()}</p>
+              <p className="text-lg font-black text-slate-800 mt-0.5">{ward.population?.toLocaleString() ?? 'Not available'}</p>
               <span className="text-[10px] text-slate-500">Total residents</span>
             </div>
             <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
               <span className="text-[10px] font-bold text-slate-400 uppercase">Vulnerable</span>
-              <p className="text-lg font-black text-rose-600 mt-0.5">{ward.vulnerableCount.toLocaleString()}</p>
+              <p className="text-lg font-black text-rose-600 mt-0.5">{ward.vulnerableCount?.toLocaleString() ?? 'Not available'}</p>
               <span className="text-[10px] text-slate-500">Seniors & laborers</span>
             </div>
             <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
