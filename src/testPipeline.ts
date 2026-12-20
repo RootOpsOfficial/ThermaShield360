@@ -124,25 +124,15 @@ async function main() {
   assert.strictEqual(ladder.horizons.length, 5, 'Ladder must have 5 distinct horizons');
   console.log(`Ladder Horizons Count: ${ladder.horizons.length}`);
 
-  // Test decaying confidence
-  for (let i = 0; i < ladder.horizons.length - 1; i++) {
-    const cur = ladder.horizons[i];
-    const nxt = ladder.horizons[i + 1];
-    assert.ok(
-      cur.confidencePct >= nxt.confidencePct,
-      `Horizon ${cur.leadTimeLabel} confidence (${cur.confidencePct}%) should be >= ${nxt.leadTimeLabel} (${nxt.confidencePct}%)`
-    );
-    console.log(`- ${cur.leadTimeLabel}: ${cur.title} (Confidence: ${cur.confidencePct}%)`);
+  // Horizons B-E must be explicitly unavailable (they were previously invented values), never fabricated numbers.
+  for (const h of ladder.horizons.slice(1)) {
+    assert.strictEqual(h.available, false, `${h.leadTimeLabel} must be unavailable until a real source is integrated`);
+    assert.strictEqual(h.data, null, `${h.leadTimeLabel} must not carry data`);
+    assert.strictEqual(h.confidencePct, null, `${h.leadTimeLabel} must not carry an invented confidence`);
+    console.log(`- ${h.leadTimeLabel}: ${h.title} (NOT AVAILABLE: ${h.unavailableReason})`);
   }
-  const lastHorizon = ladder.horizons[ladder.horizons.length - 1];
-  console.log(`- ${lastHorizon.leadTimeLabel}: ${lastHorizon.title} (Confidence: ${lastHorizon.confidencePct}%)`);
-
-  // Verify Horizon B distinguishes event probability from confidence score
-  const horizonB = ladder.horizons[1];
-  const bData = horizonB.data as any;
-  assert.ok(typeof bData.eventProbabilityPct === 'number', 'Horizon B must define eventProbabilityPct');
-  assert.ok(typeof bData.confidencePct === 'number', 'Horizon B must define confidencePct');
-  console.log(`✓ Horizon B distinction verified: Event Probability = ${bData.eventProbabilityPct}%, Confidence Score = ${bData.confidencePct}%`);
+  assert.strictEqual(ladder.imdSpecialLayer.status, 'NOT_AVAILABLE', 'IMD layer must be NOT_AVAILABLE (not integrated)');
+  console.log('- Horizon A: real fused values; confidence = inter-source agreement (or null)');
 
   console.log('\n=== 6. ADVERSARIAL EDGE CASE TESTING ===');
   // Edge Case A: Empty records input to fusion engine

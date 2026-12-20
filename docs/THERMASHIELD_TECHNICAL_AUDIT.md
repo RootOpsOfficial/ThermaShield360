@@ -40,9 +40,13 @@ Async route rejections are routed to a central error handler (Express 4 would ot
 | `InteractiveGisMap` | Heat-wave layer coloured by hard-coded ward ids | "Ward-level heat-wave data not available" |
 | `CitizenContext` | Custom-location pseudo-ward (150000 / 58 / 1.8) | Nulls, `profileAvailable:false` |
 
+| `multiHorizonLadder.ts` (Data Validation Center, `/api/data/ladder`) | Fabricated "IMD Pune Observatory" bulletin and ENSO statement; invented medium-range probability (68/28), spread (1.8), "31 of 51 ECMWF members", sub-seasonal skill 0.64, tercile probabilities, ENSO 0.35 / IOD 0.08; decaying confidence formula | IMD layer NOT_AVAILABLE; horizons B–E explicitly unavailable (`available:false`, null data/confidence); horizon A uses real fused values and shows inter-source agreement (labelled as such); category from the shared WBGT/UTCI engine. `testPipeline.ts` ladder assertions updated to the new contract (they asserted the invented decaying confidence) |
+
 Tests: 41 offline unit tests (added: composite partial/unavailable, NWS heat-index reference value, WBGT monotonicity, disaster registry sanitizer).
 
 ## Known remaining issues (not fixed)
+- `gefsClient.ts` samples the ensemble at `new Date().getHours()` index (server-local hour) — a single hour near "now", not a 6–14 day Tmax distribution; it is also used by `longRangeEarlyWarning` for ensemble confidence. Needs a proper lead-time/Tmax implementation and verification on a networked machine.
+- `routingEngine.ts` route scores use fixed per-route heat/canopy assumptions (82/15, 42/48, 24/68) and fixed departure-advice strings ('12:00 PM – 04:00 PM'); route canopy is not measured. Safe-route "heat score" is therefore a heuristic, not a measurement.
 - Curated ward data (`geoData.ts`, healthcare dynamic wards in `healthcareWorkspaceService.ts`) are authors' estimates, not verified against census/municipal sources. They are labelled "curated" but their provenance is undocumented. `healthcareWorkspaceService` also generates per-city "dynamic wards" that need review.
 - `/api/citizen/heat-impact`, human-impact / mortality / hospitalization engines, routing engine (`bestTimeToLeave` fixed strings), `multiHorizonLadder` thresholds (38/40 °C), `CitizenHomePage` 38 °C trigger, `healthcareWorkspaceService` 38.5/40.5 °C triggers: not yet reconciled with the shared classifier.
 - Long-range module: `unifiedConfidencePct ... ?? 0` still shows 0 where a confidence is unavailable (type is numeric).
