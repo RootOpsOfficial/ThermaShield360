@@ -15,7 +15,8 @@
     "lint": "tsc --noEmit",
     "test": "tsx src/testPipeline.ts",
     "test:pipeline": "tsx src/testPipeline.ts",
-    "test:locations": "tsx src/testLocationVerification.ts"
+    "test:locations": "tsx src/testLocationVerification.ts",
+    "test:unit": "tsx src/tests/heatwaveAndWeather.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

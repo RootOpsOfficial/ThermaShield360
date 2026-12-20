@@ -1,3 +1,4 @@
+import { NoValidatedFeed } from '../../components/disaster/NoValidatedFeed.js';
 import React, { useState } from 'react';
 import { useDisaster } from '../../context/DisasterContext.js';
 import { DisasterRegionSelector } from '../../components/disaster/DisasterRegionSelector.js';
@@ -129,7 +130,8 @@ export const AlertsEscalationPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {coordinationStatus ? (
+<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* 1. MUNICIPAL */}
           <div className="p-4 rounded-2xl bg-orange-50/60 border border-orange-200/80">
             <div className="flex items-center justify-between mb-2">
@@ -196,6 +198,9 @@ export const AlertsEscalationPage: React.FC = () => {
             </div>
           </div>
         </div>
+        ) : (
+          <NoValidatedFeed note="Inter-agency status not available — no validated coordination feed." />
+        )}
       </div>
 
       {/* Filter Tabs by Risk State */}

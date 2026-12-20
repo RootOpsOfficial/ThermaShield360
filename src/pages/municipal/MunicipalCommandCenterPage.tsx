@@ -78,7 +78,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
               MODELLED / GIS PREVIEW
             </span>
             <span className="text-[11px] text-slate-400 font-medium hidden md:inline">
-              IMD Synoptic Calibrated
+              Open-Meteo model
             </span>
           </div>
 
@@ -257,7 +257,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
               5-Day Municipal Heat Outlook
             </h2>
           </div>
-          <span className="text-[11px] text-slate-400 font-medium">Synoptic IMD Surface Forecast</span>
+          <span className="text-[11px] text-slate-400 font-medium">Open-Meteo model forecast</span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">

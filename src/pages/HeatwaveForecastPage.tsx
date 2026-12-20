@@ -38,20 +38,20 @@ export const HeatwaveForecastPage: React.FC = () => {
                   : 'bg-amber-500 text-white'
               }`}
             >
-              {heatwaveStatus?.alertCode || 'ORANGE'} ALERT
+              {heatwaveStatus ? `${heatwaveStatus.alertCode} (model-derived)` : 'NO DATA'}
             </span>
             <span className="apple-badge bg-slate-100 text-slate-700">
-              {heatwaveStatus?.source || 'LIVE'}
+              {heatwaveStatus?.dataStatus || heatwaveStatus?.source || 'UNAVAILABLE'}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Indian Meteorological Department (IMD) Grounded Thermal Trajectory & Persistence Modeling
+            Model-derived heat-wave assessment using IMD numeric criteria on Open-Meteo model data. Not an official IMD warning.
           </p>
         </div>
 
         <div className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700">
           <span>Confidence:</span>
-          <strong className="text-emerald-700">{heatwaveStatus?.forecastConfidence || 91}%</strong>
+          <strong className="text-slate-500">{heatwaveStatus?.forecastConfidence != null ? `${heatwaveStatus.forecastConfidence}%` : 'Not available'}</strong>
         </div>
       </div>
 
@@ -63,7 +63,7 @@ export const HeatwaveForecastPage: React.FC = () => {
             <span className="font-bold text-slate-900 text-sm">Episode Trajectory & Severity</span>
           </div>
           <span className="text-xs text-slate-400 font-medium">
-            Issuing Agency: {heatwaveStatus?.issuingAgency || 'IMD Pune'}
+            Basis: {heatwaveStatus?.issuingAgency ?? 'Not available'}
           </span>
         </div>
 
@@ -71,40 +71,39 @@ export const HeatwaveForecastPage: React.FC = () => {
           <div className="p-3.5 rounded-xl bg-slate-50 border border-black/5">
             <span className="text-[10px] font-bold uppercase text-slate-400 block">Status</span>
             <span className="text-lg font-black text-red-600 block mt-0.5">
-              {heatwaveStatus?.status || 'Heatwave Warning'}
+              {heatwaveStatus?.status ?? 'Not available'}
             </span>
-            <span className="text-[10px] text-slate-500">Day {heatwaveStatus?.dayOfEpisode || 2} of {heatwaveStatus?.durationDays || 3}</span>
+            <span className="text-[10px] text-slate-500">{heatwaveStatus && heatwaveStatus.dayOfEpisode > 0 ? `Day ${heatwaveStatus.dayOfEpisode} of ${heatwaveStatus.durationDays} (forecast)` : 'No active episode'}</span>
           </div>
 
           <div className="p-3.5 rounded-xl bg-slate-50 border border-black/5">
             <span className="text-[10px] font-bold uppercase text-slate-400 block">Current / Peak Temp</span>
             <span className="text-lg font-black text-slate-900 block mt-0.5">
-              {formatTemp(weatherCurrent?.temp || 38.6)}
+              {weatherCurrent?.temp != null ? formatTemp(weatherCurrent.temp) : 'Not available'}
             </span>
             <span className="text-[10px] text-orange-600 font-semibold">
-              +{heatwaveStatus?.departureFromNormalDegC || 4.6}°C above normal
+              {heatwaveStatus?.departureFromNormalDegC != null ? `${heatwaveStatus.departureFromNormalDegC >= 0 ? '+' : ''}${heatwaveStatus.departureFromNormalDegC}°C vs climatological normal` : 'Departure from normal unavailable'}
             </span>
           </div>
 
           <div className="p-3.5 rounded-xl bg-slate-50 border border-black/5">
             <span className="text-[10px] font-bold uppercase text-slate-400 block">Peak Risk Period</span>
             <span className="text-lg font-black text-slate-900 block mt-0.5">
-              {heatwaveStatus?.peakPeriod || '12:30 PM – 4:30 PM'}
+              {heatwaveStatus?.peakPeriod ?? 'Not available'}
             </span>
-            <span className="text-[10px] text-red-500 font-semibold">Extreme Radiation Window</span>
+            <span className="text-[10px] text-red-500 font-semibold">Hours of highest calculated thermal stress</span>
           </div>
 
           <div className="p-3.5 rounded-xl bg-slate-50 border border-black/5">
             <span className="text-[10px] font-bold uppercase text-slate-400 block">Persistence Trajectory</span>
             <span className="text-sm font-bold text-slate-800 block mt-1 leading-snug">
-              {heatwaveStatus?.trajectory || 'Escalating peak today'}
+              {heatwaveStatus?.trajectory ?? 'Not available'}
             </span>
           </div>
         </div>
 
         <p className="text-xs sm:text-sm text-slate-700 leading-relaxed pt-1">
-          {heatwaveStatus?.persistence ||
-            'High atmospheric stability and dry continental north-westerly winds are trapping radiant energy across the Deccan plateau, suppressing convection and elevating overnight minimums.'}
+          {heatwaveStatus?.persistence ?? 'Assessment not available.'}{heatwaveStatus?.note ? ` ${heatwaveStatus.note}` : ''}
         </p>
       </section>
 

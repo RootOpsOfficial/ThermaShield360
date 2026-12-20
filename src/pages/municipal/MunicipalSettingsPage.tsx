@@ -171,7 +171,7 @@ export const MunicipalSettingsPage: React.FC = () => {
             <label className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer">
               <div>
                 <span className="text-xs font-bold text-slate-800 block">
-                  IMD Pune Doppler & Automatic Weather Station (AWS) Feed
+                  IMD Doppler / AWS feed (not connected)
                 </span>
                 <span className="text-[11px] text-slate-500">
                   Continuous 15-minute sync with Shivajinagar and Lohegaon meteorological sensors.

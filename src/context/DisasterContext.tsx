@@ -11,6 +11,7 @@ import {
   AlertWorkflowAction,
   RegionalResponseStage,
   MultiAgencyCoordinationStatus,
+  DisasterRiskSeverity,
 } from '../types/disaster.js';
 import {
   REGIONAL_JURISDICTIONS,
@@ -46,13 +47,13 @@ interface DisasterContextType {
   selectArea: (area: DisasterAffectedArea | null) => void;
   selectLocationById: (regionId: string, areaId?: string) => void;
   activeLocationLabel: string;
-  activeLocationRisk: string;
-  activeLocationTemp: number;
+  activeLocationRisk: string | null;
+  activeLocationTemp: number | null;
   alerts: DisasterAlert[];
   responseTasks: DisasterResponseTask[];
-  coordinationStatus: MultiAgencyCoordinationStatus;
-  currentResponseStage: RegionalResponseStage;
-  setCurrentResponseStage: (stage: RegionalResponseStage) => void;
+  coordinationStatus: MultiAgencyCoordinationStatus | null;
+  currentResponseStage: RegionalResponseStage | null;
+  setCurrentResponseStage: (stage: RegionalResponseStage | null) => void;
   // Location & Geolocation
   userLocation: { lat: number; lng: number } | null;
   isLocating: boolean;
@@ -92,8 +93,8 @@ export const DisasterProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [selectedArea, setSelectedArea] = useState<DisasterAffectedArea | null>(selectedRegion.areas[0] || null);
   const [alerts, setAlerts] = useState<DisasterAlert[]>(selectedRegion.alerts);
   const [responseTasks, setResponseTasks] = useState<DisasterResponseTask[]>(selectedRegion.responseTasks);
-  const [coordinationStatus, setCoordinationStatus] = useState<MultiAgencyCoordinationStatus>(selectedRegion.coordinationStatus);
-  const [currentResponseStage, setCurrentResponseStage] = useState<RegionalResponseStage>(selectedRegion.currentResponseStage);
+  const [coordinationStatus, setCoordinationStatus] = useState<MultiAgencyCoordinationStatus | null>(selectedRegion.coordinationStatus);
+  const [currentResponseStage, setCurrentResponseStage] = useState<RegionalResponseStage | null>(selectedRegion.currentResponseStage);
 
   // Map and Geolocation state
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
@@ -110,7 +111,7 @@ export const DisasterProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [selectedDistrictFilter, setSelectedDistrictFilter] = useState<string>('all');
 
   // Telemetry
-  const [dataStatus, setDataStatus] = useState<DataStatusLabel>('MODELLED');
+  const [dataStatus, setDataStatus] = useState<DataStatusLabel>('UNAVAILABLE');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -316,52 +317,64 @@ export const DisasterProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setLocationError(null);
   }, []);
 
+  // Live hydration: Open-Meteo model analysis at each monitored area's real coordinates (see /api/disaster/area-weather).
+  // Only weather-derived fields are filled. Health/shortfall/response metrics have no validated source and stay null.
   const refreshDisasterData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    const areas = selectedRegion.areas.slice(0, 16);
     try {
-      const res = await fetch(`/api/disaster/summary?lat=${selectedRegion.center.lat}&lng=${selectedRegion.center.lng}`);
-      const nowStr =
-        new Date().toLocaleDateString('en-IN', {
-          weekday: 'short',
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
-        }) +
-        ' • ' +
-        new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-
-      if (res.ok) {
-        const liveDisaster = await res.json();
-        setDataStatus('LIVE');
-        setSummary((prev) => ({
-          ...prev,
-          currentDateTime: nowStr,
-          dataStatus: 'LIVE',
-          regionalHeatStatus: {
-            ...prev.regionalHeatStatus,
-            severity: liveDisaster.activeThreatLevel || prev.regionalHeatStatus.severity,
-            currentPeakTempC: liveDisaster.fusedTemperatureC || prev.regionalHeatStatus.currentPeakTempC,
-          },
-          lastUpdated: `Live Fused Consensus (${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})`,
-        }));
-      } else {
-        setSummary((prev) => ({
-          ...prev,
-          currentDateTime: nowStr,
-          lastUpdated: `Just now via ${selectedRegion.weatherSource}`,
-        }));
+      if (areas.length === 0) throw new Error('No monitored areas defined for this jurisdiction');
+      const points = areas.map((a) => `${a.geoCenter.lat.toFixed(4)},${a.geoCenter.lng.toFixed(4)}`).join(';');
+      const res = await fetch(`/api/disaster/area-weather?points=${encodeURIComponent(points)}`);
+      if (!res.ok) {
+        let msg = `Live weather unavailable (HTTP ${res.status})`;
+        try { const b = await res.json(); if (b?.error || b?.message) msg = b.error || b.message; } catch { /* ignore */ }
+        throw new Error(msg);
       }
-    } catch {
-      setDataStatus('MODELLED');
+      const body = await res.json();
+      const rank: Record<string, number> = { Normal: 0, Developing: 1, High: 2, Critical: 3 };
+      const hydrated = selectedRegion.areas.map((a) => {
+        const w = body.points?.[`${a.geoCenter.lat.toFixed(4)},${a.geoCenter.lng.toFixed(4)}`];
+        if (!w) return a;
+        return { ...a, temperatureC: w.tempC, wbgtC: w.wbgtC, heatIndexC: w.heatIndexC, heatRisk: w.heatRisk, liveDataTime: w.observedAt };
+      });
+      const live = hydrated.filter((a) => a.temperatureC !== null);
+      const peak = live.reduce<number | null>((m, a) => (m === null || (a.temperatureC as number) > m ? (a.temperatureC as number) : m), null);
+      const topWbgt = live.reduce<number | null>((m, a) => (a.wbgtC !== null && (m === null || a.wbgtC > m) ? a.wbgtC : m), null);
+      const topRisk = live.reduce<string | null>((m, a) => (a.heatRisk && (m === null || rank[a.heatRisk] > rank[m]) ? a.heatRisk : m), null);
+      const hotspot = [...live].sort((a, b) => (b.wbgtC as number) - (a.wbgtC as number))[0];
+      const count = (r: string) => live.filter((a) => a.heatRisk === r).length;
+      setAffectedAreas(hydrated);
+      setSelectedArea((prev) => (prev ? hydrated.find((a) => a.id === prev.id) ?? prev : prev));
+      setDataStatus(live.length > 0 ? 'LIVE' : 'UNAVAILABLE');
+      const t = body.dataTime ? new Date(body.dataTime) : null;
       setSummary((prev) => ({
         ...prev,
-        lastUpdated: `Cached regional telemetry`,
+        currentDateTime: new Date().toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        dataStatus: live.length > 0 ? 'LIVE' : 'UNAVAILABLE',
+        lastUpdated: `Open-Meteo model analysis${t ? ` • data time ${t.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''} • ${body.withData}/${body.requested} points`,
+        regionalHeatStatus: {
+          ...prev.regionalHeatStatus,
+          currentPeakTempC: peak,
+          highestIndexC: topWbgt,
+          severity: topRisk as DisasterRiskSeverity | null,
+        },
+        highRiskAreas: {
+          ...prev.highRiskAreas,
+          criticalCount: count('Critical'),
+          highCount: count('High'),
+          developingCount: count('Developing'),
+          primaryHotspot: hotspot ? hotspot.name : null,
+        },
       }));
+    } catch (e: any) {
+      setDataStatus('UNAVAILABLE');
+      setError(e?.message || 'Live weather unavailable');
     } finally {
       setIsLoading(false);
     }
-  }, [selectedRegion.center.lat, selectedRegion.center.lng, selectedRegion.weatherSource]);
+  }, [selectedRegion]);
 
   useEffect(() => {
     refreshDisasterData();
@@ -402,11 +415,11 @@ export const DisasterProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     ? `${selectedArea.name.split('-')[0].trim()} • ${selectedRegion.name.split(' ')[0]}`
     : selectedRegion.name;
 
-  const activeLocationRisk = selectedArea
+  const activeLocationRisk: string | null = selectedArea
     ? selectedArea.heatRisk
     : summary.regionalHeatStatus.severity;
 
-  const activeLocationTemp = selectedArea
+  const activeLocationTemp: number | null = selectedArea
     ? selectedArea.temperatureC
     : summary.regionalHeatStatus.currentPeakTempC;
 

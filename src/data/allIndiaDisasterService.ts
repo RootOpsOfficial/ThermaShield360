@@ -9,6 +9,12 @@ import {
   DisasterRiskSeverity,
 } from '../types/disaster.js';
 import { REGIONAL_JURISDICTIONS } from './disasterData.js';
+import { sanitizeJurisdiction } from './disasterSanitizer.js';
+
+/** Sanitized: identity/geography only. See disasterSanitizer.ts. */
+export function createJurisdictionForLocation(loc: LocationItem): RegionalJurisdiction {
+  return sanitizeJurisdiction(createRawJurisdictionForLocation(loc));
+}
 
 export const REGION_CATEGORIES: Record<string, string[]> = {
   all: [],
@@ -160,7 +166,7 @@ function getModeledThermalProfile(loc: LocationItem): {
 /**
  * Creates a fully functioning RegionalJurisdiction for any location in India
  */
-export function createJurisdictionForLocation(loc: LocationItem): RegionalJurisdiction {
+function createRawJurisdictionForLocation(loc: LocationItem): RegionalJurisdiction {
   // Check if matches an existing pre-configured flagship jurisdiction
   const existingFlagship = REGIONAL_JURISDICTIONS.find(
     (r) =>

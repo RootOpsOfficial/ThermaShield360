@@ -67,7 +67,7 @@ export const DisasterSettingsPage: React.FC = () => {
                 DATA STATUS TELEMETRY MODE
               </span>
               <p className="text-xs text-slate-400 font-medium mt-0.5">
-                Switch between meteorological modes to verify system state transparency
+                Read-only: reflects the actual provenance of the data currently on screen. It cannot be set manually.
               </p>
             </div>
             <span className="text-xs font-black text-slate-900 bg-slate-100 px-2.5 py-1 rounded-xl">
@@ -81,7 +81,8 @@ export const DisasterSettingsPage: React.FC = () => {
                 <button
                   type="button"
                   key={st}
-                  onClick={() => setDataStatus(st)}
+                  disabled
+                  aria-disabled
                   className={`p-3 rounded-2xl border text-center transition-all ${
                     dataStatus === st
                       ? 'bg-red-50 border-red-300 text-red-950 font-black shadow-2xs'
@@ -91,14 +92,14 @@ export const DisasterSettingsPage: React.FC = () => {
                   <span className="text-xs block">{st}</span>
                   <span className="text-[10px] text-slate-400 font-medium mt-0.5 block">
                     {st === 'LIVE'
-                      ? 'Real-time telemetry'
+                      ? 'Live model data fetched'
                       : st === 'MODELLED'
-                      ? 'IMD Meso-scale'
+                      ? 'Model analysis (Open-Meteo)'
                       : st === 'ESTIMATED'
-                      ? 'Health regression'
+                      ? 'Not connected'
                       : st === 'CURATED'
-                      ? 'Manual EOC entry'
-                      : 'Sensor offline'}
+                      ? 'Not connected'
+                      : 'No validated source'}
                   </span>
                 </button>
               )

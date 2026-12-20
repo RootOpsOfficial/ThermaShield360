@@ -599,6 +599,44 @@ export function categorizeThermalStress(
   return 'Low';
 }
 
+function exposureFactorForHour(hourOfDay: number): number {
+  // Exposure diurnal multiplier: peak sun exposure occurs between 11 AM and 5 PM (local time)
+  if (hourOfDay >= 11 && hourOfDay <= 16) return 1.0;
+  if ((hourOfDay >= 9 && hourOfDay < 11) || (hourOfDay > 16 && hourOfDay <= 18)) return 0.75;
+  return 0.4;
+}
+
+const clamp100 = (v: number) => Math.min(100, Math.max(0, v));
+
+/**
+ * Exact additive terms of the composite score (before the 5..100 bound), so the
+ * explanation shown to users is the real arithmetic of the score and not a story about it.
+ * Weightings: 50% thermal hazard (WBGT incl. ward UHI offset), 30% ward vulnerability, 20% time-of-day exposure.
+ */
+export function compositeRiskBreakdown(
+  wbgt: number,
+  vulnerabilityIndex: number,
+  hourOfDay: number,
+  uhiOffset: number
+): {
+  exposureFactor: number;
+  components: { key: 'thermal_hazard' | 'uhi_offset' | 'vulnerability' | 'exposure'; points: number }[];
+} {
+  const exposureFactor = exposureFactorForHour(hourOfDay);
+  // Base hazard normalized from WBGT (22C = 0, 34C = 100)
+  const hazardBase = clamp100(((wbgt - 22) / (34 - 22)) * 100);
+  const hazardWithUhi = clamp100(((wbgt + uhiOffset - 22) / (34 - 22)) * 100);
+  return {
+    exposureFactor,
+    components: [
+      { key: 'thermal_hazard', points: hazardBase * 0.5 },
+      { key: 'uhi_offset', points: (hazardWithUhi - hazardBase) * 0.5 },
+      { key: 'vulnerability', points: vulnerabilityIndex * 0.3 },
+      { key: 'exposure', points: exposureFactor * 100 * 0.2 },
+    ],
+  };
+}
+
 /**
  * Calculates a unified citizen risk score (0-100) from thermal hazard, vulnerability, and exposure
  */
@@ -613,23 +651,8 @@ export function calculateCompositeRiskScore(
     return { score: 10, level: 'Low' };
   }
 
-  // Base hazard normalized from WBGT (20C = 0, 36C = 100)
-  const thermalHazard = Math.min(100, Math.max(0, ((wbgt + uhiOffset - 22) / (34 - 22)) * 100));
-
-  // Exposure diurnal multiplier: peak sun exposure occurs between 11 AM and 5 PM
-  let exposureFactor = 0.5;
-  if (hourOfDay >= 11 && hourOfDay <= 16) {
-    exposureFactor = 1.0;
-  } else if ((hourOfDay >= 9 && hourOfDay < 11) || (hourOfDay > 16 && hourOfDay <= 18)) {
-    exposureFactor = 0.75;
-  } else {
-    exposureFactor = 0.4;
-  }
-
-  // Weightings: 50% thermal hazard, 30% ward urban vulnerability, 20% temporal exposure
-  const compositeScore = Math.round(
-    thermalHazard * 0.5 + vulnerabilityIndex * 0.3 + exposureFactor * 100 * 0.2
-  );
+  const { components } = compositeRiskBreakdown(wbgt, vulnerabilityIndex, hourOfDay, uhiOffset);
+  const compositeScore = Math.round(components.reduce((a, c) => a + c.points, 0));
 
   const boundedScore = Math.min(100, Math.max(5, compositeScore));
 

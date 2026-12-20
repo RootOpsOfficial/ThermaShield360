@@ -667,7 +667,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
                 <span>1 to 5 Day Operational Heatwave Forecast</span>
               </h2>
               <p className="text-[11px] text-slate-500 font-medium">
-                Live operational forecast for {activeLocation} — IMD-aligned thresholds with ward UHI offset (+{uhiOffsetC}°C)
+                Live operational forecast for {activeLocation} — model-derived thresholds with ward UHI offset (+{uhiOffsetC}°C)
               </p>
             </div>
           </div>
@@ -710,7 +710,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
               {d1to5HeatwaveCount} / {days1to5.length || 0} Days
             </span>
             <span className="text-[10px] text-slate-500 font-medium">
-              Meeting IMD criteria (≥{HEATWAVE_THRESHOLD_C}°C UHI-adjusted)
+              Meeting heat-wave threshold (≥{HEATWAVE_THRESHOLD_C}°C UHI-adjusted)
             </span>
           </div>
 

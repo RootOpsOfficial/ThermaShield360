@@ -1,3 +1,4 @@
+import { NOT_AVAILABLE_TEXT, fmtNum } from './NoValidatedFeed';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   APIProvider,
@@ -79,17 +80,17 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
     }
     if (activeFilter === 'health-impact') {
       return (
-        area.healthImpact.mortalityRiskSignal === 'Critical' ||
-        area.healthImpact.mortalityRiskSignal === 'Elevated'
+        area.healthImpact?.mortalityRiskSignal === 'Critical' ||
+        area.healthImpact?.mortalityRiskSignal === 'Elevated'
       );
     }
     if (activeFilter === 'shortfall') {
-      return area.protectionShortfall.shortfallPercentage >= 40;
+      return (area.protectionShortfall?.shortfallPercentage ?? 0) >= 40;
     }
     return true;
   });
 
-  const getRiskColors = (severity: DisasterRiskSeverity) => {
+  const getRiskColors = (severity: DisasterRiskSeverity | null) => {
     switch (severity) {
       case 'Critical':
         return {
@@ -124,6 +125,14 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
           badgeClass: 'bg-amber-400 text-amber-950',
         };
       case 'Normal':
+      case null:
+        return {
+          background: '#64748B',
+          glyphColor: '#FFFFFF',
+          borderColor: '#334155',
+          label: 'No live data',
+          badgeClass: 'bg-slate-500 text-white',
+        };
       default:
         return {
           background: '#16A34A',
@@ -384,7 +393,7 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
                     <span
                       className={`text-[9px] font-black px-2 py-0.5 rounded-full ${risk.badgeClass}`}
                     >
-                      {selectedArea.heatRisk} ({selectedArea.temperatureC}°C)
+                      {risk.label} ({fmtNum(selectedArea.temperatureC, '°C')})
                     </span>
                   </div>
 
@@ -392,20 +401,20 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
                     <div>
                       <span className="text-slate-400 font-medium block">Health Surge:</span>
                       <span className="font-extrabold text-rose-600">
-                        {selectedArea.healthImpact.hospitalizationRiskEstimate}
+                        {selectedArea.healthImpact?.hospitalizationRiskEstimate ?? NOT_AVAILABLE_TEXT}
                       </span>
                     </div>
                     <div>
                       <span className="text-slate-400 font-medium block">Protection Shortfall:</span>
                       <span className="font-extrabold text-amber-600">
-                        {selectedArea.protectionShortfall.shortfallPercentage}% Deficit
+                        {selectedArea.protectionShortfall ? `${selectedArea.protectionShortfall.shortfallPercentage}% Deficit` : NOT_AVAILABLE_TEXT}
                       </span>
                     </div>
                   </div>
 
                   <div className="mt-2.5 flex items-center justify-between text-[10px]">
                     <span className="text-slate-500 font-medium truncate max-w-[210px]">
-                      {selectedArea.currentResponse.actionTitle}
+                      {selectedArea.currentResponse?.actionTitle ?? 'No validated response feed'}
                     </span>
                     <button
                       onClick={() => handleMarkerClick(selectedArea)}

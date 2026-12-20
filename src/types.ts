@@ -1,5 +1,5 @@
 export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Extreme';
-export type DataSourceLabel = 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED';
+export type DataSourceLabel = 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED' | 'STALE';
 export type FacilityStatus = 'Available' | 'Limited' | 'Unavailable';
 
 export interface WardInfo {
@@ -26,14 +26,21 @@ export interface WeatherCurrent {
   feelsLike: number;
   humidity: number;
   windSpeed: number;
-  windDirection: number;
+  windDirection: number | null;
   solarIrradiance: number;
-  uvIndex: number;
-  pressure: number;
-  weatherCode: number;
-  weatherDescription: string;
+  uvIndex: number | null;
+  pressure: number | null;
+  weatherCode: number | null;
+  weatherDescription: string | null;
   source: DataSourceLabel;
+  /** Time of the data itself (observation / model-analysis valid time), ISO 8601 UTC. Not the retrieval time. */
   lastUpdated: string;
+  observedAt?: string;
+  retrievedAt?: string;
+  provider?: string;
+  dataType?: 'MODEL_ANALYSIS';
+  status?: 'VERIFIED' | 'PARTIAL' | 'STALE' | 'FAILED' | 'NOT AVAILABLE';
+  utcOffsetSeconds?: number;
 }
 
 export interface WeatherHourly {
@@ -59,9 +66,18 @@ export interface WeatherDailyForecast {
   humidityAvg: number;
   solarRadiationMax: number;
   riskLevel: RiskLevel;
-  heatwaveStatus: 'None' | 'Heatwave' | 'Severe Heatwave';
+  heatwaveStatus: 'None' | 'Heatwave' | 'Severe Heatwave' | 'Indeterminate';
   peakPeriod: string;
   summary: string;
+  /** Derived from the hourly series at the thermally worst hour of the day (additive) */
+  wbgtMax?: number;
+  utciMax?: number;
+  peakHour?: number;
+  humidityAtPeak?: number;
+  windAtPeakMs?: number;
+  normalTmaxC?: number | null;
+  departureC?: number | null;
+  heatwaveBasis?: string;
 }
 
 export interface ThermalCurrent {
@@ -683,7 +699,7 @@ export interface CitizenAlert {
   dataSource: string;
   status: 'Active' | 'Active - Urgent' | 'Escalating' | 'Resolved' | 'Expired' | 'De-escalated' | 'Watching';
   confidence?: number;
-  dataTag: 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED';
+  dataTag: 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED' | 'STALE';
   expectedStart?: string;
   expectedEnd?: string;
   peakPeriod?: string;
@@ -729,7 +745,7 @@ export interface CitizenMyRiskData {
   humidity: number;
   wind: number;
   solarRadiation: number;
-  uvIndex: number;
+  uvIndex: number | null;
   wbgt: number;
   utci: number;
   heatIndex: number;
@@ -836,16 +852,28 @@ export interface HeatwaveStatus {
   status: string;
   alertCode: 'RED' | 'ORANGE' | 'YELLOW' | 'GREEN';
   currentTemp: number;
+  todayMaxTemp?: number | null;
   thresholdTemp: number;
-  departureFromNormalDegC: number;
+  departureFromNormalDegC: number | null;
+  normalTmaxC?: number | null;
   durationDays: number;
   dayOfEpisode: number;
+  meetsTwoDayCondition?: boolean;
   persistence: string;
-  peakPeriod: string;
-  riskTrend: string;
+  peakPeriod: string | null;
+  riskTrend: string | null;
   trajectory: string;
-  forecastConfidence: number;
+  /** No validated skill metric exists; always null. */
+  forecastConfidence: number | null;
   issuingAgency: string;
+  region?: string;
+  regionBasis?: string;
+  normalsAvailable?: boolean;
+  normalsSource?: string | null;
+  normalsReferencePeriod?: string | null;
+  note?: string;
+  /** Provenance status of the underlying weather data (LIVE / STALE ...). */
+  dataStatus?: string;
   source: DataSourceLabel;
 }
 

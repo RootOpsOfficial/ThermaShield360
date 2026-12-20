@@ -58,7 +58,7 @@ export const MyHeatRiskPage: React.FC = () => {
   const riskDecreasingTime: string = heatRiskData?.riskDecreasingTime || '4:30 PM';
   const dataStatus = heatRiskData?.dataStatus || 'LIVE';
   const lastUpdated = heatRiskData?.lastUpdated || lastUpdatedTime || 'Just now';
-  const confidence = heatRiskData?.confidence || 'High Confidence · Verified multi-sensor IMD & Open-Meteo consensus';
+  const confidence = heatRiskData?.confidence || 'Confidence not available';
 
   // Styling helper for Risk Levels
   const getRiskStyle = (lvl: RiskLevel) => {

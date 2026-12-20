@@ -1,0 +1,32 @@
+# ThermaShield 360 — Execution Progress
+
+Branch: `fix/real-data-integrity` (local; based on main `d9ee6ed`). Nothing pushed, nothing deployed, no Render/Supabase/DNS change.
+
+## Status (verified in the sandbox)
+- `npm run lint` (tsc --noEmit): PASS (0 errors)
+- `npm run build`: PASS
+- `npm run test:unit`: 37 passed, 0 failed (offline, fixtures built to Open-Meteo's documented schema; NOT live data)
+- `npm test` (existing `src/testPipeline.ts`): FAILS offline — it asserts live provider data; the sandbox cannot reach providers (pre-existing, environmental)
+- Server smoke test (dummy Supabase env, no provider access): `/health` 200; weather endpoints return structured 503 "NOT AVAILABLE" (never synthetic values); invalid coords return 400.
+
+## Phases
+| # | Phase | State |
+|---|-------|-------|
+| 1 | Re-audit | Done (see technical audit) |
+| 2 | Remove fake data | Done for weather, alerts, history, heat-wave status, disaster module, spatial heatmap, IMD stub, misattributed labels |
+| 3 | UI/UX | Partial: null-safe "Not available" states in Disaster module, citizen failure handling, heat-wave page. No visual/responsive review possible (no browser run) |
+| 4 | Providers | Static review only; live verification impossible here. IMD disabled |
+| 5 | Orchestration | Existing single-flight/cooldown reused; error not cached; STALE serving; bounded area-weather endpoint with 5-min cache |
+| 6 | Engines | Heat-wave classifier (IMD criteria) + real hourly thermal indices. WBGT/UTCI/HI formulas unchanged. Mortality/hospitalization engines NOT reviewed in depth |
+| 7 | Role distribution | Partial: citizen + disaster consume the shared weather service; healthcare/municipal not fully reviewed |
+| 8 | DB integrity | No migration. Guard added in `saveWeatherObservations`. Synthetic data cannot reach Supabase (writers had no callers) |
+| 9 | Performance | Not performed beyond bounded queries / caching |
+| 10 | Security | Review only; findings in the audit doc, no behavior changes except demo-toggle gate |
+| 11 | Testing | See Status |
+| 12 | Final report | See final message |
+
+## Next actions
+1. Run the app against real network and verify Open-Meteo / NASA POWER paths live.
+2. Review remaining pages for responsive glitches in a real browser.
+3. Healthcare/municipal engines: remove or label any invented demographics.
+4. Decide IMD registration (one static IPv4) when ready.

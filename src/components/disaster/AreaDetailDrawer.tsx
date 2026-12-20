@@ -1,3 +1,4 @@
+import NoValidatedFeed, { NOT_AVAILABLE_TEXT } from './NoValidatedFeed';
 import React from 'react';
 import { DisasterAffectedArea } from '../../types/disaster.js';
 import {
@@ -43,11 +44,9 @@ export const AreaDetailDrawer: React.FC<AreaDetailDrawerProps> = ({ area, onClos
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span
-              className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full ${getSeverityBadge(
-                area.heatRisk
-              )}`}
+              className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full ${getSeverityBadge(area.heatRisk ?? 'Normal')}`}
             >
-              {area.heatRisk} SEVERITY
+              {area.heatRisk ? `${area.heatRisk} SEVERITY` : 'NO LIVE DATA'}
             </span>
             <span className="text-[11px] font-bold text-slate-400">
               {area.zone}
@@ -107,15 +106,16 @@ export const AreaDetailDrawer: React.FC<AreaDetailDrawerProps> = ({ area, onClos
               <span>2. FORECAST CONFIDENCE</span>
             </div>
             <span className="text-[10px] font-black text-blue-700 bg-blue-100 px-2 py-0.5 rounded-md">
-              {area.forecastConfidence} Confidence
+              {area.forecastConfidence ? `${area.forecastConfidence} Confidence` : 'Not available'}
             </span>
           </div>
           <p className="text-xs text-slate-600 font-medium leading-relaxed">
-            Meso-scale thermal convergence corroborated across IMD Numerical Weather Prediction & high-resolution satellite land surface temperature scans.
+            No validated forecast-confidence feed is connected for this location.
           </p>
         </div>
 
         {/* 3. Health Impact */}
+        {area.healthImpact ? (
         <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-200/70">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-1.5 text-xs font-black text-rose-900 uppercase tracking-wider">
@@ -154,8 +154,12 @@ export const AreaDetailDrawer: React.FC<AreaDetailDrawerProps> = ({ area, onClos
             </div>
           </div>
         </div>
+        ) : (
+          <NoValidatedFeed title="3. HEALTH IMPACT" />
+        )}
 
         {/* 4. Protection Shortfall */}
+        {area.protectionShortfall ? (
         <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200/70">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-1.5 text-xs font-black text-amber-950 uppercase tracking-wider">
@@ -182,8 +186,12 @@ export const AreaDetailDrawer: React.FC<AreaDetailDrawerProps> = ({ area, onClos
             </div>
           </div>
         </div>
+        ) : (
+          <NoValidatedFeed title="4. PROTECTION SHORTFALL" />
+        )}
 
         {/* 5. Current Response */}
+        {area.currentResponse ? (
         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-1.5 text-xs font-black text-slate-800 uppercase tracking-wider">
@@ -204,6 +212,9 @@ export const AreaDetailDrawer: React.FC<AreaDetailDrawerProps> = ({ area, onClos
             Last Field Update: {area.currentResponse.lastUpdate}
           </span>
         </div>
+        ) : (
+          <NoValidatedFeed title="5. CURRENT RESPONSE" />
+        )}
 
         {/* 6. Coordination Required */}
         <div className="p-4 rounded-2xl bg-red-50/70 border border-red-200">
@@ -212,7 +223,7 @@ export const AreaDetailDrawer: React.FC<AreaDetailDrawerProps> = ({ area, onClos
             <span>6. COORDINATION REQUIRED</span>
           </div>
           <p className="text-xs text-slate-700 font-medium leading-relaxed bg-white/80 p-3 rounded-xl border border-red-100">
-            {area.coordinationRequired}
+            {area.coordinationRequired ?? NOT_AVAILABLE_TEXT}
           </p>
         </div>
       </div>
@@ -241,7 +252,7 @@ export const AreaDetailDrawer: React.FC<AreaDetailDrawerProps> = ({ area, onClos
 
         <button
           onClick={() => {
-            alert(`Escalation directive triggered for ${area.name}. EOC Notification dispatched to ${area.currentResponse.responsibleAuthority}.`);
+            alert(`Escalation workflow is not connected to a real notification channel in this build (${area.name}).`);
             onClose();
           }}
           className="flex-1 py-2.5 px-3.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-bold shadow-md shadow-red-700/20 flex items-center justify-center gap-1.5 transition-all"

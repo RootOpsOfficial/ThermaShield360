@@ -2,355 +2,498 @@ import { WeatherCurrent, WeatherHourly, WeatherDailyForecast, DataSourceLabel } 
 import { calculateWBGT, calculateUTCI, calculateHeatIndex, categorizeThermalStress } from './thermalEngine.js';
 import { getCachedProvenanceLedger } from '../services/validation/provenanceLedger.js';
 import { fuseMultiSourceRecords } from '../services/fusion/multiSourceFusionEngine.js';
-import { isOpenMeteoInCooldown, setOpenMeteoCooldown, clearOpenMeteoCooldown } from '../services/data/openMeteoLimiter.js';
+import {
+  isOpenMeteoInCooldown,
+  getOpenMeteoCooldownRemainingSeconds,
+  setOpenMeteoCooldown,
+} from '../services/data/openMeteoLimiter.js';
+import { fetchClimatologyBaseline } from '../services/earlyWarning/climatologyBaseline.js';
+import {
+  classifyHeatwaveDay,
+  detectHeatwaveEpisode,
+  heatwaveAlertCode,
+  interpolateMonthlyNormal,
+  regionFromElevation,
+  HeatwaveAlertCode,
+  HeatwaveEpisode,
+  HeatwaveRegion,
+  DatedAssessment,
+} from './heatwaveClassifier.js';
+import { DataUnavailableError, freshnessStatus, STALE_MAX_AGE_MS, DataStatus } from './dataStatus.js';
 
-interface CachedWeatherData {
-  timestamp: number;
-  current: WeatherCurrent;
-  hourly: WeatherHourly[];
-  daily: WeatherDailyForecast[];
+/**
+ * Weather service — REAL DATA ONLY.
+ *
+ * Every number returned here comes from a validated provider response (Open-Meteo,
+ * optionally fused with the already-ingested ECMWF / NOAA model records). When no valid
+ * real data exists the function throws DataUnavailableError; it never generates values.
+ * "current" is a numerical-model analysis (dataType MODEL_ANALYSIS), not a station observation.
+ */
+
+const OPEN_METEO_URL = 'https://api.open-meteo.com/v1/forecast';
+const PROVIDER_NAME = 'Open-Meteo';
+const REQUEST_TIMEOUT_MS = 8000;
+const CACHE_TTL_MS = 5 * 60 * 1000; // provider "current" interval is 15 min; 5 min is safe
+const PAST_DAYS = 3; // for episode day-count; not shown as forecast days
+const HEATWAVE_CLIMATOLOGY_THRESHOLD_C = 40;
+const CLIMATOLOGY_WAIT_MS = 3500;
+
+export interface HeatwaveMeta {
+  region: HeatwaveRegion;
+  regionBasis: string;
+  episode: HeatwaveEpisode | null;
+  alertCode: HeatwaveAlertCode;
+  normalsAvailable: boolean;
+  normalsSource: string | null;
+  normalsReferencePeriod: string | null;
+  note: string;
 }
 
-const cache: Map<string, CachedWeatherData> = new Map();
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes fresh cache
-const inFlightWeatherFetches = new Map<string, Promise<{
+export interface WeatherResult {
   current: WeatherCurrent;
   hourly: WeatherHourly[];
   daily: WeatherDailyForecast[];
   source: DataSourceLabel;
-}>>();
-
-// Map WMO weather codes to human text
-function decodeWeatherCode(code: number): string {
-  if (code === 0) return 'Clear Sunny Sky';
-  if (code === 1 || code === 2) return 'Mostly Sunny & Clear';
-  if (code === 3) return 'Partly Cloudy';
-  if (code === 45 || code === 48) return 'Hazy Sunshine';
-  if (code >= 51 && code <= 67) return 'Light Scattered Showers';
-  if (code >= 80 && code <= 82) return 'Rain Showers';
-  if (code >= 95) return 'Thunderstorm Warning';
-  return 'Clear Warm Sky';
+  status: DataStatus;
+  heatwave: HeatwaveMeta;
 }
 
-// Generate location-agnostic meteorological fallback based on current hour
-// NOT Pune-specific — uses generic temperate zone profile as modelled estimate
-function getFallbackModelledWeather(lat: number, lng: number): {
-  current: WeatherCurrent;
-  hourly: WeatherHourly[];
-  daily: WeatherDailyForecast[];
+interface CacheEntry {
+  fetchedAtMs: number;
+  result: WeatherResult;
+}
+
+const cache: Map<string, CacheEntry> = new Map();
+const inFlight = new Map<string, Promise<WeatherResult>>();
+
+function num(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function round1(v: number): number {
+  return Math.round(v * 10) / 10;
+}
+
+function decodeWeatherCode(code: number | null): string | null {
+  if (code === null) return null;
+  if (code === 0) return 'Clear Sky';
+  if (code === 1 || code === 2) return 'Mostly Clear';
+  if (code === 3) return 'Overcast';
+  if (code === 45 || code === 48) return 'Fog / Haze';
+  if (code >= 51 && code <= 57) return 'Drizzle';
+  if (code >= 61 && code <= 67) return 'Rain';
+  if (code >= 71 && code <= 77) return 'Snow';
+  if (code >= 80 && code <= 82) return 'Rain Showers';
+  if (code >= 95) return 'Thunderstorm';
+  return 'Mixed Conditions';
+}
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function dayNameFor(dateIso: string, todayIso: string): string {
+  const todayMs = Date.parse(`${todayIso}T00:00:00Z`);
+  const dMs = Date.parse(`${dateIso}T00:00:00Z`);
+  const diff = Math.round((dMs - todayMs) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  return DAYS[new Date(dMs).getUTCDay()];
+}
+
+function hourLabel(h: number): string {
+  return h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h - 12} PM`;
+}
+
+function windowLabel(startHour: number, endHourExclusive: number): string {
+  return `${hourLabel(startHour % 24)} – ${hourLabel(endHourExclusive % 24)}`;
+}
+
+function validPlausible(temp: number, rh: number, windKmh: number, dni: number): boolean {
+  return temp > -60 && temp < 60 && rh >= 0 && rh <= 100 && windKmh >= 0 && windKmh < 300 && dni >= 0 && dni < 1500;
+}
+
+interface HourPoint {
+  dateIso: string;
+  hour: number;
+  temp: number;
+  rh: number;
+  windKmh: number;
+  dni: number;
+  apparent: number | null;
+  uv: number | null;
+  wbgt: number;
+  utci: number;
+}
+
+/** Parse + validate an Open-Meteo response. Throws DataUnavailableError(INVALID_RESPONSE). */
+function parseOpenMeteo(data: any): {
+  utcOffsetSeconds: number;
+  elevation: number | null;
+  observedAtMs: number;
+  todayIso: string;
+  currentHourPoint: { temp: number; rh: number; windKmh: number; dni: number; apparent: number | null };
+  currentRaw: { pressure: number | null; windDir: number | null; code: number | null };
+  hours: HourPoint[];
+  dailyRaw: Map<string, { tMax: number | null; tMin: number | null; feelsMax: number | null }>;
 } {
-  const now = new Date();
-  const currentHour = now.getHours();
+  const bad = (msg: string) => new DataUnavailableError(PROVIDER_NAME, 'INVALID_RESPONSE', `Open-Meteo response invalid: ${msg}`);
+  if (!data || typeof data !== 'object') throw bad('empty body');
 
-  // Generic diurnal temperature profile — NOT Pune-specific
-  const hourAngle = ((currentHour - 14) / 24) * 2 * Math.PI;
-  const tempCycle = Math.cos(hourAngle);
-  // Latitude-based base temp estimation (rough tropics vs temperate)
-  const absLat = Math.abs(lat);
-  const baseTemp = absLat < 25 ? 31.0 : absLat < 40 ? 26.0 : 20.0;
-  const tempAmplitude = 7.0;
-  const currentTemp = Math.round((baseTemp + tempAmplitude * tempCycle) * 10) / 10;
+  const c = data.current;
+  const h = data.hourly;
+  const d = data.daily;
+  if (!c || !h || !d || !Array.isArray(h.time) || !Array.isArray(d.time)) throw bad('missing current/hourly/daily blocks');
 
-  // Relative humidity is inverse to temp: lowest at peak heat (32%), highest at dawn (68%)
-  const rh = Math.round(50 - 20 * tempCycle);
+  const utcOffsetSeconds = num(data.utc_offset_seconds);
+  if (utcOffsetSeconds === null) throw bad('missing utc_offset_seconds');
+  if (typeof c.time !== 'string') throw bad('missing current.time');
 
-  // Solar irradiance peak at 12:30 (up to 880 W/m²)
-  let solar = 0;
-  if (currentHour >= 6 && currentHour <= 18) {
-    const solarFraction = Math.sin(((currentHour - 6) / 12) * Math.PI);
-    solar = Math.round(Math.max(0, solarFraction * 890));
+  const cTemp = num(c.temperature_2m);
+  const cRh = num(c.relative_humidity_2m);
+  const cWind = num(c.wind_speed_10m);
+  const cDni = num(c.direct_normal_irradiance);
+  if (cTemp === null || cRh === null || cWind === null || cDni === null) {
+    throw bad('current block lacks temperature, humidity, wind or irradiance');
+  }
+  if (!validPlausible(cTemp, cRh, cWind, cDni)) throw bad('current values outside plausible range');
+
+  // Open-Meteo returns local wall-clock time (timezone=auto) plus utc_offset_seconds.
+  const observedAtMs = Date.parse(`${c.time}:00Z`) - utcOffsetSeconds * 1000;
+  if (!Number.isFinite(observedAtMs)) throw bad('unparseable current.time');
+  const todayIso = c.time.slice(0, 10);
+
+  const hours: HourPoint[] = [];
+  for (let i = 0; i < h.time.length; i++) {
+    const t = num(h.temperature_2m?.[i]);
+    const r = num(h.relative_humidity_2m?.[i]);
+    const w = num(h.wind_speed_10m?.[i]);
+    const s = num(h.direct_normal_irradiance?.[i]);
+    if (t === null || r === null || w === null || s === null) continue; // never substitute missing inputs
+    if (!validPlausible(t, r, w, s)) continue;
+    const timeStr: string = h.time[i];
+    const wbgt = calculateWBGT(t, r, s, w / 3.6);
+    const utci = calculateUTCI(t, r, w / 3.6, s);
+    if (wbgt === null || utci === null) continue;
+    hours.push({
+      dateIso: timeStr.slice(0, 10),
+      hour: parseInt(timeStr.slice(11, 13), 10),
+      temp: t,
+      rh: r,
+      windKmh: w,
+      dni: s,
+      apparent: num(h.apparent_temperature?.[i]),
+      uv: num(h.uv_index?.[i]),
+      wbgt,
+      utci,
+    });
+  }
+  if (hours.length === 0) throw bad('no hourly record with complete inputs');
+
+  const dailyRaw = new Map<string, { tMax: number | null; tMin: number | null; feelsMax: number | null }>();
+  for (let i = 0; i < d.time.length; i++) {
+    dailyRaw.set(d.time[i], {
+      tMax: num(d.temperature_2m_max?.[i]),
+      tMin: num(d.temperature_2m_min?.[i]),
+      feelsMax: num(d.apparent_temperature_max?.[i]),
+    });
   }
 
-  const wind = Math.round((2.5 + 1.8 * Math.sin((currentHour / 24) * 2 * Math.PI)) * 10) / 10;
-  const heatIndex = calculateHeatIndex(currentTemp, rh);
-  const feelsLike = heatIndex;
+  return {
+    utcOffsetSeconds,
+    elevation: num(data.elevation),
+    observedAtMs,
+    todayIso,
+    currentHourPoint: { temp: cTemp, rh: cRh, windKmh: cWind, dni: cDni, apparent: num(c.apparent_temperature) },
+    currentRaw: { pressure: num(c.surface_pressure), windDir: num(c.wind_direction_10m), code: num(c.weather_code) },
+    hours,
+    dailyRaw,
+  };
+}
 
+function peakWindow(dayHours: HourPoint[], peak: HourPoint): string {
+  // Contiguous hours around the peak within 1.0 °C WBGT of the day's maximum.
+  const byHour = new Map(dayHours.map((p) => [p.hour, p]));
+  let start = peak.hour;
+  let end = peak.hour;
+  while (byHour.has(start - 1) && byHour.get(start - 1)!.wbgt >= peak.wbgt - 1.0) start--;
+  while (byHour.has(end + 1) && byHour.get(end + 1)!.wbgt >= peak.wbgt - 1.0) end++;
+  return windowLabel(start, end + 1);
+}
+
+async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: number): Promise<WeatherResult> {
+  const p = parseOpenMeteo(data);
+
+  // Climatological normals (NASA POWER, cached 12 h). Bounded wait: if slow, departure is INDETERMINATE
+  // this time and the cached baseline is used on subsequent requests.
+  const climPromise = fetchClimatologyBaseline(lat, lng, HEATWAVE_CLIMATOLOGY_THRESHOLD_C).catch(() => null);
+  const clim = await Promise.race([
+    climPromise,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), CLIMATOLOGY_WAIT_MS)),
+  ]);
+  const monthlyMax: Array<number | null> | null =
+    clim && clim.available ? clim.monthlyNormals.map((m) => m.normalMaxTempC) : null;
+
+  // ---- current: validated Open-Meteo values, optionally replaced by fused model consensus ----
+  let fused: ReturnType<typeof fuseMultiSourceRecords> | null = null;
+  const cachedLedger = getCachedProvenanceLedger(lat, lng);
+  if (cachedLedger && cachedLedger.records) {
+    try {
+      fused = fuseMultiSourceRecords(cachedLedger.records);
+    } catch (e) {
+      console.warn('[WeatherService] fusion warning:', (e as Error)?.message);
+    }
+  }
+
+  const cp = p.currentHourPoint;
+  const fusedTemp = num(fused?.fusedTemperatureC);
+  const fusedRh = num(fused?.fusedHumidityPct);
+  const fusedWindMs = num(fused?.fusedWindSpeedMs);
+  const fusedSolar = num(fused?.fusedSolarRadiationWm2);
+  const fusedPressure = num(fused?.fusedPressureHpa);
+  const anyFused = [fusedTemp, fusedRh, fusedWindMs, fusedSolar, fusedPressure].some((v) => v !== null);
+  const allFused = [fusedTemp, fusedRh, fusedWindMs, fusedSolar].every((v) => v !== null);
+
+  const temp = fusedTemp ?? cp.temp;
+  const rh = fusedRh ?? cp.rh;
+  const windKmh = fusedWindMs !== null ? round1(fusedWindMs * 3.6) : cp.windKmh;
+  const solar = fusedSolar ?? cp.dni;
+  const pressure = fusedPressure ?? p.currentRaw.pressure;
+
+  const contributing = (fused?.contributingModels ?? []).map((m) => m.model || m.source).filter(Boolean);
+  const providerLabel = anyFused
+    ? `Multi-model fusion (${contributing.join(' + ') || 'ECMWF/NOAA'})${allFused ? '' : ` with ${PROVIDER_NAME} for unfused variables`}`
+    : PROVIDER_NAME;
+
+  const hi = calculateHeatIndex(temp, rh);
+  const status = freshnessStatus(p.observedAtMs, retrievedAtMs);
+  if (status === 'NOT AVAILABLE') {
+    throw new DataUnavailableError(PROVIDER_NAME, 'INVALID_RESPONSE', 'Provider data is older than the freshness limit');
+  }
+
+  // UV at the current local hour, only if the provider supplied it
+  const curHour = parseInt(String(data.current.time).slice(11, 13), 10);
+  const uvPoint = p.hours.find((x) => x.dateIso === p.todayIso && x.hour === curHour);
+
+  const code = p.currentRaw.code;
   const current: WeatherCurrent = {
-    temp: currentTemp,
-    feelsLike,
-    humidity: rh,
-    windSpeed: Math.round(wind * 3.6 * 10) / 10, // km/h
-    windDirection: 260,
-    solarIrradiance: solar,
-    uvIndex: currentHour >= 10 && currentHour <= 15 ? 10 : currentHour >= 7 && currentHour <= 17 ? 5 : 0,
-    pressure: 1012,
-    weatherCode: 0,
-    weatherDescription: 'MODELLED — Live Source Unavailable',
-    source: 'MODELLED',
-    lastUpdated: now.toISOString(),
+    temp: round1(temp),
+    feelsLike: round1(hi),
+    humidity: Math.round(rh),
+    windSpeed: round1(windKmh),
+    windDirection: p.currentRaw.windDir,
+    solarIrradiance: Math.round(solar),
+    uvIndex: uvPoint?.uv ?? null,
+    pressure: pressure !== null ? Math.round(pressure) : null,
+    weatherCode: code,
+    weatherDescription: decodeWeatherCode(code),
+    source: status === 'VERIFIED' ? 'LIVE' : 'STALE',
+    lastUpdated: new Date(p.observedAtMs).toISOString(),
+    observedAt: new Date(p.observedAtMs).toISOString(),
+    retrievedAt: new Date(retrievedAtMs).toISOString(),
+    provider: providerLabel,
+    dataType: 'MODEL_ANALYSIS',
+    status: pressure === null || uvPoint?.uv == null ? (status === 'VERIFIED' ? 'PARTIAL' : status) : status,
+    utcOffsetSeconds: p.utcOffsetSeconds,
   };
 
-  const hourly: WeatherHourly[] = [];
-  for (let h = 0; h < 24; h++) {
-    const angle = ((h - 14) / 24) * 2 * Math.PI;
-    const cosVal = Math.cos(angle);
-    const t = Math.round((baseTemp + tempAmplitude * cosVal) * 10) / 10;
-    const r = Math.round(50 - 20 * cosVal);
-    let s = 0;
-    if (h >= 6 && h <= 18) {
-      s = Math.round(Math.max(0, Math.sin(((h - 6) / 12) * Math.PI) * 890));
-    }
-    const w = 2.8;
-    const wb = calculateWBGT(t, r, s, w);
-    const ut = calculateUTCI(t, r, w, s);
-    const hi = calculateHeatIndex(t, r);
-    const rk = categorizeThermalStress(wb, ut);
+  // ---- hourly: today's local calendar day, real inputs only ----
+  const todayHours = p.hours.filter((x) => x.dateIso === p.todayIso);
+  const hourly: WeatherHourly[] = todayHours.map((x) => ({
+    time: hourLabel(x.hour),
+    hour: x.hour,
+    temp: round1(x.temp),
+    feelsLike: round1(x.apparent ?? calculateHeatIndex(x.temp, x.rh)),
+    humidity: Math.round(x.rh),
+    windSpeed: round1(x.windKmh),
+    solarRadiation: Math.round(x.dni),
+    wbgt: x.wbgt,
+    utci: x.utci,
+    heatIndex: round1(calculateHeatIndex(x.temp, x.rh)),
+    riskLevel: categorizeThermalStress(x.wbgt, x.utci, x.temp),
+  }));
 
-    const periodStr = h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h - 12} PM`;
-    hourly.push({
-      time: periodStr,
-      hour: h,
-      temp: t,
-      feelsLike: hi,
-      humidity: r,
-      windSpeed: Math.round(w * 3.6 * 10) / 10,
-      solarRadiation: s,
-      wbgt: wb,
-      utci: ut,
-      heatIndex: hi,
-      riskLevel: rk,
-    });
-  }
-
-  const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  // ---- daily: derived from the real hourly series; no fixed humidity / irradiance / peak window ----
+  const region = regionFromElevation(p.elevation);
+  const assessments: DatedAssessment[] = [];
   const daily: WeatherDailyForecast[] = [];
-  // 16 days temperature progression reflecting Pune pre/post-monsoon & October Heat surge
-  const maxTemps = [38.6, 39.2, 40.1, 39.6, 38.2, 38.0, 37.8, 38.4, 39.1, 39.7, 40.2, 40.8, 41.2, 40.5, 39.8, 39.0];
-  const minTemps = [24.5, 25.1, 25.8, 25.2, 24.3, 23.9, 24.4, 24.9, 25.5, 26.0, 26.7, 27.3, 26.8, 25.9, 25.2, 24.6];
+  const dates = Array.from(p.dailyRaw.keys()).sort();
 
-  for (let d = 0; d < 16; d++) {
-    const fDate = new Date();
-    fDate.setDate(now.getDate() + d);
-    const dayName = d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : daysOfWeek[fDate.getDay()];
-    const tMax = maxTemps[d];
-    const tMin = minTemps[d];
-    const avgRh = Math.max(28, 44 - Math.round((tMax - 37) * 2));
-    const peakSol = 880 + (d % 4) * 20;
-    const wb = calculateWBGT(tMax, avgRh, peakSol, 2.5);
-    const ut = calculateUTCI(tMax, avgRh, 2.5, peakSol);
-    const risk = categorizeThermalStress(wb, ut);
-    const isHeatwave = tMax >= 40.0 ? 'Severe Heatwave' : tMax >= 38.5 ? 'Heatwave' : 'None';
+  for (const dateIso of dates) {
+    const raw = p.dailyRaw.get(dateIso)!;
+    const normal = monthlyMax ? interpolateMonthlyNormal(monthlyMax, dateIso) : null;
+    const assessment = classifyHeatwaveDay(raw.tMax, normal, region);
+    assessments.push({ date: dateIso, assessment });
+
+    if (dateIso < p.todayIso) continue; // past days only feed episode counting
+    const dayHours = p.hours.filter((x) => x.dateIso === dateIso);
+    if (raw.tMax === null || raw.tMin === null || dayHours.length === 0) continue; // omit rather than invent
+
+    const peak = dayHours.reduce((a, b) => (b.wbgt > a.wbgt ? b : a));
+    const humidityAvg = Math.round(dayHours.reduce((s, x) => s + x.rh, 0) / dayHours.length);
+    const solarMax = Math.round(Math.max(...dayHours.map((x) => x.dni)));
+    const risk = categorizeThermalStress(peak.wbgt, peak.utci, peak.temp);
+    const cat = assessment.category;
+    const hwStatus: WeatherDailyForecast['heatwaveStatus'] =
+      cat === 'SEVERE_HEATWAVE' ? 'Severe Heatwave' : cat === 'HEATWAVE' ? 'Heatwave' : cat === 'INDETERMINATE' ? 'Indeterminate' : 'None';
 
     daily.push({
-      date: fDate.toISOString().split('T')[0],
-      dayName,
-      tempMax: tMax,
-      tempMin: tMin,
-      feelsLikeMax: Math.round((tMax + 3.8) * 10) / 10,
-      humidityAvg: avgRh,
-      solarRadiationMax: peakSol,
+      date: dateIso,
+      dayName: dayNameFor(dateIso, p.todayIso),
+      tempMax: round1(raw.tMax),
+      tempMin: round1(raw.tMin),
+      feelsLikeMax: round1(raw.feelsMax ?? Math.max(...dayHours.map((x) => calculateHeatIndex(x.temp, x.rh)))),
+      humidityAvg,
+      solarRadiationMax: solarMax,
       riskLevel: risk,
-      heatwaveStatus: isHeatwave,
-      peakPeriod: '12:30 PM – 4:30 PM',
-      summary: isHeatwave === 'Severe Heatwave'
-        ? 'Severe heat alert. Peak thermal stress afternoon.'
-        : isHeatwave === 'Heatwave'
-        ? 'Heatwave advisory active. High daytime heat.'
-        : 'Warm season conditions within seasonal tolerance.',
+      heatwaveStatus: hwStatus,
+      peakPeriod: peakWindow(dayHours, peak),
+      summary:
+        cat === 'SEVERE_HEATWAVE'
+          ? `Meets severe heat-wave criteria (${assessment.basis}). Peak WBGT ${peak.wbgt}°C.`
+          : cat === 'HEATWAVE'
+          ? `Meets heat-wave criteria (${assessment.basis}). Peak WBGT ${peak.wbgt}°C.`
+          : cat === 'INDETERMINATE'
+          ? `Heat-wave criteria cannot be evaluated: ${assessment.basis}.`
+          : `Heat-wave criteria not met. Peak WBGT ${peak.wbgt}°C.`,
+      wbgtMax: peak.wbgt,
+      utciMax: peak.utci,
+      peakHour: peak.hour,
+      humidityAtPeak: Math.round(peak.rh),
+      windAtPeakMs: round1(peak.windKmh / 3.6),
+      normalTmaxC: assessment.normalTmaxC,
+      departureC: assessment.departureC,
+      heatwaveBasis: assessment.basis,
     });
   }
 
-  return { current, hourly, daily };
+  if (daily.length === 0 || daily[0].date !== p.todayIso) {
+    throw new DataUnavailableError(PROVIDER_NAME, 'INVALID_RESPONSE', 'Daily forecast for today could not be derived from provider data');
+  }
+
+  const episode = detectHeatwaveEpisode(assessments, p.todayIso);
+  const normalsAvailable = !!monthlyMax && daily.some((x) => x.normalTmaxC !== null && x.normalTmaxC !== undefined);
+
+  const heatwave: HeatwaveMeta = {
+    region,
+    regionBasis:
+      region === 'HILLY'
+        ? `Elevation ${p.elevation} m >= 1000 m: hilly-terrain criteria applied`
+        : 'Plains criteria applied (coastal/plains cannot be distinguished from coordinates alone)',
+    episode,
+    alertCode: episode ? heatwaveAlertCode(episode) : 'GREEN',
+    normalsAvailable,
+    normalsSource: clim && clim.available ? `${clim.provider} — ${clim.dataset}` : null,
+    normalsReferencePeriod: clim && clim.available ? clim.referencePeriod : null,
+    note:
+      'IMD numeric heat-wave criteria applied to a single model grid point. This is not an official IMD declaration; ' +
+      'IMD uses station networks and its own 1981-2010 normals. Departure uses a coarse-grid reanalysis normal ' +
+      (normalsAvailable ? '(available).' : '(UNAVAILABLE — departure-based criteria are reported as indeterminate).'),
+  };
+
+  return { current, hourly, daily, source: current.source, status: current.status as DataStatus, heatwave };
 }
 
-export async function fetchWeatherData(
-  lat: number,
-  lng: number
-): Promise<{
-  current: WeatherCurrent;
-  hourly: WeatherHourly[];
-  daily: WeatherDailyForecast[];
-  source: DataSourceLabel;
-}> {
+function withStale(entry: CacheEntry, nowMs: number): WeatherResult | null {
+  const observedMs = Date.parse(entry.result.current.observedAt || entry.result.current.lastUpdated);
+  const age = nowMs - observedMs;
+  if (!Number.isFinite(age) || age > STALE_MAX_AGE_MS) return null;
+  const status: DataStatus = freshnessStatus(observedMs, nowMs) === 'VERIFIED' ? entry.result.status : 'STALE';
+  const source: DataSourceLabel = status === 'STALE' ? 'STALE' : entry.result.source;
+  return {
+    ...entry.result,
+    status,
+    source,
+    current: { ...entry.result.current, source, status: status },
+  };
+}
+
+export async function fetchWeatherData(lat: number, lng: number): Promise<WeatherResult> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    throw new DataUnavailableError(PROVIDER_NAME, 'INVALID_COORDINATES', 'Valid latitude and longitude are required');
+  }
+
   const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)}`;
   const cached = cache.get(cacheKey);
+  const now = Date.now();
 
-  // Return fresh cache if within TTL (5 minutes) and verified LIVE
-  if (cached && cached.current.source === 'LIVE' && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return {
-      current: cached.current,
-      hourly: cached.hourly,
-      daily: cached.daily,
-      source: cached.current.source,
-    };
+  if (cached && now - cached.fetchedAtMs < CACHE_TTL_MS) {
+    const fresh = withStale(cached, now);
+    if (fresh) return fresh;
   }
 
-  // Single-flight deduplication: if request for these coordinates is already in flight, wait for it
-  const existingInFlight = inFlightWeatherFetches.get(cacheKey);
-  if (existingInFlight) {
-    return existingInFlight;
-  }
+  const existing = inFlight.get(cacheKey);
+  if (existing) return existing;
 
-  // If in rate-limit backoff period, use stale cache if available or compute model without polluting cache
   if (isOpenMeteoInCooldown()) {
-    if (cached) {
-      return {
-        current: cached.current,
-        hourly: cached.hourly,
-        daily: cached.daily,
-        source: cached.current.source,
-      };
-    }
-    const fallback = getFallbackModelledWeather(lat, lng);
-    return { ...fallback, source: 'MODELLED' as DataSourceLabel };
+    const stale = cached ? withStale(cached, now) : null;
+    if (stale) return stale;
+    const wait = getOpenMeteoCooldownRemainingSeconds();
+    throw new DataUnavailableError(PROVIDER_NAME, 'RATE_LIMITED', 'Weather provider rate limit; retry shortly', wait);
   }
 
-  const fetchPromise = (async () => {
-    const startTime = Date.now();
+  const promise = (async (): Promise<WeatherResult> => {
+    const startedAt = Date.now();
     try {
+      const params = new URLSearchParams({
+        latitude: String(lat),
+        longitude: String(lng),
+        current:
+          'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,direct_normal_irradiance',
+        hourly:
+          'temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,direct_normal_irradiance,uv_index',
+        daily: 'temperature_2m_max,temperature_2m_min,apparent_temperature_max',
+        forecast_days: '16',
+        past_days: String(PAST_DAYS),
+        timezone: 'auto',
+      });
+
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000); // 6s timeout for fast response
-
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,direct_normal_irradiance&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,weather_code,wind_speed_10m,uv_index,direct_normal_irradiance&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,uv_index_max,precipitation_probability_max&forecast_days=16&timezone=auto`;
-
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
+      const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      let res: Response;
+      try {
+        res = await fetch(`${OPEN_METEO_URL}?${params.toString()}`, { signal: controller.signal });
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
       if (res.status === 429) {
         const retryHeader = res.headers.get('retry-after');
         const backoffSec = retryHeader ? Math.min(60, parseInt(retryHeader, 10) || 25) : 25;
         setOpenMeteoCooldown(backoffSec);
-        console.warn(`[WeatherService] Open-Meteo HTTP 429 rate limit hit. Cooldown set to ${backoffSec}s`);
-        if (cached) {
-          return {
-            current: cached.current,
-            hourly: cached.hourly,
-            daily: cached.daily,
-            source: cached.current.source,
-          };
-        }
-        const fallback = getFallbackModelledWeather(lat, lng);
-        return { ...fallback, source: 'MODELLED' as DataSourceLabel };
+        console.warn(`[WeatherService] Open-Meteo HTTP 429; cooldown ${backoffSec}s`);
+        throw new DataUnavailableError(PROVIDER_NAME, 'RATE_LIMITED', 'Weather provider rate limit; retry shortly', backoffSec);
       }
-
       if (!res.ok) {
-        throw new Error(`Weather service HTTP ${res.status}`);
+        throw new DataUnavailableError(PROVIDER_NAME, 'FAILED', `Weather provider returned HTTP ${res.status}`);
       }
 
-      const data = await res.json();
-      console.log(`[WeatherService] Provider=Open-Meteo Status=200 Latency=${Date.now() - startTime}ms Lat=${lat} Lng=${lng}`);
-
-      const c = data.current;
-      const h = data.hourly;
-      const d = data.daily;
-
-      // Ingest and fuse live operational models if ledger already cached in memory
-      let fusedConsensus: any = null;
-      const cachedLedger = getCachedProvenanceLedger(lat, lng);
-      if (cachedLedger && cachedLedger.records) {
-        try {
-          fusedConsensus = fuseMultiSourceRecords(cachedLedger.records);
-        } catch (e) {
-          console.warn('Fusion pipeline warning in weatherService:', e);
-        }
+      let json: any;
+      try {
+        json = await res.json();
+      } catch {
+        throw new DataUnavailableError(PROVIDER_NAME, 'INVALID_RESPONSE', 'Weather provider returned invalid JSON');
       }
 
-      const currentTemp = fusedConsensus?.fusedTemperatureC ?? c.temperature_2m;
-      const rh = fusedConsensus?.fusedHumidityPct ?? c.relative_humidity_2m;
-      const windKmH = fusedConsensus?.fusedWindSpeedMs != null
-        ? Math.round(fusedConsensus.fusedWindSpeedMs * 3.6 * 10) / 10
-        : c.wind_speed_10m;
-      const solar = fusedConsensus?.fusedSolarRadiationWm2 ?? c.direct_normal_irradiance ?? 0;
-      const pressure = fusedConsensus?.fusedPressureHpa ?? c.surface_pressure ?? 1013;
-      const feelsLike = calculateHeatIndex(currentTemp, rh);
-
-      const current: WeatherCurrent = {
-        temp: Math.round(currentTemp * 10) / 10,
-        feelsLike: Math.round(feelsLike * 10) / 10,
-        humidity: Math.round(rh),
-        windSpeed: Math.round(windKmH * 10) / 10,
-        windDirection: c.wind_direction_10m || 0,
-        solarIrradiance: Math.round(solar),
-        uvIndex: h.uv_index ? h.uv_index[new Date().getHours()] || 7 : 7,
-        pressure: Math.round(pressure),
-        weatherCode: c.weather_code || 0,
-        weatherDescription: decodeWeatherCode(c.weather_code || 0),
-        source: 'LIVE',
-        lastUpdated: new Date().toISOString(),
-      };
-
-      const hourly: WeatherHourly[] = [];
-      const totalHourlyCount = Math.min(24, (h.time || []).length);
-      for (let i = 0; i < totalHourlyCount; i++) {
-        const timeIso = h.time[i];
-        const hourNum = new Date(timeIso).getHours();
-        const t = h.temperature_2m[i];
-        const r = h.relative_humidity_2m[i];
-        const wSpeed = h.wind_speed_10m[i];
-        const sRad = h.direct_normal_irradiance ? h.direct_normal_irradiance[i] || 0 : 0;
-        const wb = calculateWBGT(t, r, sRad, wSpeed / 3.6);
-        const ut = calculateUTCI(t, r, wSpeed / 3.6, sRad);
-        const hi = h.apparent_temperature ? h.apparent_temperature[i] : calculateHeatIndex(t, r);
-        const rk = categorizeThermalStress(wb, ut);
-
-        const periodStr = hourNum === 0 ? '12 AM' : hourNum < 12 ? `${hourNum} AM` : hourNum === 12 ? '12 PM' : `${hourNum - 12} PM`;
-
-        hourly.push({
-          time: periodStr,
-          hour: hourNum,
-          temp: Math.round(t * 10) / 10,
-          feelsLike: Math.round(hi * 10) / 10,
-          humidity: Math.round(r),
-          windSpeed: Math.round(wSpeed * 10) / 10,
-          solarRadiation: Math.round(sRad),
-          wbgt: wb,
-          utci: ut,
-          heatIndex: Math.round(hi * 10) / 10,
-          riskLevel: rk,
-        });
-      }
-
-      const daily: WeatherDailyForecast[] = [];
-      const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-      const totalDailyCount = Math.min(16, (d.time || []).length);
-
-      for (let j = 0; j < totalDailyCount; j++) {
-        const dateStr = d.time[j];
-        const dayDate = new Date(dateStr);
-        const dayName = j === 0 ? 'Today' : j === 1 ? 'Tomorrow' : daysOfWeek[dayDate.getDay()];
-        const tMax = d.temperature_2m_max[j];
-        const tMin = d.temperature_2m_min[j];
-        const feelsMax = d.apparent_temperature_max[j] || tMax + 3;
-        const solarEst = 850;
-        const wb = calculateWBGT(tMax, 40, solarEst, 2.5);
-        const ut = calculateUTCI(tMax, 40, 2.5, solarEst);
-        const rk = categorizeThermalStress(wb, ut);
-        const isHeatwave = tMax >= 40.0 ? 'Severe Heatwave' : tMax >= 38.5 ? 'Heatwave' : 'None';
-
-        daily.push({
-          date: dateStr,
-          dayName,
-          tempMax: Math.round(tMax * 10) / 10,
-          tempMin: Math.round(tMin * 10) / 10,
-          feelsLikeMax: Math.round(feelsMax * 10) / 10,
-          humidityAvg: 42,
-          solarRadiationMax: solarEst,
-          riskLevel: rk,
-          heatwaveStatus: isHeatwave,
-          peakPeriod: '12:30 PM – 4:30 PM',
-          summary: isHeatwave !== 'None' ? 'Extreme thermal stress forecasted. Avoid peak outdoor hours.' : 'Warm day with moderate thermal load.',
-        });
-      }
-
-      const result = { current, hourly, daily, source: 'LIVE' as DataSourceLabel };
-      cache.set(cacheKey, { timestamp: Date.now(), ...result });
+      const result = await buildResult(lat, lng, json, Date.now());
+      cache.set(cacheKey, { fetchedAtMs: Date.now(), result });
+      console.log(`[WeatherService] Provider=${PROVIDER_NAME} Status=${result.status} Latency=${Date.now() - startedAt}ms`);
       return result;
-    } catch (_err) {
-      if (cached) {
-        return {
-          current: cached.current,
-          hourly: cached.hourly,
-          daily: cached.daily,
-          source: cached.current.source,
-        };
+    } catch (err: any) {
+      // Serve last valid REAL data, flagged STALE with its original timestamp. Errors are never cached as data.
+      const stale = cached ? withStale(cached, Date.now()) : null;
+      if (stale) {
+        console.warn(`[WeatherService] Refresh failed (${err?.message}); serving STALE data from ${stale.current.observedAt}`);
+        return { ...stale, status: 'STALE', source: 'STALE', current: { ...stale.current, status: 'STALE', source: 'STALE' } };
       }
-      const fallback = getFallbackModelledWeather(lat, lng);
-      return { ...fallback, source: 'MODELLED' as DataSourceLabel };
+      if (err instanceof DataUnavailableError) throw err;
+      if (err?.name === 'AbortError') {
+        throw new DataUnavailableError(PROVIDER_NAME, 'TIMEOUT', 'Weather provider timed out');
+      }
+      throw new DataUnavailableError(PROVIDER_NAME, 'FAILED', 'Weather provider unreachable');
     } finally {
-      inFlightWeatherFetches.delete(cacheKey);
+      inFlight.delete(cacheKey);
     }
   })();
 
-  inFlightWeatherFetches.set(cacheKey, fetchPromise);
-  return fetchPromise;
+  inFlight.set(cacheKey, promise);
+  return promise;
 }

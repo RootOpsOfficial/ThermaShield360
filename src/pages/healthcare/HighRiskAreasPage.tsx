@@ -700,7 +700,7 @@ export const HighRiskAreasPage: React.FC = () => {
             Total Vulnerable is calculated using the bounded union formula: <em>V = Pop × [1 - (1-S)×(1-O)×(1-C)]</em> to avoid multi-group duplicate counting.
           </span>
           <span className="font-semibold text-slate-600">
-            Source: Official Census 2011 • NFHS-5 Health Survey • IMD Real-Time Weather
+            Source: Official Census 2011 • NFHS-5 Health Survey • Open-Meteo model weather
           </span>
         </div>
       </div>

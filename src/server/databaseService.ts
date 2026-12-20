@@ -509,9 +509,20 @@ export async function saveWeatherObservations(
 ): Promise<void> {
   if (!observations || observations.length === 0) return;
 
+  // Integrity guard: never persist demo/synthetic rows or rows missing a measurement into production tables.
+  const clean = observations.filter(
+    (o) =>
+      (o as any).data_source_type !== 'DEMO_IMPORT' &&
+      Object.values(o as Record<string, unknown>).length > 0 && [(o as any).temp_c, (o as any).wbgt_c, (o as any).utci_c, (o as any).heat_index_c].every((v) => typeof v === 'number' && Number.isFinite(v))
+  );
+  if (clean.length !== observations.length) {
+    console.warn(`[DatabaseService] saveWeatherObservations: rejected ${observations.length - clean.length} incomplete/demo row(s)`);
+  }
+  if (clean.length === 0) return;
+
   const { error } = await supabase
     .from('weather_observations')
-    .upsert(observations, { onConflict: 'location_key,observed_at' });
+    .upsert(clean, { onConflict: 'location_key,observed_at' });
 
   if (error) {
     console.warn('[DatabaseService] saveWeatherObservations error:', error.message);

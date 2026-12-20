@@ -314,38 +314,9 @@ export function getProtectionResources(): ProtectionResourceItem[] {
   ];
 }
 
-let alertsStore: MunicipalAlertItem[] = [
-  {
-    id: 'al-1',
-    severity: 'Critical',
-    what: 'Extreme thermal stress with severe daytime protection shortfall.',
-    where: 'Ward 21 (Kasba Peth - Mandai Wholesale Market)',
-    when: 'Today, 11:30 AM – 4:30 PM (Peak Solar Load)',
-    why: 'Dense asphalt massing (+3.2°C UHI elevation) combined with heavy informal crowd presence.',
-    action: 'Deploy 3 mobile misting tankers and activate 24/7 cooling centers.',
-    status: 'Active',
-  },
-  {
-    id: 'al-2',
-    severity: 'High',
-    what: 'High daytime thermal strain across industrial worker sheds.',
-    where: 'Ward 18 (Hadapsar - Gadital Interchange)',
-    when: 'Today, 12:00 PM – 4:00 PM',
-    why: 'Low tree canopy (16%) and metal roofing causing extreme radiant heat buildup.',
-    action: 'Enforce mandatory construction cool-down pauses and open civic centers.',
-    status: 'Active',
-  },
-  {
-    id: 'al-3',
-    severity: 'Developing',
-    what: 'Elevated daytime sun exposure on intercity transit corridors.',
-    where: 'Ward 25 (Swargate Bus Terminus & Jedhe Chowk)',
-    when: 'Today, 1:00 PM – 5:00 PM',
-    why: 'Paved transit concourse absorbing intense solar irradiance without shade.',
-    action: 'Erect temporary fabric tensile canopies and verify cold drinking water taps.',
-    status: 'Active',
-  },
-];
+// In-memory store ONLY for alerts authored through the API while the database is unreachable.
+// It starts empty: no alerts are ever seeded.
+let alertsStore: MunicipalAlertItem[] = [];
 
 export async function getMunicipalAlertsList(): Promise<MunicipalAlertItem[]> {
   if (supabase) {

@@ -38,7 +38,7 @@ export const HealthForecastPage: React.FC = () => {
             3–5 Day Health Impact Forecast
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-            Forward clinical risk trajectory combining IMD surface weather, thermal stress (WBGT/UTCI), and demographic vulnerability.
+            Forward clinical risk trajectory combining Open-Meteo model weather, thermal stress (WBGT/UTCI), and demographic vulnerability.
           </p>
         </div>
 
@@ -218,14 +218,14 @@ export const HealthForecastPage: React.FC = () => {
                   Health Model Provenance
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Calibrated against IMD historical Pune heatwaves (2018–2025).
+                  Not calibrated against historical health outcomes: no validated outcome dataset is connected.
                 </p>
               </div>
 
               <div className="space-y-2.5 text-xs">
                 <div className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 border border-slate-100">
                   <span className="text-slate-600 font-medium">Weather Ingest</span>
-                  <span className="font-bold text-slate-900">IMD Synoptic / Open-Meteo</span>
+                  <span className="font-bold text-slate-900">Open-Meteo (model analysis)</span>
                 </div>
 
                 <div className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 border border-slate-100">

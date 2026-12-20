@@ -43,7 +43,7 @@ export const HealthCommandCenterPage: React.FC = () => {
       <div className="flex flex-col items-center justify-center min-h-[460px] text-slate-500 text-sm gap-3">
         <div className="w-8 h-8 border-3 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
         <p className="font-bold text-slate-700 text-base">Connecting to Health Command Center Feed...</p>
-        <p className="text-xs text-slate-400">Loading IMD synoptic telemetry & modelled healthcare impact data</p>
+        <p className="text-xs text-slate-400">Loading weather data & modelled healthcare impact</p>
       </div>
     );
   }
@@ -255,7 +255,7 @@ export const HealthCommandCenterPage: React.FC = () => {
               5-Day Health Impact Outlook
             </h2>
           </div>
-          <span className="text-[11px] text-slate-400 font-medium">Modelled Health Risk • IMD Weather Basis</span>
+          <span className="text-[11px] text-slate-400 font-medium">Modelled Health Risk • Open-Meteo Weather Basis</span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">

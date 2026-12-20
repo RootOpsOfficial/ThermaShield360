@@ -11,6 +11,8 @@
 
 import { calculateWBGT, calculateUTCI, calculateHeatIndex, categorizeThermalStress } from './thermalEngine.js';
 import { fetchWeatherData } from './weatherService.js';
+import { isOpenMeteoInCooldown, getOpenMeteoCooldownRemainingSeconds, setOpenMeteoCooldown } from '../services/data/openMeteoLimiter.js';
+import { DataUnavailableError } from './dataStatus.js';
 
 export interface SpatialGridCell {
   id: string;
@@ -26,7 +28,8 @@ export interface SpatialGridCell {
   riskScore: number; // 0 - 100
   riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical';
   intensity: number; // 0.0 - 1.0 normalized for continuous canvas rendering
-  source: 'OBSERVED_GRID' | 'CALCULATED_SPATIAL' | 'LOCAL_STATION';
+  /** Open-Meteo current-conditions model analysis at this grid point (not a station observation) */
+  source: 'MODEL_ANALYSIS_GRID';
   stationName?: string;
   surfaceType?: string;
 }
@@ -52,6 +55,10 @@ export interface SpatialHeatmapResponse {
   timestamp: string;
   sourceAttribution: string;
   totalPoints: number;
+  /** Grid points requested vs. points for which the provider returned complete, valid data */
+  coverage?: { requested: number; withData: number };
+  /** Time of the provider data (latest across cells), ISO 8601 UTC */
+  dataTime?: string;
 }
 
 // Memory cache for spatial grids to avoid repeated external fetching
@@ -105,52 +112,69 @@ export const INDIA_METEOROLOGICAL_NODES = [
   { id: 'guwahati', name: 'Guwahati (Borjhar)', lat: 26.1445, lng: 91.7362, baseElevation: 55 },
 ];
 
+type PointWeather = { temp: number; humidity: number; windSpeed: number; solar: number; pressure: number | null; observedAt: string | null };
+
 /**
- * High-performance batch coordinate fetch using Open-Meteo multi-coordinate API
+ * Batch coordinate fetch using the Open-Meteo multi-coordinate API.
+ * Only points whose temperature, humidity, wind AND irradiance are all present and plausible are returned;
+ * a point with any missing input is omitted — values are never defaulted.
  */
-async function fetchMultiPointWeather(coords: { lat: number; lng: number }[]): Promise<Map<string, {
-  temp: number;
-  humidity: number;
-  windSpeed: number;
-  solar: number;
-  pressure: number;
-}>> {
-  const result = new Map<string, any>();
+export async function fetchMultiPointWeather(coords: { lat: number; lng: number }[]): Promise<Map<string, PointWeather>> {
+  const result = new Map<string, PointWeather>();
   if (coords.length === 0) return result;
 
-  // Open-Meteo accepts comma separated lat & lng (up to ~50 coords per batch call)
+  if (isOpenMeteoInCooldown()) {
+    throw new DataUnavailableError('Open-Meteo', 'RATE_LIMITED', 'Weather provider rate limit; retry shortly', getOpenMeteoCooldownRemainingSeconds());
+  }
+
   const lats = coords.map((c) => c.lat.toFixed(4)).join(',');
   const lngs = coords.map((c) => c.lng.toFixed(4)).join(',');
-
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,direct_normal_irradiance,surface_pressure&timezone=auto`;
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6500);
+  let res: Response;
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6500);
-    const res = await fetch(url, { signal: controller.signal });
+    res = await fetch(url, { signal: controller.signal });
+  } catch (err: any) {
+    throw new DataUnavailableError('Open-Meteo', err?.name === 'AbortError' ? 'TIMEOUT' : 'FAILED', 'Weather provider unreachable');
+  } finally {
     clearTimeout(timeout);
-
-    if (res.ok) {
-      const data = await res.json();
-      // If single point or multiple points
-      const arr = Array.isArray(data) ? data : [data];
-      arr.forEach((item: any, idx: number) => {
-        const coord = coords[idx];
-        if (!coord) return;
-        const key = `${coord.lat.toFixed(4)},${coord.lng.toFixed(4)}`;
-        const c = item.current || {};
-        result.set(key, {
-          temp: Number(c.temperature_2m ?? 32),
-          humidity: Number(c.relative_humidity_2m ?? 45),
-          windSpeed: Number(c.wind_speed_10m ?? 8),
-          solar: Number(c.direct_normal_irradiance ?? 650),
-          pressure: Number(c.surface_pressure ?? 1013),
-        });
-      });
-    }
-  } catch (err) {
-    console.warn('[SpatialPipeline] Batch Open-Meteo query failed:', err);
   }
+
+  if (res.status === 429) {
+    const retry = Math.min(60, parseInt(res.headers.get('retry-after') || '', 10) || 25);
+    setOpenMeteoCooldown(retry);
+    throw new DataUnavailableError('Open-Meteo', 'RATE_LIMITED', 'Weather provider rate limit; retry shortly', retry);
+  }
+  if (!res.ok) throw new DataUnavailableError('Open-Meteo', 'FAILED', `Weather provider returned HTTP ${res.status}`);
+
+  let data: any;
+  try {
+    data = await res.json();
+  } catch {
+    throw new DataUnavailableError('Open-Meteo', 'INVALID_RESPONSE', 'Weather provider returned invalid JSON');
+  }
+
+  const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  const arr = Array.isArray(data) ? data : [data];
+  arr.forEach((item: any, idx: number) => {
+    const coord = coords[idx];
+    if (!coord) return;
+    const c = item?.current;
+    if (!c || !isNum(c.temperature_2m) || !isNum(c.relative_humidity_2m) || !isNum(c.wind_speed_10m) || !isNum(c.direct_normal_irradiance)) return;
+    if (c.temperature_2m < -60 || c.temperature_2m > 60 || c.relative_humidity_2m < 0 || c.relative_humidity_2m > 100 || c.wind_speed_10m < 0 || c.direct_normal_irradiance < 0) return;
+    const offset = isNum(item.utc_offset_seconds) ? item.utc_offset_seconds : null;
+    const obsMs = typeof c.time === 'string' && offset !== null ? Date.parse(`${c.time}:00Z`) - offset * 1000 : NaN;
+    result.set(`${coord.lat.toFixed(4)},${coord.lng.toFixed(4)}`, {
+      temp: c.temperature_2m,
+      humidity: c.relative_humidity_2m,
+      windSpeed: c.wind_speed_10m,
+      solar: c.direct_normal_irradiance,
+      pressure: isNum(c.surface_pressure) ? c.surface_pressure : null,
+      observedAt: Number.isFinite(obsMs) ? new Date(obsMs).toISOString() : null,
+    });
+  });
 
   return result;
 }
@@ -254,24 +278,8 @@ export async function generateSpatialHeatmap(
   // Batch query Open-Meteo for real observed meteorological parameters
   const weatherMap = await fetchMultiPointWeather(sampleCoords);
 
-  // Fallback to central weather if network is constrained
-  const centerLat = (clampedNorth + clampedSouth) / 2;
-  const centerLng = (clampedEast + clampedWest) / 2;
-  let fallbackWeather = { temp: 33.5, humidity: 48, windSpeed: 9.0, solar: 720, pressure: 1012 };
-
-  try {
-    const centerRes = await fetchWeatherData(centerLat, centerLng);
-    if (centerRes && centerRes.current) {
-      fallbackWeather = {
-        temp: centerRes.current.temp,
-        humidity: centerRes.current.humidity,
-        windSpeed: centerRes.current.windSpeed,
-        solar: centerRes.current.solarIrradiance,
-        pressure: centerRes.current.pressure || 1012,
-      };
-    }
-  } catch {
-    // Keep baseline
+  if (weatherMap.size === 0) {
+    throw new DataUnavailableError('Open-Meteo', 'INVALID_RESPONSE', 'No grid point returned complete, valid weather data');
   }
 
   // Run the shared Thermal Stress and Heat Risk calculations across all cells
@@ -282,18 +290,18 @@ export async function generateSpatialHeatmap(
   let minHeatIndex = Infinity;
   let maxHeatIndex = -Infinity;
 
-  const cells: SpatialGridCell[] = sampleCoords.map((coord, idx) => {
+  const cells: SpatialGridCell[] = [];
+  let latestDataMs = 0;
+  sampleCoords.forEach((coord, idx) => {
     const key = `${coord.lat.toFixed(4)},${coord.lng.toFixed(4)}`;
-    const weather = weatherMap.get(key) || fallbackWeather;
+    const weather = weatherMap.get(key);
+    if (!weather) return; // no real data for this grid point: omitted, never synthesized
 
-    // Physical biometeorological lapse rate and latitude temperature variation:
-    // Temperatures naturally trend warmer in the interior plains and cooler at higher latitudes / coasts
-    const latVariation = Math.sin((coord.lat / 30) * Math.PI) * 1.5;
-    const inlandEffect = (coord.lng > 75 && coord.lng < 82 ? 1.2 : -0.8);
-    const cellTemp = Math.round((weather.temp + (weatherMap.has(key) ? 0 : latVariation + inlandEffect)) * 10) / 10;
-    const cellRh = Math.max(15, Math.min(95, Math.round(weather.humidity + (coord.lat > 25 ? -5 : 4))));
+    const cellTemp = Math.round(weather.temp * 10) / 10;
+    const cellRh = Math.round(weather.humidity);
     const windMs = Math.max(0.6, weather.windSpeed / 3.6);
-    const cellSolar = Math.max(0, weather.solar);
+    const cellSolar = weather.solar;
+    if (weather.observedAt) latestDataMs = Math.max(latestDataMs, Date.parse(weather.observedAt));
 
     // Calculate core thermal stress indices using the canonical thermalEngine.ts
     const wbgt = calculateWBGT(cellTemp, cellRh, cellSolar, windMs);
@@ -331,7 +339,7 @@ export async function generateSpatialHeatmap(
       (n) => Math.abs(n.lat - coord.lat) < 0.3 && Math.abs(n.lng - coord.lng) < 0.3
     );
 
-    return {
+    cells.push({
       id: `cell-${idx}-${coord.lat.toFixed(2)}-${coord.lng.toFixed(2)}`,
       lat: coord.lat,
       lng: coord.lng,
@@ -345,9 +353,9 @@ export async function generateSpatialHeatmap(
       riskScore,
       riskLevel: thermalStress,
       intensity: Math.round(intensity * 100) / 100,
-      source: weatherMap.has(key) ? 'OBSERVED_GRID' : 'CALCULATED_SPATIAL',
+      source: 'MODEL_ANALYSIS_GRID',
       stationName: nearestNode ? nearestNode.name : undefined,
-    };
+    });
   });
 
   const now = new Date();
@@ -377,8 +385,10 @@ export async function generateSpatialHeatmap(
     },
     cells,
     timestamp,
-    sourceAttribution: 'Live Open-Meteo & IMD Grid Observations • ThermaShield Biometeorology (WBGT & UTCI)',
+    sourceAttribution: 'Open-Meteo model analysis (current conditions) at grid points • WBGT & UTCI calculated by ThermaShield 360 (not measured)',
     totalPoints: cells.length,
+    coverage: { requested: sampleCoords.length, withData: cells.length },
+    dataTime: latestDataMs > 0 ? new Date(latestDataMs).toISOString() : undefined,
   };
 
   gridCache.set(cacheKey, { timestamp: Date.now(), data: response });

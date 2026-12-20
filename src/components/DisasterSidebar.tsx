@@ -185,7 +185,7 @@ export const DisasterSidebar: React.FC = () => {
               </span>
             </div>
             <p className="text-[11px] font-bold text-slate-800 mt-1">Inter-Agency Mobilization</p>
-            <p className="text-[9px] text-slate-500 font-medium">IMD Radar • Health • Civil Defense</p>
+            <p className="text-[9px] text-slate-500 font-medium">Heat • Health • Civil Defense</p>
           </div>
         </div>
       </aside>
