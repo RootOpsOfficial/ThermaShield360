@@ -1,4 +1,5 @@
 import React from 'react';
+import { fmtInt, fmtThousands, fmtSignedPct, fmtOrNA } from '../../lib/fmt.js';
 import { useHealthcare } from '../../context/HealthcareContext.js';
 import {
   Users,
@@ -16,10 +17,10 @@ export const VulnerablePopulationPage: React.FC = () => {
   if (!summary) return null;
 
   const areas = summary.highRiskAreas || [];
-  const totalVulnerable = areas.reduce((acc, a) => acc + a.vulnerablePopulation, 0);
-  const totalElderly = areas.reduce((acc, a) => acc + a.vulnerabilityBreakdown.elderly65Plus, 0);
-  const totalWorkers = areas.reduce((acc, a) => acc + a.vulnerabilityBreakdown.outdoorWorkers, 0);
-  const totalChronic = areas.reduce((acc, a) => acc + a.vulnerabilityBreakdown.chronicConditions, 0);
+  const totalVulnerable = areas.reduce((acc, a) => acc + (a.vulnerablePopulation ?? 0), 0);
+  const totalElderly = areas.reduce((acc, a) => acc + (a.vulnerabilityBreakdown.elderly65Plus ?? 0), 0);
+  const totalWorkers = areas.reduce((acc, a) => acc + (a.vulnerabilityBreakdown.outdoorWorkers ?? 0), 0);
+  const totalChronic = areas.reduce((acc, a) => acc + (a.vulnerabilityBreakdown.chronicConditions ?? 0), 0);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -149,16 +150,16 @@ export const VulnerablePopulationPage: React.FC = () => {
                     <span className="text-[10px] text-slate-400">{w.zone}</span>
                   </td>
                   <td className="py-3 px-3 font-black text-slate-900">
-                    {w.vulnerablePopulation.toLocaleString()}
+                    {fmtInt(w.vulnerablePopulation)}
                   </td>
                   <td className="py-3 px-3 font-semibold text-rose-700">
-                    {w.vulnerabilityBreakdown.elderly65Plus.toLocaleString()}
+                    {fmtInt(w.vulnerabilityBreakdown.elderly65Plus)}
                   </td>
                   <td className="py-3 px-3 font-semibold text-amber-700">
-                    {w.vulnerabilityBreakdown.outdoorWorkers.toLocaleString()}
+                    {fmtInt(w.vulnerabilityBreakdown.outdoorWorkers)}
                   </td>
                   <td className="py-3 px-3 font-semibold text-blue-700">
-                    {w.vulnerabilityBreakdown.chronicConditions.toLocaleString()}
+                    {fmtInt(w.vulnerabilityBreakdown.chronicConditions)}
                   </td>
                   <td className="py-3 px-3">
                     <span

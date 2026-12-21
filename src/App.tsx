@@ -32,6 +32,7 @@ import { ThermalStressPage } from './pages/ThermalStressPage.js';
 import { HeatRiskMapPage } from './pages/HeatRiskMapPage.js';
 import { EarlyWarningHeatwavePage } from './pages/EarlyWarningHeatwavePage.js';
 import { NearbyHealthcarePage } from './pages/NearbyHealthcarePage.js';
+import { ErrorBoundary } from './components/common/ErrorBoundary.js';
 import { SafeRoutePage } from './pages/SafeRoutePage.js';
 import { ProtectionPage } from './pages/ProtectionPage.js';
 import { AdaptiveResponsePage } from './pages/AdaptiveResponsePage.js';
@@ -639,7 +640,9 @@ export default function App() {
               <HealthcareProvider>
                 <DisasterProvider>
                   <RouteCoordinator />
-                  <MainContent />
+                  <ErrorBoundary scope="this dashboard">
+                    <MainContent />
+                  </ErrorBoundary>
                 </DisasterProvider>
               </HealthcareProvider>
             </MunicipalProvider>

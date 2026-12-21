@@ -72,11 +72,16 @@ export interface HealthcareDayForecast {
   wbgt: number;
   utci: number;
   healthRisk: 'Low' | 'Moderate' | 'High' | 'Critical';
-  hospitalizationRisk: 'Normal' | 'Elevated' | 'High' | 'Severe';
-  hospitalizationIncreasePct: number;
-  mortalityRiskSignal: 'Low' | 'Low-to-Moderate' | 'Moderate' | 'Elevated';
-  trend: 'Increasing' | 'Peak Sustained' | 'Easing' | 'Stable';
-  peakHours: string;
+  /** No validated hospitalization model exists: always null until one is sourced. */
+  hospitalizationRisk: 'Normal' | 'Elevated' | 'High' | 'Severe' | null;
+  hospitalizationIncreasePct: number | null;
+  /** No validated mortality model exists: always null until one is sourced. */
+  mortalityRiskSignal: 'Low' | 'Low-to-Moderate' | 'Moderate' | 'Elevated' | null;
+  /** Day-over-day change of forecast Tmax (real values); null for the first day. */
+  trend: 'Increasing' | 'Peak Sustained' | 'Easing' | 'Stable' | null;
+  /** Shared heat-wave classifier result for the day (model-derived, not an IMD declaration). */
+  heatwaveStatus?: 'None' | 'Heatwave' | 'Severe Heatwave' | 'Indeterminate';
+  peakHours: string | null;
   clinicalNotes: string;
 }
 
@@ -85,22 +90,23 @@ export interface HealthcareRiskArea {
   wardName: string;
   zone: string;
   center: [number, number];
-  population: number;
-  seniors65Plus: number;
-  workers: number;
-  outdoorWorkers: number;
-  chronicComorbidities: number;
-  totalVulnerable: number;
+  /** Author-supplied estimate from the curated ward dataset; not an official census figure. */
+  population: number | null;
+  seniors65Plus: number | null;
+  workers: number | null;
+  outdoorWorkers: number | null;
+  chronicComorbidities: number | null;
+  totalVulnerable: number | null;
   heatRisk: 'Critical' | 'High' | 'Moderate' | 'Low';
   healthRisk: 'Critical' | 'High' | 'Moderate' | 'Low';
-  expectedDemand: 'Critical Surge' | 'High Surge' | 'Moderate' | 'Baseline';
-  expectedDailyAdmissions: number;
-  vulnerablePopulation: number;
+  expectedDemand: 'Critical Surge' | 'High Surge' | 'Moderate' | 'Baseline' | null;
+  expectedDailyAdmissions: number | null;
+  vulnerablePopulation: number | null;
   vulnerableExposureNotes: string;
   vulnerabilityBreakdown: {
-    elderly65Plus: number;
-    outdoorWorkers: number;
-    chronicConditions: number;
+    elderly65Plus: number | null;
+    outdoorWorkers: number | null;
+    chronicConditions: number | null;
   };
   recommendedHealthAction: string;
   thermalStress?: string;
@@ -154,8 +160,8 @@ export interface HealthcareFacilityReadiness {
 }
 
 export interface HealthcareDemandCapacity {
-  expectedDemandPatients: number; // MODELLED
-  expectedDemandLevel: 'Critical Surge' | 'High Surge' | 'Moderate' | 'Baseline';
+  expectedDemandPatients: number | null; // no validated demand model: null
+  expectedDemandLevel: 'Critical Surge' | 'High Surge' | 'Moderate' | 'Baseline' | null;
   isCapacityEntered: boolean;
   availableCapacityBeds: number | null; // FACILITY ENTERED
   capacityGapPatients: number | null; // Calculated difference
@@ -165,7 +171,7 @@ export interface HealthcareDemandCapacity {
   updatedBy?: string;
   projected3DayDemand: Array<{
     day: string;
-    demand: number;
+    demand: number | null;
     capacity: number | null;
     gap: number | null;
     status: string;
@@ -206,7 +212,7 @@ export interface HealthcareSummary {
       title: string;
       status: string;
       level: string;
-      score: number;
+      score: number | null;
       explanation: string;
       badge: ProvenanceTag;
     };
@@ -226,14 +232,16 @@ export interface HealthcareSummary {
     };
     expectedPatientDemand: {
       title: string;
-      demandLevel: string;
-      estimatedPatientsPerDay: number;
+      demandLevel: string | null;
+      estimatedPatientsPerDay: number | null;
       explanation: string;
       badge: ProvenanceTag;
     };
   };
   facilityProfile: FacilityProfileData;
   fiveDayOutlook: HealthcareDayForecast[];
+  /** Today's real hourly series (local hour, calculated WBGT/UTCI). Empty when unavailable. */
+  diurnal: Array<{ hour: number; time: string; temp: number; wbgt: number; utci: number; riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' }>;
   highRiskAreas: HealthcareRiskArea[];
   facilityReadiness: HealthcareFacilityReadiness;
   demandCapacity: HealthcareDemandCapacity;
@@ -251,8 +259,8 @@ export interface HealthcareSummary {
     when: string;
     why: string;
     status: string;
-  };
-  activeAlert: HealthcareAlert;
+  } | null;
+  activeAlert: HealthcareAlert | null;
 }
 
 export interface HealthcareLocationDemandDrivers {
@@ -266,23 +274,23 @@ export interface HealthcareLocationDemandDrivers {
   peakTemp: number;
   feelsLike: number;
   humidity: number;
-  uhiOffsetDegC: number;
-  builtDensityPct: number;
-  expectedDailyPatientDemand: number;
-  surgeStatus: 'Critical Surge' | 'High Surge' | 'Moderate' | 'Baseline';
-  vulnerablePopulationTotal: number;
+  uhiOffsetDegC: number | null;
+  builtDensityPct: number | null;
+  expectedDailyPatientDemand: number | null;
+  surgeStatus: 'Critical Surge' | 'High Surge' | 'Moderate' | 'Baseline' | null;
+  vulnerablePopulationTotal: number | null;
   vulnerabilityBreakdown: {
-    elderly65Plus: number;
-    outdoorWorkers: number;
-    chronicConditions: number;
-    pediatricAndPregnant: number;
-  };
+    elderly65Plus: number | null;
+    outdoorWorkers: number | null;
+    chronicConditions: number | null;
+    pediatricAndPregnant: number | null;
+  } | null;
   clinicalCaseloadModel: {
     heatExhaustionOPD: number;
     heatStrokeEmergencyAdmissions: number;
     electrolyteDehydrationCases: number;
     cardiacStrainCases: number;
-  };
+  } | null;
   primaryDemandDrivers: string[];
   localSubAreas: HealthcareRiskArea[];
   recommendedInterventions: string[];

@@ -15,16 +15,25 @@ export const RiskTrendPage: React.FC = () => {
 
   if (!summary) return null;
 
-  // Diurnal risk progression throughout daytime hours
-  const diurnalHours = [
-    { time: '08:00 AM', temp: 28.5, wbgt: 24.2, label: 'Low Baseline', color: 'bg-emerald-500', alert: 'Safe morning outpatient routine' },
-    { time: '10:00 AM', temp: 32.1, wbgt: 26.8, label: 'Rising Strain', color: 'bg-amber-400', alert: 'Outdoor workers begin thermal loading' },
-    { time: '12:00 PM', temp: 36.8, wbgt: 29.5, label: 'High Exposure', color: 'bg-orange-500', alert: 'Acute dehydration presentations start' },
-    { time: '02:00 PM', temp: 39.2, wbgt: 31.4, label: 'Peak Trauma Window', color: 'bg-rose-600', alert: 'Peak heat stroke & syncope danger' },
-    { time: '04:00 PM', temp: 38.0, wbgt: 30.6, label: 'Severe Sustained', color: 'bg-rose-500', alert: 'Elevated core body temperatures' },
-    { time: '06:00 PM', temp: 34.5, wbgt: 27.8, label: 'Gradual Easing', color: 'bg-amber-500', alert: 'Nighttime heat retention in dense wards' },
-    { time: '08:00 PM', temp: 31.2, wbgt: 25.5, label: 'Elevated Night', color: 'bg-slate-400', alert: 'Lack of nocturnal cooling recovery' },
-  ];
+  // Real hourly series for today (calculated WBGT/UTCI from Open-Meteo hourly inputs).
+  const LABELS: Record<string, { label: string; color: string }> = {
+    Low: { label: 'Low', color: 'bg-emerald-500' },
+    Moderate: { label: 'Moderate', color: 'bg-amber-400' },
+    High: { label: 'High', color: 'bg-orange-500' },
+    Extreme: { label: 'Extreme', color: 'bg-rose-600' },
+  };
+  const hourLabel = (h: number) => `${((h + 11) % 12) + 1}:00 ${h < 12 ? 'AM' : 'PM'}`;
+  const diurnalHours = (summary.diurnal || []).map((h) => ({
+    time: hourLabel(h.hour),
+    temp: h.temp,
+    wbgt: Math.round(h.wbgt * 10) / 10,
+    label: LABELS[h.riskLevel]?.label ?? h.riskLevel,
+    color: LABELS[h.riskLevel]?.color ?? 'bg-slate-400',
+    alert: `Calculated heat-stress category: ${h.riskLevel}`,
+    peak: false,
+  }));
+  const maxWbgt = diurnalHours.reduce((m, h) => Math.max(m, h.wbgt), -Infinity);
+  diurnalHours.forEach((h) => { h.peak = h.wbgt === maxWbgt; });
 
   const clinicalStages = [
     {
@@ -95,16 +104,19 @@ export const RiskTrendPage: React.FC = () => {
             </h3>
           </div>
           <span className="text-xs font-bold text-rose-700 bg-rose-50 px-3 py-1 rounded-xl border border-rose-200">
-            Peak Danger: 11:30 AM – 4:30 PM
+            {diurnalHours.length ? `Peak calculated WBGT: ${diurnalHours.find((h) => h.peak)?.time}` : 'Hourly data not available'}
           </span>
         </div>
 
+        {diurnalHours.length === 0 && (
+          <p className="text-sm text-slate-500 font-medium">NOT AVAILABLE — no validated hourly forecast for this location.</p>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
           {diurnalHours.map((h, i) => (
             <div
               key={i}
               className={`p-3.5 rounded-2xl border text-left flex flex-col justify-between transition-all ${
-                h.time.includes('02:00 PM') || h.time.includes('04:00 PM')
+                h.peak
                   ? 'bg-rose-50/60 border-rose-200 ring-1 ring-rose-400/30'
                   : 'bg-slate-50/80 border-slate-100'
               }`}

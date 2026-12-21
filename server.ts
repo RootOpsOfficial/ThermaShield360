@@ -33,7 +33,6 @@ import {
 } from './src/server/geoData.js';
 import { reverseGeocodeGoogle, searchAddressGoogle } from './src/server/googleGeocodingService.js';
 import { fetchNearbyProtectionPlaces } from './src/server/googlePlacesService.js';
-import { computeThermalSafeRoutesGoogle } from './src/server/googleRoutesService.js';
 import { calculateWBGT, calculateUTCI, calculateHeatIndex, categorizeThermalStress, calculateCompositeRiskScore, compositeRiskBreakdown, getThermalCitizenExplanation, estimateMeanRadiantTemperature } from './src/server/thermalEngine.js';
 import { fetchWeatherData } from './src/server/weatherService.js';
 import { DataUnavailableError, unavailableBody } from './src/server/dataStatus.js';
@@ -133,22 +132,35 @@ const devOrigins = [
   'http://127.0.0.1:5173',
 ];
 
+function originHostname(origin: string): string | null {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return null;
+  }
+}
+
 app.use((req, res, next) => {
   const origin = req.headers.origin;
 
   if (origin) {
+    const host = originHostname(origin);
+    // Cloudflare preview/production domains: match on the parsed hostname and require https.
+    const isCloudflareHost =
+      !!host &&
+      origin.startsWith('https://') &&
+      (host.endsWith('.pages.dev') || host.endsWith('.workers.dev'));
     const isAllowed =
       configuredOrigins.includes(origin) ||
-      origin.endsWith('.pages.dev') ||
-      origin.endsWith('.workers.dev') ||
-      origin === 'https://thermashield360.rootopsofficial.workers.dev' ||
+      isCloudflareHost ||
       (process.env.NODE_ENV !== 'production' && devOrigins.some((dev) => origin.startsWith(dev))) ||
       configuredOrigins.length === 0;
 
     if (isAllowed) {
       res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      // The API uses no cookies (Bearer/Authorization header only), so credentialed CORS is not needed.
     }
+    res.setHeader('Vary', 'Origin');
   }
 
   res.setHeader(
@@ -2031,16 +2043,35 @@ app.post('/api/routes', async (req: Request, res: Response) => {
     const destLabel = destParam.label || req.body?.destLabel || 'Destination';
 
     const weather = await fetchWeatherData(originLat, originLng);
-    const wbgt = calculateWBGT(weather.current.temp, weather.current.humidity, weather.current.solarIrradiance, 2.5);
-    const utci = calculateUTCI(weather.current.temp, weather.current.humidity, 2.5, weather.current.solarIrradiance);
-    const riskLevel = categorizeThermalStress(wbgt, utci);
+    const windMs = weather.current.windSpeed / 3.6;
+    const wbgt = calculateWBGT(weather.current.temp, weather.current.humidity, weather.current.solarIrradiance, windMs);
+    const utci = calculateUTCI(weather.current.temp, weather.current.humidity, windMs, weather.current.solarIrradiance);
+    const riskLevel = categorizeThermalStress(wbgt, utci, weather.current.temp);
 
-    const routesResult = await generateRoutes(
+    const result = await generateRoutes(
       { lat: originLat, lng: originLng, label: originLabel },
       { lat: destLat, lng: destLng, label: destLabel },
-      riskLevel,
-      weather.current.temp
+      riskLevel
     );
+
+    // Departure guidance from today's REAL remaining hourly series (calculated WBGT); no canned windows.
+    const nowHour = locationLocalHour(weather.current.utcOffsetSeconds);
+    const remaining = (weather.hourly || []).filter((h) => h.hour >= nowHour && h.hour >= 6 && h.hour <= 20);
+    const hourText = (h: number) => `${((h + 11) % 12) + 1}:00 ${h < 12 ? 'AM' : 'PM'}`;
+    let departureAdvice: Record<string, unknown> | null = null;
+    if (remaining.length > 0) {
+      const lowest = remaining.reduce((m, h) => (h.wbgt < m.wbgt ? h : m), remaining[0]);
+      const highest = remaining.reduce((m, h) => (h.wbgt > m.wbgt ? h : m), remaining[0]);
+      departureAdvice = {
+        bestTimeToLeave: `${hourText(lowest.hour)} (lowest calculated WBGT ${lowest.wbgt.toFixed(1)}°C for the rest of today)`,
+        peakHeatPeriod: `${hourText(highest.hour)} (highest calculated WBGT ${highest.wbgt.toFixed(1)}°C)`,
+        routeRisk: riskLevel,
+        advice: `Current ambient heat-stress category is ${riskLevel} (calculated WBGT ${wbgt.toFixed(1)}°C). Route heat exposure is not route-specific.`,
+        hourlyThermalProjection: remaining
+          .filter((h) => h.hour % 2 === 0)
+          .map((h) => ({ time: hourText(h.hour), wbgt: Number(h.wbgt.toFixed(1)), risk: h.riskLevel })),
+      };
+    }
 
     res.json({
       origin: { lat: originLat, lng: originLng, label: originLabel },
@@ -2053,9 +2084,10 @@ app.post('/api/routes', async (req: Request, res: Response) => {
         wbgt,
         utci,
       },
-      departureAdvice: routesResult.departureAdvice,
-      routes: [routesResult.safeAndFast, routesResult.thermalSafe, routesResult.fastest],
-      nearbyResources: routesResult.nearbyResources,
+      departureAdvice,
+      routes: result.routes,
+      nearbyResources: result.nearbyResources,
+      assessment: result.assessment,
     });
   } catch (err) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));

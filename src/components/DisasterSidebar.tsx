@@ -26,7 +26,7 @@ export const DisasterSidebar: React.FC = () => {
   const { activeDisasterPage, setActiveDisasterPage, summary, alerts, responseTasks } = useDisaster();
 
   const criticalCount = summary?.highRiskAreas?.criticalCount ?? 3;
-  const activeAlertsCount = alerts?.length ?? 4;
+  const activeAlertsCount = alerts?.length ?? 0;
   const activeTasksCount = responseTasks?.filter((t) => t.status === 'Active Response').length ?? 3;
   const shortfallPct = summary?.protectionShortfall?.overallShortfallPct ?? 53;
 

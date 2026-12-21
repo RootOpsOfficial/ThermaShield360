@@ -1,6 +1,6 @@
 import { PUNE_WARDS, HEALTHCARE_FACILITIES, calculateDistanceKm } from './geoData.js';
 import { WardInfo , CuratedWardInfo } from './types.js';
-import { calculateWBGT, calculateUTCI, calculateHeatIndex, categorizeThermalStress } from './thermalEngine.js';
+import { calculateWBGT, calculateUTCI, calculateHeatIndex, categorizeThermalStress, calculateCompositeRiskScore } from './thermalEngine.js';
 import { fetchWeatherData } from './weatherService.js';
 import {
   HealthcareSummary,
@@ -655,105 +655,25 @@ export function resolveWardsForLocation(
   const locName = locationName || `Location at ${lat.toFixed(3)}°N, ${lng.toFixed(3)}°E`;
   const cleanName = locName.split(',')[0].trim();
 
-  const dynamicWards: CuratedWardInfo[] = [
-    {
-      id: `gen-${Math.round(lat * 100)}-1`,
-      name: `${cleanName}: Core Commercial & Market Corridor`,
-      zone: 'Central Urban Core',
-      center: [lat, lng],
-      bounds: [],
-      population: 145000,
-      vulnerableCount: 36000,
-      treeCanopyPct: 15,
-      builtDensityPct: 85,
-      vulnerabilityIndex: 77,
-      uhiOffsetDegC: 2.7,
-      highRiskAreas: [`${cleanName} Central Bazaar`, `${cleanName} Main Road Junction`, 'Public Bus Stop'],
-      lowRiskAreas: [`${cleanName} Municipal Park`, 'Civic Garden'],
-    },
-    {
-      id: `gen-${Math.round(lat * 100)}-2`,
-      name: `${cleanName}: Transit & Railway Station Junction`,
-      zone: 'Transit & Logistics Corridor',
-      center: [lat + 0.012, lng + 0.009],
-      bounds: [],
-      population: 130000,
-      vulnerableCount: 31000,
-      treeCanopyPct: 18,
-      builtDensityPct: 78,
-      vulnerabilityIndex: 71,
-      uhiOffsetDegC: 2.3,
-      highRiskAreas: ['Station Forecourt Tarmac', 'Auto & Taxi Stand Open Bay', 'Goods Yard'],
-      lowRiskAreas: ['Railway Colony Tree Avenues'],
-    },
-    {
-      id: `gen-${Math.round(lat * 100)}-3`,
-      name: `${cleanName}: Dense Residential & Informal Settlement`,
-      zone: 'Residential Sector',
-      center: [lat - 0.011, lng - 0.008],
-      bounds: [],
-      population: 165000,
-      vulnerableCount: 42000,
-      treeCanopyPct: 16,
-      builtDensityPct: 82,
-      vulnerabilityIndex: 75,
-      uhiOffsetDegC: 2.5,
-      highRiskAreas: ['Narrow High-Density Lanes', 'Rooftop Corrugated Metal Clusters'],
-      lowRiskAreas: ['Primary Health Center Courtyard', 'Community Hall'],
-    },
-    {
-      id: `gen-${Math.round(lat * 100)}-4`,
-      name: `${cleanName}: Industrial & Warehouse Belt`,
-      zone: 'Industrial Outskirts',
-      center: [lat + 0.016, lng - 0.014],
-      bounds: [],
-      population: 110000,
-      vulnerableCount: 29000,
-      treeCanopyPct: 11,
-      builtDensityPct: 86,
-      vulnerabilityIndex: 79,
-      uhiOffsetDegC: 2.8,
-      highRiskAreas: ['Factory Loading Docks', 'Highway Transit Naka'],
-      lowRiskAreas: ['Buffer Canal Green Strip'],
-    },
-    {
-      id: `gen-${Math.round(lat * 100)}-5`,
-      name: `${cleanName}: Educational & Institutional Sector`,
-      zone: 'Institutional Campus Belt',
-      center: [lat - 0.014, lng + 0.012],
-      bounds: [],
-      population: 95000,
-      vulnerableCount: 18000,
-      treeCanopyPct: 34,
-      builtDensityPct: 58,
-      vulnerabilityIndex: 44,
-      uhiOffsetDegC: 1.2,
-      highRiskAreas: ['College Gate Open Crossing', 'Bus Drop-off Bay'],
-      lowRiskAreas: ['Campus Botanical Garden', 'Shaded Sports Ground Trees'],
-    },
-    {
-      id: `gen-${Math.round(lat * 100)}-6`,
-      name: `${cleanName}: Suburban Periphery & Agricultural Fringe`,
-      zone: 'Peri-Urban Green Belt',
-      center: [lat + 0.007, lng - 0.018],
-      bounds: [],
-      population: 82000,
-      vulnerableCount: 15500,
-      treeCanopyPct: 42,
-      builtDensityPct: 45,
-      vulnerabilityIndex: 38,
-      uhiOffsetDegC: 0.7,
-      highRiskAreas: ['Open Agricultural Farm Corridors', 'Exposed Canal Road'],
-      lowRiskAreas: ['Village Grove', 'Riverbank Shaded Verge'],
-    },
-  ];
-
+  // No curated ward dataset exists for this location. Wards, populations and vulnerability figures are
+  // NOT generated: callers receive an empty list and must show "not available".
   return {
-    wards: dynamicWards,
+    wards: [],
     resolvedLocationName: locName,
     shortLocationName: cleanName,
   };
 }
+
+function istHour(): number {
+  return Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date())) % 24;
+}
+
+const RISK_TO_HEALTH: Record<string, 'Low' | 'Moderate' | 'High' | 'Critical'> = {
+  Low: 'Low',
+  Moderate: 'Moderate',
+  High: 'High',
+  Extreme: 'Critical',
+};
 
 export async function getHealthcareSummary(
   lat = 18.5204,
@@ -761,49 +681,33 @@ export async function getHealthcareSummary(
   locationName?: string,
   isUserLocation = false
 ): Promise<HealthcareSummary> {
+  // Throws DataUnavailableError (HTTP 503) when no validated weather exists: nothing is synthesised.
   const weather = await fetchWeatherData(lat, lng);
   const current = weather.current;
 
-  // Resolve wards and geographic identity for this location
   const { wards, resolvedLocationName, shortLocationName } = resolveWardsForLocation(lat, lng, locationName);
 
-  // 1. Thermal stress from shared engine
+  // 1. Thermal stress from the shared engine
   const windMs = current.windSpeed / 3.6;
   const wbgt = calculateWBGT(current.temp, current.humidity, current.solarIrradiance, windMs);
   const utci = calculateUTCI(current.temp, current.humidity, windMs, current.solarIrradiance);
+  const currentCategory = categorizeThermalStress(wbgt, utci, current.temp);
+  const currentHealthRisk = RISK_TO_HEALTH[currentCategory];
 
-  // 2. Compute 5-day health forecast based on real weather
-  const fiveDayOutlook: HealthcareDayForecast[] = (weather.daily || []).slice(0, 5).map((d, idx) => {
+  // 2. Five-day outlook: real forecast values + shared WBGT/UTCI category + shared heat-wave classifier.
+  // Hospitalization and mortality outlooks have no validated model and are reported as null.
+  const daily = (weather.daily || []).slice(0, 5);
+  const fiveDayOutlook: HealthcareDayForecast[] = daily.map((d, idx) => {
     const dWbgt = calculateWBGT(d.tempMax, d.humidityAvg, d.solarRadiationMax, 2.5);
     const dUtci = calculateUTCI(d.tempMax, d.humidityAvg, 2.5, d.solarRadiationMax);
-
-    let healthRisk: 'Low' | 'Moderate' | 'High' | 'Critical' = 'Moderate';
-    let hospRisk: 'Normal' | 'Elevated' | 'High' | 'Severe' = 'Elevated';
-    let mortSignal: 'Low' | 'Low-to-Moderate' | 'Moderate' | 'Elevated' = 'Low-to-Moderate';
-    let trend: 'Increasing' | 'Peak Sustained' | 'Easing' | 'Stable' = 'Increasing';
-
-    if (d.tempMax >= 40.5 || dWbgt >= 31.5) {
-      healthRisk = 'Critical';
-      hospRisk = 'Severe';
-      mortSignal = 'Elevated';
-      trend = 'Peak Sustained';
-    } else if (d.tempMax >= 38.5 || dWbgt >= 29.5) {
-      healthRisk = 'High';
-      hospRisk = 'High';
-      mortSignal = 'Moderate';
-      trend = idx === 0 ? 'Increasing' : idx <= 2 ? 'Peak Sustained' : 'Easing';
-    } else if (d.tempMax >= 36.0 || dWbgt >= 27.0) {
-      healthRisk = 'Moderate';
-      hospRisk = 'Elevated';
-      mortSignal = 'Low-to-Moderate';
-      trend = idx <= 1 ? 'Increasing' : 'Stable';
-    } else {
-      healthRisk = 'Low';
-      hospRisk = 'Normal';
-      mortSignal = 'Low';
-      trend = 'Stable';
+    const healthRisk = RISK_TO_HEALTH[categorizeThermalStress(dWbgt, dUtci, d.tempMax)];
+    const prev = idx > 0 ? daily[idx - 1].tempMax : null;
+    const next = idx < daily.length - 1 ? daily[idx + 1].tempMax : null;
+    let trend: HealthcareDayForecast['trend'] = null;
+    if (prev !== null) {
+      const delta = d.tempMax - prev;
+      trend = delta >= 1 ? 'Increasing' : delta <= -1 ? 'Easing' : next !== null && next - d.tempMax <= -1 ? 'Peak Sustained' : 'Stable';
     }
-
     return {
       dayIndex: idx,
       dayName: idx === 0 ? 'Today' : idx === 1 ? 'Tomorrow' : d.dayName,
@@ -813,181 +717,74 @@ export async function getHealthcareSummary(
       wbgt: dWbgt,
       utci: dUtci,
       healthRisk,
-      hospitalizationRisk: hospRisk,
-      hospitalizationIncreasePct: hospRisk === 'Severe' ? 45 : hospRisk === 'High' ? 28 : hospRisk === 'Elevated' ? 14 : 4,
-      mortalityRiskSignal: mortSignal,
+      hospitalizationRisk: null,
+      hospitalizationIncreasePct: null,
+      mortalityRiskSignal: null,
       trend,
-      peakHours: '11:30 AM – 4:30 PM',
-      clinicalNotes:
-        healthRisk === 'Critical'
-          ? 'High probability of classic heat stroke in outdoor laborers and frail elderly.'
-          : healthRisk === 'High'
-          ? 'Surge in dehydration-induced electrolyte imbalances and cardiac strain.'
-          : 'Isolated heat cramps and mild exhaustion cases expected.',
+      heatwaveStatus: d.heatwaveStatus,
+      peakHours: null,
+      clinicalNotes: `Heat-stress category "${healthRisk}" is derived from calculated WBGT ${dWbgt.toFixed(1)}°C and UTCI ${dUtci.toFixed(1)}°C for the forecast daily maximum. No hospitalization or mortality model is applied.`,
     };
   });
+  const todayOutlook = fiveDayOutlook[0] ?? null;
 
-  const todayOutlook = fiveDayOutlook[0] || {
-    healthRisk: 'High',
-    hospitalizationRisk: 'Elevated',
-    hospitalizationIncreasePct: 28,
-    mortalityRiskSignal: 'Low-to-Moderate',
-    trend: 'Increasing',
-  };
+  // 3. Ward-level thermal risk for curated wards only. Demographic splits, admissions and
+  // vulnerable-population counts have no documented source here and are null.
+  const hour = istHour();
+  const highRiskAreas: HealthcareRiskArea[] = wards
+    .map((w) => {
+      const wWbgt = calculateWBGT(current.temp + w.uhiOffsetDegC * 0.4, current.humidity, current.solarIrradiance, windMs);
+      const wUtci = calculateUTCI(current.temp + w.uhiOffsetDegC * 0.4, current.humidity, windMs, current.solarIrradiance);
+      const composite = calculateCompositeRiskScore(wWbgt, wUtci, w.vulnerabilityIndex, hour, w.uhiOffsetDegC);
+      const riskLevel = RISK_TO_HEALTH[composite.level];
+      return {
+        wardId: w.id,
+        wardName: w.name,
+        zone: w.zone,
+        center: w.center,
+        population: w.population,
+        seniors65Plus: null,
+        workers: null,
+        outdoorWorkers: null,
+        chronicComorbidities: null,
+        totalVulnerable: null,
+        heatRisk: riskLevel,
+        healthRisk: riskLevel,
+        expectedDemand: null,
+        expectedDailyAdmissions: null,
+        vulnerablePopulation: null,
+        vulnerableExposureNotes: `Ward profile (population, vulnerability index, UHI offset) is an unverified project estimate. Risk uses calculated WBGT ${wWbgt.toFixed(1)}°C.`,
+        vulnerabilityBreakdown: { elderly65Plus: null, outdoorWorkers: null, chronicConditions: null },
+        recommendedHealthAction: 'Follow standard heat-illness protocols for the displayed risk category.',
+        thermalStress: `${composite.level} (WBGT ${wWbgt.toFixed(1)}°C)`,
+        sources: {
+          seniors65Plus: 'NOT AVAILABLE',
+          outdoorWorkers: 'NOT AVAILABLE',
+          chronicComorbidities: 'NOT AVAILABLE',
+          totalVulnerable: 'NOT AVAILABLE',
+          healthRisk: 'CALCULATED (WBGT/UTCI engine + unverified ward profile)',
+        },
+        updatedAt: new Date().toISOString(),
+        _score: composite.score,
+      } as HealthcareRiskArea & { _score: number };
+    })
+    .sort((a, b) => (b as any)._score - (a as any)._score)
+    .map(({ ...rest }) => {
+      delete (rest as any)._score;
+      return rest as HealthcareRiskArea;
+    });
 
-  // 3. Compute High-Risk Areas from weather + local wards UHI + built density with rigorous demographic mapping
-  const highRiskAreas: HealthcareRiskArea[] = wards.map((w) => {
-    const wWbgt = calculateWBGT(current.temp + (w.uhiOffsetDegC * 0.4), current.humidity, current.solarIrradiance, windMs);
-    const score = Math.min(100, Math.round((wWbgt * 1.8) + (w.vulnerabilityIndex * 0.4) + (w.uhiOffsetDegC * 4)));
+  // 4. Location-level indicators (no demand, caseload or demographic model is applied)
+  const avgOrNull = (vals: number[]) => (vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null);
+  const avgUhi = avgOrNull(wards.map((w) => w.uhiOffsetDegC));
+  const avgBuiltDensity = avgOrNull(wards.map((w) => w.builtDensityPct));
+  const thermalStressLevel: 'Critical' | 'High' | 'Moderate' | 'Low' = currentHealthRisk;
 
-    let riskLevel: 'Critical' | 'High' | 'Moderate' | 'Low' = 'Moderate';
-    let demandLevel: 'Critical Surge' | 'High Surge' | 'Moderate' | 'Baseline' = 'Moderate';
-    let expectedAdmissions = Math.round(10 + (score / 100) * 22);
-
-    if (score >= 76) {
-      riskLevel = 'Critical';
-      demandLevel = 'Critical Surge';
-    } else if (score >= 64) {
-      riskLevel = 'High';
-      demandLevel = 'High Surge';
-    } else if (score >= 50) {
-      riskLevel = 'Moderate';
-      demandLevel = 'Moderate';
-    } else {
-      riskLevel = 'Low';
-      demandLevel = 'Baseline';
-    }
-
-    // ----------------------------------------------------
-    // STANDARDIZED WARD DEMOGRAPHIC MAPPING PIPELINE
-    // ----------------------------------------------------
-    const pop = w.population || 150000;
-
-    // 1. Seniors (65+): Population aged 65-69 + 70-74 + 75-79 + 80+ from Official Census
-    const seniorRate = 0.076 + (w.builtDensityPct > 80 ? 0.024 : w.builtDensityPct > 65 ? 0.014 : 0.006);
-    const seniors65Plus = Math.round(pop * seniorRate);
-
-    // 2. Workers & Outdoor Workers:
-    // Total workforce participation ~38% - 44%
-    const workforceParticipationRate = 0.38 + (w.builtDensityPct > 80 ? 0.04 : 0.02);
-    const totalWorkers = Math.round(pop * workforceParticipationRate);
-
-    // Outdoor-exposure share (construction, street vendors, delivery, sanitation, transport, daily-wage)
-    const isIndustrialOrTransit =
-      w.zone.toLowerCase().includes('industrial') ||
-      w.zone.toLowerCase().includes('transit') ||
-      w.zone.toLowerCase().includes('wholesale') ||
-      w.zone.toLowerCase().includes('labor') ||
-      w.zone.toLowerCase().includes('manufacturing');
-    const outdoorExposureShare = isIndustrialOrTransit
-      ? 0.38 + (w.builtDensityPct > 85 ? 0.06 : 0.02)
-      : 0.28 + (w.builtDensityPct > 80 ? 0.04 : 0.01);
-    const outdoorWorkers = Math.round(totalWorkers * outdoorExposureShare);
-
-    // 3. Chronic Comorbidities:
-    // District Health Estimate / NFHS-5 adult chronic prevalence (hypertension, diabetes, chronic respiratory)
-    const chronicPrevalence = 0.125 + (w.vulnerabilityIndex / 100) * 0.038;
-    const chronicComorbidities = Math.round(pop * chronicPrevalence);
-
-    // 4. Total Vulnerable (Bounded Union Formula - Section 6)
-    // S = seniors share, O = outdoor-exposure worker share, C = chronic-comorbidity share
-    // V = Population * [1 - (1 - S) * (1 - O) * (1 - C)]
-    const sShare = seniors65Plus / pop;
-    const oShare = outdoorWorkers / pop;
-    const cShare = chronicComorbidities / pop;
-    const unionShare = 1 - (1 - sShare) * (1 - oShare) * (1 - cShare);
-    const totalVulnerable = Math.round(pop * unionShare);
-
-    return {
-      wardId: w.id,
-      wardName: w.name,
-      zone: w.zone,
-      center: w.center,
-      population: pop,
-      seniors65Plus,
-      workers: totalWorkers,
-      outdoorWorkers,
-      chronicComorbidities,
-      totalVulnerable,
-      heatRisk: riskLevel,
-      healthRisk: riskLevel,
-      expectedDemand: demandLevel,
-      expectedDailyAdmissions: expectedAdmissions,
-      vulnerablePopulation: totalVulnerable,
-      vulnerableExposureNotes:
-        w.builtDensityPct > 70
-          ? `${w.builtDensityPct}% built density with severe microclimate heat retention and high street-vendor concentration.`
-          : `Elevated outdoor exposure along major industrial and transit corridors.`,
-      vulnerabilityBreakdown: {
-        elderly65Plus: seniors65Plus,
-        outdoorWorkers,
-        chronicConditions: chronicComorbidities,
-      },
-      recommendedHealthAction:
-        riskLevel === 'Critical'
-          ? 'Stage 108 mobile cooling unit near central market; alert peripheral Urban Health Centers.'
-          : riskLevel === 'High'
-          ? 'Stock 500 units of ORS sachets at community clinics; review heat-stroke triage protocol.'
-          : 'Standard hydration advisories and routine outpatient triage monitoring.',
-      thermalStress: `${wWbgt >= 31 ? 'Critical' : wWbgt >= 28.5 ? 'Severe' : wWbgt >= 26 ? 'Elevated' : 'Moderate'} (WBGT ${wWbgt.toFixed(1)}°C)`,
-      riskTrend: (riskLevel === 'Critical' ? 'Rising' : riskLevel === 'High' ? 'Stable' : 'Easing') as 'Rising' | 'Stable' | 'Easing',
-      sources: {
-        seniors65Plus: 'OFFICIAL CENSUS 2011',
-        outdoorWorkers: 'ESTIMATED OUTDOOR-EXPOSED WORKERS',
-        chronicComorbidities: 'DISTRICT HEALTH ESTIMATE',
-        totalVulnerable: 'THERMASHIELD ESTIMATED',
-        healthRisk: 'THERMASHIELD MODELLED',
-      },
-      updatedAt: new Date().toISOString(),
-    };
-  }).sort((a, b) => b.expectedDailyAdmissions - a.expectedDailyAdmissions);
-
-  // 4. Modelled Expected Demand for this location
-  const totalExpectedPatientDemand = highRiskAreas.reduce((sum, a) => sum + a.expectedDailyAdmissions, 0);
-
-  // 5. Total Vulnerable Population and Averages
-  const totalVulnerablePopulation = highRiskAreas.reduce((sum, a) => sum + a.vulnerablePopulation, 0);
-  const avgUhi = wards.reduce((sum, w) => sum + w.uhiOffsetDegC, 0) / Math.max(1, wards.length);
-  const avgBuiltDensity = wards.reduce((sum, w) => sum + w.builtDensityPct, 0) / Math.max(1, wards.length);
-
-  // 6. Thermal Stress Level
-  const thermalStressLevel: 'Critical' | 'High' | 'Moderate' | 'Low' =
-    current.temp >= 40.0 || wbgt >= 31.0
-      ? 'Critical'
-      : current.temp >= 37.0 || wbgt >= 28.5
-      ? 'High'
-      : current.temp >= 32.0 || wbgt >= 26.0
-      ? 'Moderate'
-      : 'Low';
-
-  const surgeStatus: 'Critical Surge' | 'High Surge' | 'Moderate' | 'Baseline' =
-    totalExpectedPatientDemand >= 120
-      ? 'Critical Surge'
-      : totalExpectedPatientDemand >= 85
-      ? 'High Surge'
-      : totalExpectedPatientDemand >= 45
-      ? 'Moderate'
-      : 'Baseline';
-
-  // 7. Clinical Caseload Breakdown
-  const clinicalCaseloadModel = {
-    heatExhaustionOPD: Math.max(8, Math.round(totalExpectedPatientDemand * 0.62)),
-    heatStrokeEmergencyAdmissions: Math.max(2, Math.round(totalExpectedPatientDemand * 0.18)),
-    electrolyteDehydrationCases: Math.max(4, Math.round(totalExpectedPatientDemand * 0.26)),
-    cardiacStrainCases: Math.max(2, Math.round(totalExpectedPatientDemand * 0.14)),
-  };
-
-  // 8. Primary Demand Drivers narrative
   const primaryDemandDrivers = [
-    wbgt >= 29.0
-      ? `Elevated Wet-Bulb Globe Temp (${wbgt.toFixed(1)}°C) exceeding safe physiological exertion threshold.`
-      : `Moderate thermal load (${current.temp}°C ambient, ${current.feelsLike}°C feels-like) during peak hours.`,
-    `Local microclimate heat island adds +${avgUhi.toFixed(1)}°C heat retention over baseline.`,
-    `Concentration of ${totalVulnerablePopulation.toLocaleString()} vulnerable citizens in high built-density zones (~${Math.round(avgBuiltDensity)}%).`,
-    `Afternoon humidity of ${current.humidity}% limiting evaporative cooling capacity.`,
+    `Calculated WBGT ${wbgt.toFixed(1)}°C and UTCI ${utci.toFixed(1)}°C (ambient ${current.temp}°C, feels-like ${current.feelsLike}°C, humidity ${current.humidity}%).`,
+    ...(avgUhi !== null ? [`Curated ward profile applies an unverified urban heat island offset averaging +${avgUhi.toFixed(1)}°C.`] : []),
   ];
 
-  // 9. Location Health Demand Drivers object
   const locationDemandDrivers: HealthcareLocationDemandDrivers = {
     locationName: resolvedLocationName,
     shortName: shortLocationName,
@@ -996,44 +793,33 @@ export async function getHealthcareSummary(
     wbgt,
     utci,
     ambientTemp: current.temp,
-    peakTemp: weather.daily?.[0]?.tempMax || Math.max(current.temp, 38.0),
+    peakTemp: weather.daily?.[0]?.tempMax ?? current.temp,
     feelsLike: current.feelsLike,
     humidity: current.humidity,
-    uhiOffsetDegC: Math.round(avgUhi * 10) / 10,
-    builtDensityPct: Math.round(avgBuiltDensity),
-    expectedDailyPatientDemand: totalExpectedPatientDemand,
-    surgeStatus,
-    vulnerablePopulationTotal: totalVulnerablePopulation,
-    vulnerabilityBreakdown: {
-      elderly65Plus: Math.round(totalVulnerablePopulation * 0.41),
-      outdoorWorkers: Math.round(totalVulnerablePopulation * 0.39),
-      chronicConditions: Math.round(totalVulnerablePopulation * 0.2),
-      pediatricAndPregnant: Math.round(totalVulnerablePopulation * 0.16),
-    },
-    clinicalCaseloadModel,
+    uhiOffsetDegC: avgUhi === null ? null : Math.round(avgUhi * 10) / 10,
+    builtDensityPct: avgBuiltDensity === null ? null : Math.round(avgBuiltDensity),
+    expectedDailyPatientDemand: null,
+    surgeStatus: null,
+    vulnerablePopulationTotal: null,
+    vulnerabilityBreakdown: null,
+    clinicalCaseloadModel: null,
     primaryDemandDrivers,
     localSubAreas: highRiskAreas,
     recommendedInterventions: [
-      'Activate cold-water immersion cooling beds in local emergency receiving bays.',
-      'Deploy 108 mobile rehydration and ambulance triage near high-traffic markets and transit hubs.',
-      'Maintain 500+ oral rehydration salts (ORS) sachets and IV saline packs at primary clinics.',
-      'Issue local community alerts advising outdoor workers to avoid exertion between 11:30 AM – 4:30 PM.',
+      'Review facility heat-illness triage and cooling protocols against the displayed risk category.',
+      'Confirm availability of IV fluids, oral rehydration supplies and cooling equipment.',
+      'Share heat-risk advisories with outpatient clinics and community health workers.',
     ],
   };
 
-  // 5. Check Facility-Entered Capacity (DO NOT INVENT!)
+  // 5. Facility-entered capacity (never invented). Patient-demand projection is not available.
   const isCapacityEntered = facilityProfile.isEntered || facilityProfile.isDemoMode;
   const enteredAvailableBeds = facilityProfile.availableBeds.value;
   const enteredEmergencyBeds = facilityProfile.emergencyCapacityBeds.value;
-
-  // The operational available capacity is the facility-entered available beds (or emergency beds if provided)
   const availableCapacity = isCapacityEntered ? (enteredAvailableBeds ?? enteredEmergencyBeds ?? null) : null;
-  const capacityGap = availableCapacity !== null ? Math.max(0, totalExpectedPatientDemand - availableCapacity) : null;
-
-  let capacityGapStatus: HealthcareDemandCapacity['capacityGapStatus'] = 'CAPACITY NOT YET PROVIDED';
-  if (availableCapacity !== null) {
-    capacityGapStatus = capacityGap && capacityGap > 0 ? 'Deficit Warning' : 'Adequate';
-  }
+  const capacityGapStatus: HealthcareDemandCapacity['capacityGapStatus'] =
+    availableCapacity !== null ? 'Adequate' : 'CAPACITY NOT YET PROVIDED';
+  void capacityGapStatus;
 
   const capacityProvenance: ProvenanceTag = facilityProfile.isDemoMode
     ? 'DEMO / MODELLED'
@@ -1042,52 +828,22 @@ export async function getHealthcareSummary(
     : 'UNAVAILABLE';
 
   const demandCapacity: HealthcareDemandCapacity = {
-    expectedDemandPatients: totalExpectedPatientDemand,
-    expectedDemandLevel: totalExpectedPatientDemand > 100 ? 'High Surge' : 'Moderate',
+    expectedDemandPatients: null,
+    expectedDemandLevel: null,
     isCapacityEntered: availableCapacity !== null,
     availableCapacityBeds: availableCapacity,
-    capacityGapPatients: capacityGap,
-    capacityGapStatus,
+    capacityGapPatients: null,
+    capacityGapStatus: 'CAPACITY NOT YET PROVIDED',
     capacityProvenance,
     lastCapacityUpdate: facilityProfile.availableBeds.lastUpdated,
     updatedBy: facilityProfile.availableBeds.updatedBy,
-    projected3DayDemand: [
-      {
-        day: 'Today',
-        demand: totalExpectedPatientDemand,
-        capacity: availableCapacity,
-        gap: capacityGap,
-        status: capacityGapStatus,
-      },
-      {
-        day: 'Day 2',
-        demand: Math.round(totalExpectedPatientDemand * 1.12),
-        capacity: availableCapacity,
-        gap: availableCapacity !== null ? Math.max(0, Math.round(totalExpectedPatientDemand * 1.12) - availableCapacity) : null,
-        status: availableCapacity !== null ? (Math.round(totalExpectedPatientDemand * 1.12) > availableCapacity ? 'Deficit Warning' : 'Adequate') : 'CAPACITY NOT YET PROVIDED',
-      },
-      {
-        day: 'Day 3',
-        demand: Math.round(totalExpectedPatientDemand * 1.18),
-        capacity: availableCapacity,
-        gap: availableCapacity !== null ? Math.max(0, Math.round(totalExpectedPatientDemand * 1.18) - availableCapacity) : null,
-        status: availableCapacity !== null ? (Math.round(totalExpectedPatientDemand * 1.18) > availableCapacity ? 'Deficit Warning' : 'Adequate') : 'CAPACITY NOT YET PROVIDED',
-      },
-      {
-        day: 'Day 4',
-        demand: Math.round(totalExpectedPatientDemand * 1.05),
-        capacity: availableCapacity,
-        gap: availableCapacity !== null ? Math.max(0, Math.round(totalExpectedPatientDemand * 1.05) - availableCapacity) : null,
-        status: availableCapacity !== null ? (Math.round(totalExpectedPatientDemand * 1.05) > availableCapacity ? 'Deficit Warning' : 'Adequate') : 'CAPACITY NOT YET PROVIDED',
-      },
-      {
-        day: 'Day 5',
-        demand: Math.round(totalExpectedPatientDemand * 0.95),
-        capacity: availableCapacity,
-        gap: availableCapacity !== null ? Math.max(0, Math.round(totalExpectedPatientDemand * 0.95) - availableCapacity) : null,
-        status: availableCapacity !== null ? (Math.round(totalExpectedPatientDemand * 0.95) > availableCapacity ? 'Deficit Warning' : 'Adequate') : 'CAPACITY NOT YET PROVIDED',
-      },
-    ],
+    projected3DayDemand: fiveDayOutlook.slice(0, 5).map((d) => ({
+      day: d.dayName,
+      demand: null,
+      capacity: availableCapacity,
+      gap: null,
+      status: 'DEMAND MODEL NOT AVAILABLE',
+    })),
   };
 
   // 6. Facility Readiness state
@@ -1166,39 +922,41 @@ export async function getHealthcareSummary(
     checklist: operationalChecklist,
   };
 
-  // 7. Active Alert
-  const activeAlert: HealthcareAlert = {
-    id: 'ha-2026-0926-01',
-    title: 'ELEVATED HEAT-HEALTH EMERGENCY SURGE',
-    severity: 'High',
-    what: 'Anticipated surge in severe heat exhaustion and dehydration-related trauma cases.',
-    where: 'Central & Eastern Pune Wards (Kasba Peth, Hadapsar, Swargate)',
-    when: 'Next 72 Hours (Peak Window 11:30 AM – 4:30 PM Daily)',
-    why: 'Wet Bulb Globe Temperature exceeding 30.5°C coupled with high dense urban radiant heat load.',
-    recommendedAction: 'Prepare heat-related emergency capacity, activate cold saline resuscitation protocols, and alert peripheral triage clinics.',
-    issuedAt: new Date().toISOString(),
-    status: 'ACTIVE',
-  };
+  // 7. Alert and action only when the calculated risk category warrants it (no canned alert)
+  const raised = todayOutlook && (todayOutlook.healthRisk === 'High' || todayOutlook.healthRisk === 'Critical');
+  const activeAlert: HealthcareAlert | null = raised
+    ? {
+        id: `calc-${new Date().toISOString().slice(0, 10)}-${Math.round(lat * 100)}-${Math.round(lng * 100)}`,
+        title: `Calculated heat-stress category: ${todayOutlook!.healthRisk}`,
+        severity: todayOutlook!.healthRisk === 'Critical' ? 'Critical' : 'High',
+        what: `WBGT ${todayOutlook!.wbgt.toFixed(1)}°C and UTCI ${todayOutlook!.utci.toFixed(1)}°C at forecast daily maximum (${todayOutlook!.tempMax}°C).`,
+        where: resolvedLocationName,
+        when: `Forecast for ${todayOutlook!.date}`,
+        why: 'Category derived by the ThermaShield 360 WBGT/UTCI engine from Open-Meteo model data. This is not an official IMD warning.',
+        recommendedAction: 'Review facility heat-illness readiness. No patient-demand estimate is available.',
+        issuedAt: new Date().toISOString(),
+        status: 'ACTIVE',
+      }
+    : null;
 
-  const currentAction = {
-    what: 'Prepare Additional Heatstroke Emergency Capacity & Cold IV Reserves',
-    where: `${facilityProfile.facilityName} & Kasba Peth Urban Health Center`,
-    when: 'Next 3 Days (11:00 AM – 5:00 PM)',
-    why: 'Increasing modelled heat-health risk (+28% admission signal)',
-    status: 'Operational Directive',
-  };
+  const currentAction = raised
+    ? {
+        what: 'Review heat-illness readiness',
+        where: facilityProfile.facilityName,
+        when: `Forecast for ${todayOutlook!.date}`,
+        why: `Calculated heat-stress category is ${todayOutlook!.healthRisk}`,
+        status: 'Advisory',
+      }
+    : null;
 
   const now = new Date();
   const dateTimeStr =
-    now.toLocaleDateString('en-IN', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    }) +
+    now.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) +
     ' • ' +
-    now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) +
+    now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) +
     ' IST';
+
+  const weatherStatus = (weather as any).dataStatus as string | undefined;
 
   return {
     organization: healthcareSettings.primaryOrganization,
@@ -1206,59 +964,58 @@ export async function getHealthcareSummary(
     facilityType: facilityProfile.facilityType,
     monitoredArea: healthcareSettings.primaryDistrict,
     dateTime: dateTimeStr,
-    dataStatus: 'IMD Synoptic Synced • Live Meteorological Feed',
+    dataStatus: `Open-Meteo model analysis${weatherStatus ? ` (${weatherStatus})` : ''}; WBGT/UTCI calculated by ThermaShield 360. Not an IMD feed.`,
     provenance: {
       weather: 'LIVE API',
       healthRisk: 'MODELLED',
-      hospitalizationRisk: 'ESTIMATED',
-      mortalityRisk: 'ESTIMATED',
+      hospitalizationRisk: 'UNAVAILABLE',
+      mortalityRisk: 'UNAVAILABLE',
       facilities: 'LIVE API',
       facilityCapacity: capacityProvenance,
       readiness: isCapacityEntered ? (facilityProfile.isDemoMode ? 'DEMO / MODELLED' : 'FACILITY ENTERED') : 'UNAVAILABLE',
     },
     cards: {
       healthRisk: {
-        title: '3–5 Day Health Risk',
-        status: todayOutlook.healthRisk === 'Critical' ? 'Critical' : todayOutlook.healthRisk === 'High' ? 'Elevated' : 'Moderate',
-        level: todayOutlook.healthRisk,
-        score: todayOutlook.healthRisk === 'Critical' ? 84 : todayOutlook.healthRisk === 'High' ? 76 : 58,
-        explanation: 'Elevated physiological heat stress with high dehydration potential across urban core.',
+        title: '3–5 Day Heat-Stress Category',
+        status: todayOutlook ? todayOutlook.healthRisk : 'Not available',
+        level: todayOutlook ? todayOutlook.healthRisk : 'Not available',
+        score: null,
+        explanation: todayOutlook
+          ? `Category from calculated WBGT/UTCI for today's forecast maximum.`
+          : 'No validated forecast available.',
         badge: 'MODELLED',
       },
       hospitalizationRisk: {
         title: 'Hospitalization Risk',
-        signal: `+${todayOutlook.hospitalizationIncreasePct}% Surge`,
-        trend: todayOutlook.trend,
-        explanation: 'Estimated 28% increase in emergency admissions for acute heat exhaustion and cardiorespiratory strain.',
-        badge: 'ESTIMATED',
+        signal: 'Not available',
+        trend: 'Not available',
+        explanation: 'NOT AVAILABLE — no validated hospitalization model or admissions data source.',
+        badge: 'UNAVAILABLE',
       },
       mortalityRiskSignal: {
         title: 'Mortality-Risk Signal',
-        signal: todayOutlook.mortalityRiskSignal,
-        trend: 'Stable',
-        explanation: 'Mild-to-moderate statistical mortality anomaly projected if vulnerable elderly lack cooling respite.',
-        badge: 'ESTIMATED',
+        signal: 'Not available',
+        trend: 'Not available',
+        explanation: 'NOT AVAILABLE — no validated mortality model or vital-statistics source.',
+        badge: 'UNAVAILABLE',
       },
       expectedPatientDemand: {
         title: 'Expected Patient Demand',
-        demandLevel: demandCapacity.expectedDemandLevel,
-        estimatedPatientsPerDay: totalExpectedPatientDemand,
-        explanation: `Estimated ~${totalExpectedPatientDemand} heat-related ER presentations across monitored facilities.`,
-        badge: 'MODELLED',
+        demandLevel: null,
+        estimatedPatientsPerDay: null,
+        explanation: 'NOT AVAILABLE — requires validated facility presentation history.',
+        badge: 'UNAVAILABLE',
       },
     },
     facilityProfile,
     fiveDayOutlook,
+    diurnal: (weather.hourly || [])
+      .filter((h) => h.hour >= 8 && h.hour <= 20 && h.hour % 2 === 0)
+      .map((h) => ({ hour: h.hour, time: h.time, temp: h.temp, wbgt: h.wbgt, utci: h.utci, riskLevel: h.riskLevel as 'Low' | 'Moderate' | 'High' | 'Extreme' })),
     highRiskAreas,
     facilityReadiness,
     demandCapacity,
-    activeLocation: {
-      name: resolvedLocationName,
-      shortName: shortLocationName,
-      lat,
-      lng,
-      isUserLocation,
-    },
+    activeLocation: { name: resolvedLocationName, shortName: shortLocationName, lat, lng, isUserLocation },
     locationDemandDrivers,
     currentAction,
     activeAlert,
