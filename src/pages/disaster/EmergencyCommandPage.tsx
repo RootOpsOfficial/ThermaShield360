@@ -1,3 +1,4 @@
+import { NoValidatedFeed, fmtNum } from '../../components/disaster/NoValidatedFeed.js';
 import React, { useState } from 'react';
 import { useDisaster } from '../../context/DisasterContext.js';
 import { RealGoogleRegionalMap } from '../../components/disaster/RealGoogleRegionalMap.js';
@@ -159,7 +160,7 @@ export const EmergencyCommandPage: React.FC = () => {
           {RESPONSE_STAGES.map((stage, idx) => {
             const isActive = currentResponseStage === stage;
             const isPast =
-              RESPONSE_STAGES.indexOf(currentResponseStage) > idx;
+              (currentResponseStage ? RESPONSE_STAGES.indexOf(currentResponseStage) : -1) > idx;
 
             return (
               <div
@@ -238,7 +239,7 @@ export const EmergencyCommandPage: React.FC = () => {
 
           <div className="flex items-baseline gap-2">
             <span className="text-3xl sm:text-4xl font-black text-red-600 tracking-tight">
-              {summary.highRiskAreas.criticalCount + summary.highRiskAreas.highCount}
+              {summary.highRiskAreas.criticalCount === null || summary.highRiskAreas.highCount === null ? '—' : summary.highRiskAreas.criticalCount + summary.highRiskAreas.highCount}
             </span>
             <span className="text-xs font-medium text-slate-500">
               of {summary.highRiskAreas.totalMonitored} Monitored
@@ -246,10 +247,10 @@ export const EmergencyCommandPage: React.FC = () => {
           </div>
 
           <p className="text-xs font-semibold text-slate-800 mt-2 truncate">
-            Primary: {summary.highRiskAreas.primaryHotspot.split('&')[0]}
+            Primary: {summary.highRiskAreas.primaryHotspot ? summary.highRiskAreas.primaryHotspot.split('&')[0] : 'Not available'}
           </p>
           <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-500">
-            <span>{summary.highRiskAreas.developingCount} Developing Risk</span>
+            <span>{summary.highRiskAreas.developingCount ?? '—'} Developing Risk</span>
             <span className="text-red-700 font-bold group-hover:underline flex items-center gap-0.5">
               <span>View Wards</span>
               <ArrowRight className="w-2.5 h-2.5" />
@@ -258,6 +259,7 @@ export const EmergencyCommandPage: React.FC = () => {
         </div>
 
         {/* Card 3: Health Impact */}
+        {summary.healthImpact ? (
         <div
           onClick={() => setActiveDisasterPage('health-impact')}
           className="bg-white rounded-3xl p-5 border border-black/5 shadow-xs hover:border-rose-300 hover:shadow-md transition-all cursor-pointer group"
@@ -291,8 +293,12 @@ export const EmergencyCommandPage: React.FC = () => {
             </span>
           </div>
         </div>
+        ) : (
+          <NoValidatedFeed title="HEALTH IMPACT" note="Not available — no validated source." />
+        )}
 
         {/* Card 4: Protection Shortfall */}
+        {summary.protectionShortfall ? (
         <div
           onClick={() => setActiveDisasterPage('protection-shortfall')}
           className="bg-white rounded-3xl p-5 border border-black/5 shadow-xs hover:border-amber-300 hover:shadow-md transition-all cursor-pointer group"
@@ -326,6 +332,11 @@ export const EmergencyCommandPage: React.FC = () => {
             </span>
           </div>
         </div>
+        ) : (
+          <NoValidatedFeed title="PROTECTION SHORTFALL" note="Not available — no validated source." />
+        )}
+
+
       </div>
 
       {/* ========================================================================= */}
@@ -408,10 +419,10 @@ export const EmergencyCommandPage: React.FC = () => {
                   <div className="flex items-center gap-3 self-end sm:self-center">
                     <div className="text-right">
                       <span className="text-xs font-extrabold text-slate-900 block">
-                        {area.temperatureC}°C
+                        {fmtNum(area.temperatureC, '°C')}
                       </span>
                       <span className="text-[10px] text-red-600 font-semibold block">
-                        {area.healthImpact.hospitalizationRiskEstimate}
+                        {area.healthImpact?.hospitalizationRiskEstimate ?? ''}
                       </span>
                     </div>
 
@@ -424,7 +435,7 @@ export const EmergencyCommandPage: React.FC = () => {
                           : 'bg-amber-400 text-amber-950'
                       }`}
                     >
-                      {area.heatRisk}
+                      {area.heatRisk ?? 'No data'}
                     </span>
 
                     <button
@@ -455,38 +466,13 @@ export const EmergencyCommandPage: React.FC = () => {
                 FORECAST CONFIDENCE
               </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-black bg-blue-100 text-blue-800">
-                IMD & ECMWF
+                NOT CONNECTED
               </span>
             </div>
 
-            {/* Simple states: High, Moderate, Low */}
-            <div className="flex items-center gap-2 mb-4">
-              {(['High', 'Moderate', 'Low'] as const).map((lvl) => {
-                const isActive = summary.forecastConfidence.level === lvl;
-                return (
-                  <div
-                    key={lvl}
-                    className={`flex-1 text-center py-2.5 px-1 rounded-xl border text-xs font-black transition-all ${
-                      isActive
-                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
-                        : 'bg-slate-50 text-slate-400 border-slate-200'
-                    }`}
-                  >
-                    {lvl}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Short explanation strictly following Phase 7 */}
-            <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs text-blue-950">
-              <p className="font-bold leading-relaxed">
-                "Warning signal is stable as the event approaches."
-              </p>
-              <p className="text-[11px] text-slate-500 mt-1.5">
-                Consensus: {summary.forecastConfidence.modelConsensus} • {summary.forecastConfidence.reliabilityWindow}
-              </p>
-            </div>
+            <p className="text-xs font-semibold text-slate-500">
+              Not available — no validated forecast-confidence source (previous "IMD &amp; ECMWF" consensus text was static).
+            </p>
           </div>
 
           {/* Quick SITREP Export Link */}
@@ -496,14 +482,14 @@ export const EmergencyCommandPage: React.FC = () => {
             </span>
             <h4 className="text-sm font-black">{selectedRegion.name} Daily SITREP</h4>
             <p className="text-xs text-slate-300 mt-1">
-              Dispatched to State Relief Commissioner & Municipal Emergency Cells.
+              Generated locally from the data shown on this page; not auto-dispatched.
             </p>
             <button
-              onClick={() => alert(`SITREP Situation Report PDF generated for ${selectedRegion.name} with current verified telemetry.`)}
+              onClick={() => alert('SITREP export is not implemented in this build.')}
               className="mt-3 w-full py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/20 transition-all flex items-center justify-center gap-1.5"
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>Download Official SITREP PDF</span>
+              <span>SITREP export (not implemented)</span>
             </button>
           </div>
         </div>
@@ -514,6 +500,7 @@ export const EmergencyCommandPage: React.FC = () => {
       {/* ========================================================================= */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* HEALTH IMPACT PANEL */}
+        {summary.healthImpact ? (
         <div className="bg-white rounded-3xl p-5 sm:p-6 border border-black/5 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
@@ -580,8 +567,12 @@ export const EmergencyCommandPage: React.FC = () => {
             </button>
           </div>
         </div>
+        ) : (
+          <NoValidatedFeed title="HEALTH IMPACT" note="Not available — no validated source." />
+        )}
 
         {/* PROTECTION SHORTFALL PANEL */}
+        {summary.protectionShortfall ? (
         <div className="bg-white rounded-3xl p-5 sm:p-6 border border-black/5 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
@@ -644,6 +635,11 @@ export const EmergencyCommandPage: React.FC = () => {
             </button>
           </div>
         </div>
+        ) : (
+          <NoValidatedFeed title="PROTECTION SHORTFALL" note="Not available — no validated source." />
+        )}
+
+
       </div>
 
       {/* ========================================================================= */}
@@ -651,6 +647,7 @@ export const EmergencyCommandPage: React.FC = () => {
       {/* ========================================================================= */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* CURRENT ESCALATION (2 cols) */}
+        {summary.currentEscalation ? (
         <div className="lg:col-span-2 bg-gradient-to-br from-red-50/80 via-white to-red-50/40 rounded-3xl p-5 sm:p-7 border border-red-200 shadow-xs">
           <div className="flex items-center justify-between pb-3 mb-4 border-b border-red-200/80">
             <div className="flex items-center gap-2">
@@ -710,8 +707,12 @@ export const EmergencyCommandPage: React.FC = () => {
             </div>
           </div>
         </div>
+        ) : (
+          <NoValidatedFeed title="CURRENT ESCALATION" note="Not available — no validated source." />
+        )}
 
         {/* RESPONSE STATUS COMPACT (1 col - Phase 7) */}
+        {summary.responseStatusCompact ? (
         <div className="bg-white rounded-3xl p-5 sm:p-6 border border-black/5 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
@@ -767,6 +768,11 @@ export const EmergencyCommandPage: React.FC = () => {
             </button>
           </div>
         </div>
+        ) : (
+          <NoValidatedFeed title="RESPONSE STATUS" note="Not available — no validated source." />
+        )}
+
+
       </div>
 
       {/* ============================================================ */}

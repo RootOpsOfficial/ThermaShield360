@@ -8,6 +8,25 @@ export interface GefsMemberData {
   model: string;
 }
 
+/** Per-day ensemble statistics of daily maximum 2 m temperature (one value per member). */
+export interface GefsDailyTmax {
+  /** Local calendar date (YYYY-MM-DD) in the grid cell's timezone */
+  date: string;
+  /** Whole days after the location's current local date (0 = today) */
+  leadDays: number;
+  memberCount: number;
+  /** One daily-maximum value per member (°C), ascending */
+  memberTmaxC: number[];
+  meanC: number;
+  /** Sample standard deviation across members (°C) */
+  spreadC: number | null;
+  p10C: number;
+  p50C: number;
+  p90C: number;
+  minC: number;
+  maxC: number;
+}
+
 export interface NoaaGefsRawData {
   model: 'GEFS-Global-Ensemble';
   ensembleMemberCount: number;
@@ -24,9 +43,13 @@ export interface NoaaGefsRawData {
   ensembleP90TempC: number | null;
   ensembleMaxTempC: number | null;
   ensembleMinTempC: number | null;
-  heatwaveExceedanceProbabilityPct: number | null; // Real percentage of members exceeding 40°C
+  /** Deprecated: instantaneous 40°C exceedance was not a heat-wave criterion; always null. Use dailyTmax with the shared classifier. */
+  heatwaveExceedanceProbabilityPct: number | null;
+  /** Ensemble daily-maximum temperature statistics for the whole forecast range (GFS 0.5° ensemble, 31 members). */
+  dailyTmax: GefsDailyTmax[];
   relativeHumidityMeanPct: number | null;
   windSpeedMeanMs: number | null;
+  /** Members at the current local hour (used only for the near-term consensus temperature) */
   members: GefsMemberData[];
   sourceUrl: string;
 }

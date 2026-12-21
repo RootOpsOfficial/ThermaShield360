@@ -23,7 +23,7 @@ export const HealthcareSettingsPage: React.FC = () => {
     wbgtWarningThreshold: 30.0,
     alertDispatchPhone: '',
     autoNotifyERStaff: true,
-    preferredWeatherSource: 'IMD Synoptic & Open-Meteo',
+    preferredWeatherSource: 'Open-Meteo',
     dataFreshnessMinutes: 10,
   });
 
@@ -206,7 +206,7 @@ export const HealthcareSettingsPage: React.FC = () => {
                 onChange={(e) => setFormData({ ...formData, preferredWeatherSource: e.target.value })}
                 className="w-full p-3 rounded-2xl bg-slate-50 border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 font-medium text-slate-900"
               >
-                <option value="IMD Synoptic & Open-Meteo">IMD Synoptic & Open-Meteo (Recommended)</option>
+                <option value="Open-Meteo">Open-Meteo (Recommended)</option>
                 <option value="Google Weather API">Google Weather API</option>
                 <option value="ECMWF Open Data">ECMWF Open Data</option>
               </select>

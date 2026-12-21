@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { fmtInt, fmtThousands, fmtSignedPct, fmtOrNA } from '../../lib/fmt.js';
 import { useHealthcare } from '../../context/HealthcareContext.js';
 import { LocationHeatRiskMap } from '../../components/healthcare/LocationHeatRiskMap.js';
 import {
@@ -190,9 +191,9 @@ export const HighRiskAreasPage: React.FC = () => {
             <div className="p-2.5 rounded-2xl bg-orange-50/70 border border-orange-200/80">
               <span className="text-[10px] font-bold text-orange-900 block uppercase">Expected Demand</span>
               <span className="text-sm font-black text-slate-900 mt-0.5 block">
-                {locationDemandDrivers.expectedDailyPatientDemand} <span className="text-[10px] font-bold text-slate-500">pts/day</span>
+                {locationDemandDrivers.expectedDailyPatientDemand === null ? 'Not available' : <>{locationDemandDrivers.expectedDailyPatientDemand} <span className="text-[10px] font-bold text-slate-500">pts/day</span></>}
               </span>
-              <span className="text-[10px] font-extrabold text-orange-700">{locationDemandDrivers.surgeStatus}</span>
+              <span className="text-[10px] font-extrabold text-orange-700">{fmtOrNA(locationDemandDrivers.surgeStatus)}</span>
             </div>
 
             <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80">
@@ -222,9 +223,9 @@ export const HighRiskAreasPage: React.FC = () => {
             <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80">
               <span className="text-[10px] font-bold text-slate-600 block uppercase">Vulnerable Total</span>
               <span className="text-sm font-black text-slate-900 mt-0.5 block">
-                {(locationDemandDrivers.vulnerablePopulationTotal / 1000).toFixed(0)}k
+                {fmtThousands(locationDemandDrivers.vulnerablePopulationTotal)}
               </span>
-              <span className="text-[10px] font-medium text-slate-500">{locationDemandDrivers.builtDensityPct}% built density</span>
+              <span className="text-[10px] font-medium text-slate-500">{locationDemandDrivers.builtDensityPct === null ? 'Built density not available' : `${locationDemandDrivers.builtDensityPct}% built density`}</span>
             </div>
           </div>
         )}
@@ -485,9 +486,9 @@ export const HighRiskAreasPage: React.FC = () => {
                       Expected Health Demand
                     </span>
                     <span className="text-sm font-black text-blue-700 mt-0.5 block">
-                      ~{activeArea.expectedDailyAdmissions} admissions / day
+                      {activeArea.expectedDailyAdmissions === null ? 'Admissions estimate not available' : `~${activeArea.expectedDailyAdmissions} admissions / day`}
                     </span>
-                    <span className="text-[10px] text-slate-500">{activeArea.expectedDemand}</span>
+                    <span className="text-[10px] text-slate-500">{fmtOrNA(activeArea.expectedDemand)}</span>
                   </div>
 
                   <div className="p-2.5 bg-white rounded-xl border border-slate-200/80">
@@ -700,7 +701,7 @@ export const HighRiskAreasPage: React.FC = () => {
             Total Vulnerable is calculated using the bounded union formula: <em>V = Pop × [1 - (1-S)×(1-O)×(1-C)]</em> to avoid multi-group duplicate counting.
           </span>
           <span className="font-semibold text-slate-600">
-            Source: Official Census 2011 • NFHS-5 Health Survey • IMD Real-Time Weather
+            Source: Official Census 2011 • NFHS-5 Health Survey • Open-Meteo model weather
           </span>
         </div>
       </div>

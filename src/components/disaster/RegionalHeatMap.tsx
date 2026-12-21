@@ -1,3 +1,4 @@
+import { NOT_AVAILABLE_TEXT, fmtNum } from './NoValidatedFeed';
 import React, { useState } from 'react';
 import { DisasterAffectedArea, DisasterRiskSeverity } from '../../types/disaster.js';
 import { useDisaster } from '../../context/DisasterContext.js';
@@ -33,15 +34,15 @@ export const RegionalHeatMap: React.FC<RegionalHeatMapProps> = ({
       return area.heatRisk === 'Critical' || area.heatRisk === 'High';
     }
     if (activeFilter === 'health-impact') {
-      return area.healthImpact.mortalityRiskSignal === 'Critical' || area.healthImpact.mortalityRiskSignal === 'Elevated';
+      return area.healthImpact?.mortalityRiskSignal === 'Critical' || area.healthImpact?.mortalityRiskSignal === 'Elevated';
     }
     if (activeFilter === 'shortfall') {
-      return area.protectionShortfall.shortfallPercentage >= 40;
+      return (area.protectionShortfall?.shortfallPercentage ?? 0) >= 40;
     }
     return true;
   });
 
-  const getRiskColor = (severity: DisasterRiskSeverity) => {
+  const getRiskColor = (severity: DisasterRiskSeverity | null) => {
     switch (severity) {
       case 'Critical':
         return {
@@ -71,6 +72,15 @@ export const RegionalHeatMap: React.FC<RegionalHeatMapProps> = ({
           label: 'Developing',
         };
       case 'Normal':
+      case null:
+        return {
+          fill: '#F1F5F9',
+          stroke: '#64748B',
+          badgeBg: 'bg-slate-500',
+          badgeText: 'text-white',
+          pulse: false,
+          label: 'No live data',
+        };
       default:
         return {
           fill: '#DCFCE7',
@@ -342,7 +352,7 @@ export const RegionalHeatMap: React.FC<RegionalHeatMapProps> = ({
                     <span
                       className={`text-[9px] font-black px-2 py-0.5 rounded-full ${risk.badgeBg} ${risk.badgeText}`}
                     >
-                      {risk.label} ({active.temperatureC}°C)
+                      {risk.label} ({fmtNum(active.temperatureC, '°C')})
                     </span>
                   </div>
 
@@ -350,20 +360,20 @@ export const RegionalHeatMap: React.FC<RegionalHeatMapProps> = ({
                     <div>
                       <span className="text-slate-400 font-medium block">Health Surge:</span>
                       <span className="font-extrabold text-red-600">
-                        {active.healthImpact.hospitalizationRiskEstimate}
+                        {active.healthImpact?.hospitalizationRiskEstimate ?? NOT_AVAILABLE_TEXT}
                       </span>
                     </div>
                     <div>
                       <span className="text-slate-400 font-medium block">Protection Shortfall:</span>
                       <span className="font-extrabold text-amber-600">
-                        {active.protectionShortfall.shortfallPercentage}% Deficit
+                        {active.protectionShortfall ? `${active.protectionShortfall.shortfallPercentage}% Deficit` : NOT_AVAILABLE_TEXT}
                       </span>
                     </div>
                   </div>
 
                   <div className="mt-2 flex items-center justify-between text-[10px]">
                     <span className="text-slate-400 font-medium truncate max-w-[200px]">
-                      {active.currentResponse.actionTitle}
+                      {active.currentResponse?.actionTitle ?? 'No validated response feed'}
                     </span>
                     <button
                       onClick={() => handleAreaClick(active)}

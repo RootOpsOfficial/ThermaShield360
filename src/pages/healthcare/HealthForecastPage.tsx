@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { fmtInt, fmtThousands, fmtSignedPct, fmtOrNA } from '../../lib/fmt.js';
 import { useHealthcare } from '../../context/HealthcareContext.js';
 import {
   Activity,
@@ -38,7 +39,7 @@ export const HealthForecastPage: React.FC = () => {
             3–5 Day Health Impact Forecast
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-            Forward clinical risk trajectory combining IMD surface weather, thermal stress (WBGT/UTCI), and demographic vulnerability.
+            Forward clinical risk trajectory combining Open-Meteo model weather, thermal stress (WBGT/UTCI), and demographic vulnerability.
           </p>
         </div>
 
@@ -94,7 +95,7 @@ export const HealthForecastPage: React.FC = () => {
                   {day.healthRisk} Risk
                 </span>
                 <span className="text-[10px] text-rose-700 font-bold text-center">
-                  +{day.hospitalizationIncreasePct}% Admissions
+                  {day.hospitalizationIncreasePct === null ? 'Admissions: n/a' : `${fmtSignedPct(day.hospitalizationIncreasePct)} Admissions`}
                 </span>
               </div>
             </button>
@@ -120,7 +121,7 @@ export const HealthForecastPage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="flex items-center gap-1 text-xs font-bold text-slate-700 bg-slate-100 px-3 py-1 rounded-xl">
                   <Clock className="w-3.5 h-3.5 text-orange-600" />
-                  Peak Stress: {selectedDay.peakHours}
+                  Peak Stress: {fmtOrNA(selectedDay.peakHours)}
                 </span>
               </div>
             </div>
@@ -162,9 +163,9 @@ export const HealthForecastPage: React.FC = () => {
                   Admission Surge
                 </span>
                 <span className="text-xl font-black text-blue-900 mt-0.5 block">
-                  +{selectedDay.hospitalizationIncreasePct}%
+                  {fmtSignedPct(selectedDay.hospitalizationIncreasePct)}
                 </span>
-                <span className="text-[10px] text-blue-700 font-medium">Modelled vs baseline</span>
+                <span className="text-[10px] text-blue-700 font-medium">No validated hospitalization model</span>
               </div>
             </div>
 
@@ -218,14 +219,14 @@ export const HealthForecastPage: React.FC = () => {
                   Health Model Provenance
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Calibrated against IMD historical Pune heatwaves (2018–2025).
+                  Not calibrated against historical health outcomes: no validated outcome dataset is connected.
                 </p>
               </div>
 
               <div className="space-y-2.5 text-xs">
                 <div className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 border border-slate-100">
                   <span className="text-slate-600 font-medium">Weather Ingest</span>
-                  <span className="font-bold text-slate-900">IMD Synoptic / Open-Meteo</span>
+                  <span className="font-bold text-slate-900">Open-Meteo (model analysis)</span>
                 </div>
 
                 <div className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 border border-slate-100">

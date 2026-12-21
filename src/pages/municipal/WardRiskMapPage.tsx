@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { fmtInt } from '../../lib/fmt.js';
 import { useMunicipal } from '../../context/MunicipalContext.js';
 import { PuneWardMap } from '../../components/PuneWardMap.js';
 import { MunicipalWardRealMap } from '../../components/municipal/MunicipalWardRealMap.js';
@@ -215,18 +216,18 @@ export const WardRiskMapPage: React.FC = () => {
                     <span className="text-[10px] font-bold text-rose-700 uppercase">Protection Gap</span>
                   </div>
                   <span className="text-xs font-extrabold text-rose-700">
-                    {activeWard.protectionGap.toLocaleString()} Citizens
+                    {fmtInt(activeWard.protectionGap)}
                   </span>
                 </div>
                 <div className="w-full bg-rose-200/60 rounded-full h-2 mt-2 overflow-hidden">
                   <div
                     className="bg-emerald-500 h-full rounded-full transition-all"
-                    style={{ width: `${activeWard.fulfillmentPct}%` }}
+                    style={{ width: `${activeWard.fulfillmentPct ?? 0}%` }}
                   ></div>
                 </div>
                 <div className="flex justify-between text-[10px] text-slate-500 mt-1.5">
-                  <span>Covered: {activeWard.capacity.toLocaleString()}</span>
-                  <span>Demand: {activeWard.demand.toLocaleString()}</span>
+                  <span>Registered capacity: {fmtInt(activeWard.capacity)}</span>
+                  <span>Demand: {fmtInt(activeWard.demand)}</span>
                 </div>
               </div>
 

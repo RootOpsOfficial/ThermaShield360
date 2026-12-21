@@ -540,7 +540,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
                     </div>
 
                     <div className="text-right self-start sm:self-auto">
-                      <div className="text-xs font-bold text-orange-600">{h.confidencePct}% Confidence</div>
+                      <div className="text-xs font-bold text-orange-600">{h.confidencePct !== null ? `${h.confidencePct}% inter-source agreement` : 'Not available'}</div>
                       <div className="text-[10px] text-slate-400">{h.confidenceDescriptor}</div>
                     </div>
                   </div>
@@ -548,30 +548,33 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
                   <div className="pt-2 border-t border-black/5 flex flex-wrap items-center justify-between text-xs text-slate-600 gap-2">
                     <div>
                       <span className="font-semibold text-slate-800">Primary Inputs: </span>
-                      {h.primarySources.join(', ')}
+                      {h.primarySources.length ? h.primarySources.join(', ') : 'none'}
                     </div>
 
-                    {h.displayMode === 'deterministic_hourly' && (
+                    {!h.available && (
+                      <div className="font-mono text-slate-500 font-bold">{h.unavailableReason ?? 'Not available — no validated source'}</div>
+                    )}
+                    {h.available && h.displayMode === 'deterministic_hourly' && (
                       <div className="font-mono text-emerald-700 font-bold">
                         Hourly Deterministic NWP Output
                       </div>
                     )}
-                    {h.displayMode === 'ensemble_spread' && (
+                    {h.available && h.displayMode === 'ensemble_spread' && (
                       <div className="font-mono text-blue-700 font-bold">
                         Spread: ±{(h.data as any).forecastSpreadDegC}°C | Exceedance Prob: {(h.data as any).exceedanceProbabilityPct}% (Tmax ≥ 40°C)
                       </div>
                     )}
-                    {h.displayMode === 'subseasonal_anomaly' && (
+                    {h.available && h.displayMode === 'subseasonal_anomaly' && (
                       <div className="font-mono text-amber-700 font-bold">
                         Weekly Anomaly: +{(h.data as any).weeklyAnomalyTendencyDegC}°C above normal
                       </div>
                     )}
-                    {h.displayMode === 'seasonal_tercile' && (
+                    {h.available && h.displayMode === 'seasonal_tercile' && (
                       <div className="font-mono text-orange-700 font-bold">
                         Above Normal: {(h.data as any).aboveNormalProbabilityPct}% | Near: {(h.data as any).nearNormalProbabilityPct}%
                       </div>
                     )}
-                    {h.displayMode === 'climate_indicators' && (
+                    {h.available && h.displayMode === 'climate_indicators' && (
                       <div className="font-mono text-purple-700 font-bold">
                         ThermaShield-Derived Teleconnection Signal
                       </div>

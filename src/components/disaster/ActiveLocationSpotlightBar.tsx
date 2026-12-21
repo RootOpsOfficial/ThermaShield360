@@ -1,3 +1,4 @@
+import NoValidatedFeed, { fmtNum } from './NoValidatedFeed';
 import React from 'react';
 import { useDisaster } from '../../context/DisasterContext.js';
 import { DisasterAffectedArea } from '../../types/disaster.js';
@@ -153,24 +154,26 @@ export const ActiveLocationSpotlightBar: React.FC<ActiveLocationSpotlightBarProp
               LOCAL HEAT LOAD
             </span>
             <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-md ${riskClass}`}>
-              {selectedArea.heatRisk}
+              {selectedArea.heatRisk ?? 'No data'}
             </span>
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              {selectedArea.temperatureC}°C
+              {fmtNum(selectedArea.temperatureC, '°C')}
             </span>
             <span className="text-xs font-bold text-red-600">
-              WBGT {selectedArea.wbgtC}°C
+              WBGT {fmtNum(selectedArea.wbgtC, '°C')}
             </span>
           </div>
           <div className="mt-1 text-[11px] text-slate-600 font-medium">
-            Heat Index: <strong className="text-slate-800">{selectedArea.heatIndexC}°C</strong> •{' '}
-            <span className="text-red-700 font-semibold">{selectedArea.trend}</span>
+            Heat Index: <strong className="text-slate-800">{fmtNum(selectedArea.heatIndexC, '°C')}</strong> •{' '}
+            <span className="text-red-700 font-semibold">{selectedArea.trend ?? ''}</span>
           </div>
         </div>
 
         {/* Metric 2: Local Epidemiological Health Impact */}
+        {selectedArea.healthImpact ? (
+<>
         <div className="bg-white/80 backdrop-blur-xs p-3.5 rounded-2xl border border-rose-100/90 shadow-2xs">
           <div className="flex items-center justify-between mb-1">
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
@@ -191,8 +194,14 @@ export const ActiveLocationSpotlightBar: React.FC<ActiveLocationSpotlightBarProp
             {selectedArea.healthImpact.vulnerablePopulationCount.toLocaleString()}
           </div>
         </div>
+</>
+) : (
+<NoValidatedFeed title="HEALTHCARE SURGE" />
+)}
 
         {/* Metric 3: Local Protection Shortfall */}
+        {selectedArea.protectionShortfall ? (
+<>
         <div className="bg-white/80 backdrop-blur-xs p-3.5 rounded-2xl border border-amber-100/90 shadow-2xs">
           <div className="flex items-center justify-between mb-1">
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
@@ -214,8 +223,14 @@ export const ActiveLocationSpotlightBar: React.FC<ActiveLocationSpotlightBarProp
             {(selectedArea.protectionShortfall.hydrationDeficitLitres / 1000).toFixed(0)}kL Water
           </div>
         </div>
+</>
+) : (
+<NoValidatedFeed title="PROTECTION SHORTFALL" />
+)}
 
         {/* Metric 4: Live Interventions & Coordination Required */}
+        {selectedArea.currentResponse ? (
+<>
         <div className="bg-white/80 backdrop-blur-xs p-3.5 rounded-2xl border border-red-100/90 shadow-2xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-1">
@@ -235,9 +250,13 @@ export const ActiveLocationSpotlightBar: React.FC<ActiveLocationSpotlightBarProp
           </div>
 
           <div className="mt-2 pt-1.5 border-t border-slate-100 text-[10px] text-red-700 font-semibold line-clamp-1">
-            Req: {selectedArea.coordinationRequired}
+            Req: {selectedArea.coordinationRequired ?? '—'}
           </div>
         </div>
+</>
+) : (
+<NoValidatedFeed title="ACTIVE DEPLOYMENT" />
+)}
       </div>
     </div>
   );

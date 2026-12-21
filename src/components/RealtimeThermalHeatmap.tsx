@@ -37,7 +37,7 @@ export interface SpatialGridCell {
   riskScore: number;
   riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical';
   intensity: number;
-  source: 'OBSERVED_GRID' | 'CALCULATED_SPATIAL' | 'LOCAL_STATION';
+  source: 'MODEL_ANALYSIS_GRID';
   stationName?: string;
   surfaceType?: string;
 }
@@ -404,13 +404,23 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
           // non-critical
         }
 
-        const wbgtVal = tData.wbgt || 28;
+        const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+        const wbgtVal = num(tData.wbgt);
+        const solar = num(wData.solarIrradiance);
+        if (wbgtVal === null || num(wData.temp) === null) {
+          // Missing thermal inputs: do not synthesize a profile.
+          setClickedProfile(null);
+          return;
+        }
+        const level = tData.overallLevel as string | undefined;
         const whyReason =
-          tData.overallLevel === 'Extreme'
-            ? 'High solar zenith angle + low wind velocity restricts natural sweat cooling; heat stroke risk elevated.'
-            : tData.overallLevel === 'High'
-            ? 'High ambient warmth and moderate humidity generate substantial biological thermal stress.'
-            : 'Conditions within manageable seasonal tolerance. Maintain hydration.';
+          level === 'Extreme'
+            ? 'Calculated WBGT is in the extreme band; heat-stroke risk is elevated.'
+            : level === 'High'
+            ? 'Calculated WBGT is in the high band; substantial thermal stress.'
+            : level
+            ? 'Calculated thermal stress is within the lower bands. Maintain hydration.'
+            : 'Thermal category unavailable.';
 
         setClickedProfile({
           lat,
@@ -419,15 +429,17 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
           temp: wData.temp,
           humidity: wData.humidity,
           windSpeed: wData.windSpeed,
-          solarRadiation: wData.solarIrradiance || 650,
+          solarRadiation: solar as any,
           wbgt: wbgtVal,
-          utci: tData.utci || Math.round(wData.temp + 3),
-          heatIndex: tData.heatIndex || wData.temp,
-          riskLevel: tData.overallLevel || 'Moderate',
-          riskScore: Math.min(100, Math.round(wbgtVal * 2.8)),
+          utci: num(tData.utci) as any,
+          heatIndex: num(tData.heatIndex) as any,
+          riskLevel: (level ?? null) as any,
+          riskScore: (num(tData.riskScore) ?? null) as any,
           why: whyReason,
-          dataSource: wData.source === 'LIVE' ? 'Open-Meteo & IMD Synoptic Feed' : 'Calibrated Biometeorological Model',
-          timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }),
+          dataSource: `${wData.provider || 'Open-Meteo'} model analysis (${wData.status || wData.source || 'LIVE'}); WBGT/UTCI/heat index calculated`,
+          timestamp: wData.observedAt
+            ? new Date(wData.observedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
+            : 'time unavailable',
           nearbyCoolingCount: coolingCount,
           nearbyWaterCount: waterCount,
         });
@@ -963,7 +975,7 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
                   : 'bg-emerald-100 text-emerald-800'
               }`}
             >
-              {clickedProfile.riskLevel} Thermal Risk
+              {clickedProfile.riskLevel ?? 'Unknown'} Thermal Risk
             </span>
             <button
               onClick={() => setClickedProfile(null)}
@@ -992,7 +1004,7 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
             </div>
             <div>
               <span className="text-[9px] text-slate-400 block font-medium">UTCI</span>
-              <span className="text-xs font-black text-purple-600">{clickedProfile.utci}°C</span>
+              <span className="text-xs font-black text-purple-600">{clickedProfile.utci != null ? `${clickedProfile.utci}°C` : '—'}</span>
             </div>
             <div>
               <span className="text-[9px] text-slate-400 block font-medium">Humidity</span>

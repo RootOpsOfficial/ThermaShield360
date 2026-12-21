@@ -193,10 +193,10 @@ export const DisasterHighRiskAreasPage: React.FC = () => {
                     HEALTH IMPACT
                   </span>
                   <span className="text-xs font-extrabold text-rose-700 mt-0.5 block">
-                    {area.healthImpact.hospitalizationRiskEstimate}
+                    {area.healthImpact?.hospitalizationRiskEstimate ?? '—'}
                   </span>
                   <span className="text-[10px] text-slate-400 font-medium">
-                    {area.healthImpact.mortalityRiskSignal} mortality signal
+                    {area.healthImpact ? `${area.healthImpact.mortalityRiskSignal} mortality signal` : 'No validated source'}
                   </span>
                 </div>
 
@@ -206,10 +206,10 @@ export const DisasterHighRiskAreasPage: React.FC = () => {
                     PROTECTION SHORTFALL
                   </span>
                   <span className="text-xs font-extrabold text-amber-700 mt-0.5 block">
-                    {area.protectionShortfall.shortfallPercentage}% Deficit
+                    {area.protectionShortfall ? `${area.protectionShortfall.shortfallPercentage}% Deficit` : '—'}
                   </span>
                   <span className="text-[10px] text-slate-400 font-medium">
-                    {area.protectionShortfall.sheltersOperational} / {area.protectionShortfall.sheltersRequired} shelters
+                    {area.protectionShortfall ? `${area.protectionShortfall.sheltersOperational} / ${area.protectionShortfall.sheltersRequired} shelters` : 'No validated source'}
                   </span>
                 </div>
 

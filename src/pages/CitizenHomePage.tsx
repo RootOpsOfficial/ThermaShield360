@@ -98,7 +98,7 @@ export const CitizenHomePage: React.FC = () => {
     year: 'numeric',
   }).format(new Date());
 
-  const currentRisk = riskCurrent?.overallRiskLevel || (weatherCurrent ? 'Moderate' : 'Moderate');
+  const currentRisk = riskCurrent?.overallRiskLevel ?? null; // null = no validated assessment (never defaulted to Moderate)
   const currentTemp = weatherCurrent?.temp ?? (weatherCurrent ? 0 : NaN);
   const isHeatwave = heatwaveStatus?.status.includes('Heatwave');
   const peakTemp = weatherForecast?.[0]?.tempMax ?? (!isNaN(currentTemp) ? currentTemp + 2.8 : NaN);
@@ -184,14 +184,15 @@ export const CitizenHomePage: React.FC = () => {
   const getHealthImpactData = () => {
     if (!hasLiveTemp || isNaN(currentTemp)) {
       return {
-        healthRiskLevel: 'Moderate' as const,
-        sentence: 'Live atmospheric observations are synchronizing with the monitoring grid. Health exposure advisories will update momentarily.',
+        healthRiskLevel: 'Unavailable' as const,
+        sentence: 'NOT AVAILABLE — no validated live weather observation for this location right now. No health impact assessment is shown.',
       };
     }
 
     // Determine overall condition: High, Moderate, or Low
-    let healthRiskLevel: 'High' | 'Moderate' | 'Low' = 'Moderate';
-    if (currentTemp >= 38.0 || (!isNaN(compositeVulnerability) && compositeVulnerability >= 70) || currentRisk === 'Extreme' || currentRisk === 'High') {
+    let healthRiskLevel: 'High' | 'Moderate' | 'Low' | 'Unavailable' = 'Moderate';
+    // Category comes from the shared WBGT/UTCI engine (currentRisk); no independent flat-temperature trigger.
+    if ((!isNaN(compositeVulnerability) && compositeVulnerability >= 70) || currentRisk === 'Extreme' || currentRisk === 'High') {
       healthRiskLevel = 'High';
     } else if (currentTemp <= 32.0 && (!isNaN(compositeVulnerability) && compositeVulnerability <= 45) && currentRisk === 'Low') {
       healthRiskLevel = 'Low';
@@ -217,7 +218,7 @@ export const CitizenHomePage: React.FC = () => {
   // Care advisory tailored for current temperature and condition
   const getCareAdvisory = () => {
     if (!hasLiveTemp || isNaN(currentTemp)) {
-      return 'Atmospheric parameters are currently synchronizing with operational NWP models. General advisory: maintain standard hydration.';
+      return 'NOT AVAILABLE — no validated live weather observation, so no condition-specific advisory can be given.';
     }
 
     const currentHour = new Date().getHours();
@@ -642,6 +643,8 @@ export const CitizenHomePage: React.FC = () => {
                       ? 'text-red-500'
                       : healthRiskLevel === 'Moderate'
                       ? 'text-amber-500'
+                      : healthRiskLevel === 'Unavailable'
+                      ? 'text-slate-400'
                       : 'text-emerald-500'
                   }`}
                 >
@@ -678,6 +681,8 @@ export const CitizenHomePage: React.FC = () => {
                       ? 'text-red-500'
                       : healthRiskLevel === 'Moderate'
                       ? 'text-amber-500'
+                      : healthRiskLevel === 'Unavailable'
+                      ? 'text-slate-400'
                       : 'text-emerald-500'
                   }`}
                 />
@@ -756,9 +761,11 @@ export const CitizenHomePage: React.FC = () => {
               isComing: horizon.isHeatwaveComing,
               window: horizon.expectedOnsetDates,
               score:
-                horizon.unifiedConfidencePct +
-                "% " +
-                (horizon.evidenceBasis === "CLIMATOLOGICAL" ? "Climatological" : "Model Agreement"),
+                horizon.evidenceBasis === "CLIMATOLOGICAL"
+                  ? "Climatological (no confidence value)"
+                  : horizon.unifiedConfidencePct === null
+                  ? "Confidence not available"
+                  : horizon.unifiedConfidencePct + "% Model Agreement",
               whyHappening: [horizon.statusHeadline, ...(horizon.climateDrivers ?? [])]
                 .filter(Boolean)
                 .join(" "),

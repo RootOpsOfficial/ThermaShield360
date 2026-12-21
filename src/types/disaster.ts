@@ -75,19 +75,26 @@ export interface DisasterAffectedArea {
   name: string;
   district: string;
   zone: string;
-  heatRisk: DisasterRiskSeverity;
-  temperatureC: number;
-  wbgtC: number;
-  heatIndexC: number;
-  trend: 'Rising' | 'Rapidly Rising' | 'Stable' | 'Easing';
-  forecastConfidence: ForecastConfidenceLevel;
+  /** null until live weather for this area has been retrieved */
+  heatRisk: DisasterRiskSeverity | null;
+  /** Live Open-Meteo model-analysis values at geoCenter; null when unavailable. WBGT/heat index are calculated. */
+  temperatureC: number | null;
+  wbgtC: number | null;
+  heatIndexC: number | null;
+  /** Provenance of the live values above */
+  liveDataTime?: string | null;
+  trend: 'Rising' | 'Rapidly Rising' | 'Stable' | 'Easing' | null;
+  /** No validated forecast-confidence metric exists; always null */
+  forecastConfidence: ForecastConfidenceLevel | null;
+  /** No validated health-surveillance feed is connected; null = not available */
   healthImpact: {
     hospitalizationRiskEstimate: string; // e.g. "+42% (Modelled)"
     mortalityRiskSignal: 'Low' | 'Guarded' | 'Elevated' | 'Critical';
     vulnerablePopulationCount: number;
     estimatedDailyAdmissions: number;
     trend: 'Rising' | 'Rapidly Rising' | 'Stable' | 'Easing';
-  };
+  } | null;
+  /** No validated protection-infrastructure feed is connected for this area; null = not available */
   protectionShortfall: {
     expectedNeedScore: number; // 0-100
     availableProtectionScore: number; // 0-100
@@ -96,14 +103,15 @@ export interface DisasterAffectedArea {
     sheltersOperational: number;
     hydrationDeficitLitres: number;
     status: 'Deficit Critical' | 'Shortfall High' | 'Moderate Gap' | 'Adequate';
-  };
+  } | null;
+  /** Operational response records are not connected; null = not available */
   currentResponse: {
     actionTitle: string;
     responsibleAuthority: string;
     status: ResponseStatusType;
     lastUpdate: string;
-  };
-  coordinationRequired: string;
+  } | null;
+  coordinationRequired: string | null;
   geoCenter: {
     lat: number;
     lng: number;
@@ -119,7 +127,7 @@ export interface DisasterAlert {
   why: string;
   requiredCoordination: string;
   riskState: AlertRiskState;
-  forecastConfidence: ForecastConfidenceLevel;
+  forecastConfidence: ForecastConfidenceLevel | null;
   issuedAt: string;
   leadAuthority: string;
   acknowledged: boolean;
@@ -146,20 +154,20 @@ export interface DisasterRegionalSummary {
 
   // 4 Primary Summary Cards
   regionalHeatStatus: {
-    currentPeakTempC: number;
-    highestIndexC: number;
-    tier: 'Tier 3 Severe Heatwave' | 'Tier 2 Heatwave Warning' | 'Tier 1 Elevated' | 'Normal';
-    severity: DisasterRiskSeverity;
-    trend: 'Rising' | 'Rapidly Rising' | 'Stable' | 'Easing';
-    diurnalWindow: string; // e.g. "11:30 AM – 4:30 PM"
+    currentPeakTempC: number | null;
+    highestIndexC: number | null;
+    tier: 'Tier 3 Severe Heatwave' | 'Tier 2 Heatwave Warning' | 'Tier 1 Elevated' | 'Normal' | null;
+    severity: DisasterRiskSeverity | null;
+    trend: 'Rising' | 'Rapidly Rising' | 'Stable' | 'Easing' | null;
+    diurnalWindow: string | null; // derived peak window, e.g. "1 PM – 4 PM"
   };
 
   highRiskAreas: {
     totalMonitored: number;
-    criticalCount: number;
-    highCount: number;
-    developingCount: number;
-    primaryHotspot: string;
+    criticalCount: number | null;
+    highCount: number | null;
+    developingCount: number | null;
+    primaryHotspot: string | null;
   };
 
   healthImpact: {
@@ -169,21 +177,21 @@ export interface DisasterRegionalSummary {
     trend: 'Rising' | 'Rapidly Rising' | 'Stable' | 'Easing';
     highImpactZones: string[];
     disclaimer: 'MODELLED / ESTIMATED — Not clinical diagnostic records';
-  };
+  } | null;
 
   protectionShortfall: {
     expectedNeedSummary: string; // e.g. "128 Sanctuaries & 250k L/day"
     availableProtectionSummary: string; // e.g. "62 Sanctuaries & 120k L/day"
     overallShortfallPct: number; // e.g. 52%
     mostDeficientSector: string;
-  };
+  } | null;
 
   // Forecast Confidence & Coordination
   forecastConfidence: {
     level: ForecastConfidenceLevel;
     modelConsensus: string; // e.g. "ECMWF & IMD 92% Agreement"
     reliabilityWindow: string;
-  };
+  } | null;
 
   currentEscalation: {
     level: 'Red Alert Escalation' | 'Orange Alert Preparedness' | 'Yellow Advisory' | 'Normal Operations';
@@ -191,7 +199,7 @@ export interface DisasterRegionalSummary {
     where: string;
     why: string;
     requiredCoordination: string;
-  };
+  } | null;
 
   responseStatusCompact: {
     activeOperationsCount: number;
@@ -199,7 +207,7 @@ export interface DisasterRegionalSummary {
     hydrationKiosksActive: number;
     lastBriefingTime: string;
     overallPosture: 'Active Inter-Agency Mobilization' | 'Pre-Deployment' | 'Monitoring';
-  };
+  } | null;
 }
 
 export interface RegionalJurisdiction {
@@ -217,7 +225,7 @@ export interface RegionalJurisdiction {
   areas: DisasterAffectedArea[];
   alerts: DisasterAlert[];
   responseTasks: DisasterResponseTask[];
-  coordinationStatus: MultiAgencyCoordinationStatus;
-  currentResponseStage: RegionalResponseStage;
+  coordinationStatus: MultiAgencyCoordinationStatus | null;
+  currentResponseStage: RegionalResponseStage | null;
 }
 

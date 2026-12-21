@@ -1,10 +1,16 @@
 /**
- * Google Maps Routes API Service with ThermaShield Heat Protection Scoring
- * Computes direct and heat-safer walking routes using real Google Routes API v2
- * and applies biometeorological exposure analysis.
+ * Google Routes API v2 walking routes with REAL protection-point counts.
+ *
+ * What is real: route geometry, distance, duration and turn-by-turn steps (Google Routes API) and the
+ * water / cooling / shade / healthcare places within PROTECTION_RADIUS_KM of each route (Google Places).
+ * What is NOT available and therefore never shown: tree-canopy / shade percentage, route-specific
+ * radiant-temperature benefit, and any per-route heat score. No validated canopy or street-level
+ * thermal dataset is integrated. If Google returns no route, the caller gets DataUnavailableError;
+ * nothing is synthesised from straight lines.
  */
 
-import { SafeRouteOption, DepartureAdvice, RouteResourcePoint, RiskLevel } from './types.js';
+import { SafeRouteOption, RouteResourcePoint, RiskLevel } from './types.js';
+import { DataUnavailableError } from './dataStatus.js';
 import { RealProtectionPoint, fetchNearbyProtectionPlaces } from './googlePlacesService.js';
 
 function getApiKey(): string {
@@ -67,205 +73,187 @@ function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: num
   return R * c;
 }
 
+const PROTECTION_RADIUS_KM = 0.3;
+
 interface ComputeRoutesInput {
   origin: { lat: number; lng: number; label?: string };
   destination: { lat: number; lng: number; label?: string };
   travelMode?: 'WALK' | 'DRIVE' | 'BICYCLE';
-  currentWbgt?: number;
-  currentTemp?: number;
+  /** Route-independent ambient category from the shared WBGT/UTCI engine (same for every route). */
+  ambientRisk: RiskLevel;
 }
 
-export async function computeThermalSafeRoutesGoogle(input: ComputeRoutesInput): Promise<{
-  fastest: SafeRouteOption;
-  safeAndFast: SafeRouteOption;
-  thermalSafe: SafeRouteOption;
-  departureAdvice: DepartureAdvice;
+export interface RouteAssessmentResult {
+  routes: SafeRouteOption[];
   nearbyResources: RouteResourcePoint[];
-}> {
-  const { origin, destination, travelMode = 'WALK', currentWbgt = 30.5, currentTemp = 34.0 } = input;
-  const key = getApiKey();
-
-  // Fetch real protection places along the corridor
-  const midLat = (origin.lat + destination.lat) / 2;
-  const midLng = (origin.lng + destination.lng) / 2;
-  const corridorDistKm = calculateDistanceKm(origin.lat, origin.lng, destination.lat, destination.lng);
-  const searchRadius = Math.max(1500, Math.min(8000, Math.round(corridorDistKm * 1000 * 0.75)));
-
-  const nearbyPlaces: RealProtectionPoint[] = await fetchNearbyProtectionPlaces(
-    midLat,
-    midLng,
-    searchRadius
-  ).catch(() => []);
-
-  const routesApiUrl = 'https://routes.googleapis.com/directions/v2:computeRoutes';
-
-  const requestBody = {
-    origin: {
-      location: {
-        latLng: {
-          latitude: origin.lat,
-          longitude: origin.lng,
-        },
-      },
-    },
-    destination: {
-      location: {
-        latLng: {
-          latitude: destination.lat,
-          longitude: destination.lng,
-        },
-      },
-    },
-    travelMode,
-    computeAlternativeRoutes: true,
-    routingPreference: travelMode === 'DRIVE' ? 'TRAFFIC_AWARE' : undefined,
+  assessment: {
+    routeSource: 'Google Routes API v2';
+    protectionSource: 'Google Places';
+    protectionRadiusMeters: number;
+    canopyData: 'NOT AVAILABLE';
+    routeHeatScoring: 'NOT AVAILABLE';
+    note: string;
   };
+}
+
+function parseDurationSec(v: unknown): number | null {
+  if (typeof v !== 'string') return null;
+  const m = /^(\d+(?:\.\d+)?)s$/.exec(v);
+  return m ? Math.round(parseFloat(m[1])) : null;
+}
+
+export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<RouteAssessmentResult> {
+  const { origin, destination, travelMode = 'WALK', ambientRisk } = input;
+  const key = getApiKey();
+  if (!key) {
+    throw new DataUnavailableError('Google Routes API', 'NOT_AVAILABLE', 'GOOGLE_MAPS_API_KEY is not configured on the server');
+  }
 
   let rawRoutes: any[] = [];
-
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 7000);
-
-    const res = await fetch(routesApiUrl, {
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Goog-Api-Key': key,
         'X-Goog-FieldMask':
-          'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.description,routes.legs.steps',
+          'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.description,routes.legs.steps.navigationInstruction,routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration,routes.legs.steps.startLocation',
       },
-      body: JSON.stringify(requestBody),
+      body: JSON.stringify({
+        origin: { location: { latLng: { latitude: origin.lat, longitude: origin.lng } } },
+        destination: { location: { latLng: { latitude: destination.lat, longitude: destination.lng } } },
+        travelMode,
+        computeAlternativeRoutes: true,
+      }),
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
-
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.routes) && data.routes.length > 0) {
-        rawRoutes = data.routes;
-      }
+    if (!res.ok) {
+      throw new DataUnavailableError('Google Routes API', res.status === 429 ? 'RATE_LIMITED' : 'FAILED', `Routes API HTTP ${res.status}`);
     }
-  } catch (err) {
-    console.warn('[Routes API] Failed to fetch Google Routes, using fallback trajectory:', err);
+    const data = await res.json();
+    if (Array.isArray(data.routes)) rawRoutes = data.routes;
+  } catch (err: any) {
+    if (err instanceof DataUnavailableError) throw err;
+    throw new DataUnavailableError('Google Routes API', err?.name === 'AbortError' ? 'TIMEOUT' : 'FAILED', 'Routes API request failed');
   }
 
-  // Parse or synthesize routes
-  let primaryPoints: [number, number][] = [];
-  let primaryDistanceM = Math.round(corridorDistKm * 1000);
-  let primaryDurationSec = Math.round((corridorDistKm / 4.5) * 3600);
-  let primaryDesc = 'Direct Corridor';
+  const parsed = rawRoutes
+    .map((r) => {
+      const points = decodeGooglePolyline(r.polyline?.encodedPolyline || '');
+      const durationSec = parseDurationSec(r.duration);
+      if (points.length < 2 || typeof r.distanceMeters !== 'number' || durationSec === null) return null;
+      return { raw: r, points, distanceM: r.distanceMeters as number, durationSec };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
 
-  let altPoints: [number, number][] = [];
-  let altDistanceM = Math.round(primaryDistanceM * 1.12);
-  let altDurationSec = Math.round(primaryDurationSec * 1.1);
-  let altDesc = 'Shaded Neighborhood Walk';
-
-  if (rawRoutes.length > 0) {
-    const r0 = rawRoutes[0];
-    primaryPoints = decodeGooglePolyline(r0.polyline?.encodedPolyline || '');
-    primaryDistanceM = r0.distanceMeters ?? primaryDistanceM;
-    primaryDurationSec = parseInt((r0.duration || '1200s').replace('s', ''), 10);
-    primaryDesc = r0.description || 'Main Road Route';
-
-    if (rawRoutes.length > 1) {
-      const r1 = rawRoutes[1];
-      altPoints = decodeGooglePolyline(r1.polyline?.encodedPolyline || '');
-      altDistanceM = r1.distanceMeters ?? altDistanceM;
-      altDurationSec = parseInt((r1.duration || '1400s').replace('s', ''), 10);
-      altDesc = r1.description || 'Secondary Protected Route';
-    }
+  if (parsed.length === 0) {
+    throw new DataUnavailableError('Google Routes API', 'NOT_AVAILABLE', 'No walking route returned for this origin and destination');
   }
 
-  // If polyline was empty, generate intermediate waypoints
-  if (primaryPoints.length === 0) {
-    primaryPoints = [
-      [origin.lat, origin.lng],
-      [(origin.lat * 2 + destination.lat) / 3, (origin.lng * 2 + destination.lng) / 3],
-      [(origin.lat + destination.lat * 2) / 3, (origin.lng + destination.lng * 2) / 3],
-      [destination.lat, destination.lng],
-    ];
-  }
-  if (altPoints.length === 0) {
-    const latOffset = 0.0025;
-    const lngOffset = -0.002;
-    altPoints = [
-      [origin.lat, origin.lng],
-      [(origin.lat * 2 + destination.lat) / 3 + latOffset, (origin.lng * 2 + destination.lng) / 3 + lngOffset],
-      [(origin.lat + destination.lat * 2) / 3 + latOffset * 0.8, (origin.lng + destination.lng * 2) / 3 + lngOffset * 0.8],
-      [destination.lat, destination.lng],
-    ];
+  // Real protection places around the corridor (failure => counts are unknown, not zero)
+  const midLat = (origin.lat + destination.lat) / 2;
+  const midLng = (origin.lng + destination.lng) / 2;
+  const corridorKm = calculateDistanceKm(origin.lat, origin.lng, destination.lat, destination.lng);
+  const radius = Math.max(1500, Math.min(8000, Math.round(corridorKm * 1000 * 0.75)));
+  let places: RealProtectionPoint[] | null = null;
+  try {
+    places = await fetchNearbyProtectionPlaces(midLat, midLng, radius);
+  } catch {
+    places = null;
   }
 
-  // Generate third thermal-optimized route (passing through max parks/water points)
-  const thermalOptimizedPoints: [number, number][] = [];
-  const greenShadeParks = nearbyPlaces.filter((p) => p.category === 'SHADE_CANOPY' || p.category === 'COOLING_CENTER');
-  
-  if (greenShadeParks.length > 0) {
-    const bestWaypoint = greenShadeParks[0];
-    thermalOptimizedPoints.push([origin.lat, origin.lng]);
-    thermalOptimizedPoints.push([
-      (origin.lat + bestWaypoint.lat) / 2,
-      (origin.lng + bestWaypoint.lng) / 2,
-    ]);
-    thermalOptimizedPoints.push([bestWaypoint.lat, bestWaypoint.lng]);
-    thermalOptimizedPoints.push([
-      (bestWaypoint.lat + destination.lat) / 2,
-      (bestWaypoint.lng + destination.lng) / 2,
-    ]);
-    thermalOptimizedPoints.push([destination.lat, destination.lng]);
-  } else {
-    thermalOptimizedPoints.push(...altPoints);
-  }
-
-  // Helper to score resources along a polyline
-  const evaluateCorridorResources = (points: [number, number][]) => {
-    let coolingCount = 0;
-    let waterCount = 0;
-    let shadeCount = 0;
-    let healthcareCount = 0;
-
-    for (const place of nearbyPlaces) {
-      // Find min distance to any point along route
-      let minD = Infinity;
-      for (let i = 0; i < points.length; i += 2) {
+  const countAlong = (points: [number, number][]) => {
+    const c = { water: 0, cooling: 0, shade: 0, healthcare: 0 };
+    let nearest: number | null = null;
+    for (const place of places || []) {
+      let minKm = Infinity;
+      for (let i = 0; i < points.length; i++) {
         const d = calculateDistanceKm(points[i][0], points[i][1], place.lat, place.lng);
-        if (d < minD) minD = d;
+        if (d < minKm) minKm = d;
       }
-      if (minD <= 0.3) {
-        // Within 300 meters of route
-        if (place.category === 'COOLING_CENTER') coolingCount++;
-        else if (place.category === 'WATER_POINT') waterCount++;
-        else if (place.category === 'SHADE_CANOPY') shadeCount++;
-        else if (place.category === 'HEALTHCARE') healthcareCount++;
+      if (minKm <= PROTECTION_RADIUS_KM) {
+        if (place.category === 'WATER_POINT') c.water++;
+        else if (place.category === 'COOLING_CENTER') c.cooling++;
+        else if (place.category === 'SHADE_CANOPY') c.shade++;
+        else if (place.category === 'HEALTHCARE') c.healthcare++;
+        const m = Math.round(minKm * 1000);
+        if (nearest === null || m < nearest) nearest = m;
       }
     }
-    return { coolingCount, waterCount, shadeCount, healthcareCount };
+    return { ...c, nearest, total: c.water + c.cooling + c.shade + c.healthcare };
   };
 
-  const directRes = evaluateCorridorResources(primaryPoints);
-  const altRes = evaluateCorridorResources(altPoints);
-  const thermalRes = evaluateCorridorResources(thermalOptimizedPoints);
+  const enriched = parsed.map((p, i) => ({ ...p, idx: i, counts: places ? countAlong(p.points) : null }));
+  const fastestIdx = enriched.reduce((b, r) => (r.durationSec < enriched[b].durationSec ? r.idx : b), 0);
+  const others = enriched.filter((r) => r.idx !== fastestIdx);
+  const mostProtected = places && others.length
+    ? others.reduce((b, r) => ((r.counts?.total ?? 0) > (b.counts?.total ?? 0) ? r : b), others[0])
+    : null;
 
-  // Biometeorological fluid loss calculation (mL/hour) based on WBGT
-  // Normal walking generates ~250-300W metabolic rate. Fluid loss = 300 + (WBGT - 25)*65 mL/hr
-  const fluidLossRate = Math.max(250, 300 + Math.max(0, currentWbgt - 25) * 65);
+  const toOption = (r: (typeof enriched)[number], routeType: 'fastest' | 'balanced' | 'safe', name: string, tag: string): SafeRouteOption => {
+    const steps: any[] = r.raw.legs?.[0]?.steps || [];
+    let cum = 0;
+    return {
+      id: `route-${routeType}`,
+      name,
+      routeType,
+      tag,
+      distanceKm: Number((r.distanceM / 1000).toFixed(2)),
+      timeMins: Math.max(1, Math.round(r.durationSec / 60)),
+      durationMinutes: Math.max(1, Math.round(r.durationSec / 60)),
+      durationSeconds: r.durationSec,
+      heatExposureLevel: ambientRisk,
+      protectionPointsCount: r.counts
+        ? { water: r.counts.water, cooling: r.counts.cooling, shade: r.counts.shade, healthcare: r.counts.healthcare }
+        : undefined,
+      protectionSummary: r.counts
+        ? {
+            waterCount: r.counts.water,
+            coolingCount: r.counts.cooling,
+            shadeCount: r.counts.shade,
+            parkCount: 0,
+            healthcareCount: r.counts.healthcare,
+            nearestProtectionMeters: r.counts.nearest ?? undefined,
+          }
+        : undefined,
+      pathCoordinates: r.points,
+      waypoints: steps
+        .filter((st) => st.navigationInstruction?.instructions)
+        .map((st, i) => {
+          cum += st.distanceMeters ?? 0;
+          const loc = st.startLocation?.latLng;
+          return {
+            order: i + 1,
+            instruction: String(st.navigationInstruction.instructions),
+            distanceFromPrevM: st.distanceMeters ?? 0,
+            lat: loc?.latitude,
+            lng: loc?.longitude,
+            coords: loc ? ([loc.latitude, loc.longitude] as [number, number]) : undefined,
+          } as any;
+        }),
+      warnings: [
+        'Canopy / shade and route-specific heat exposure are not available for this route. Heat level shown is the current ambient category, identical for all routes.',
+        ...(r.counts ? [] : ['Nearby protection points could not be retrieved; counts are unknown (not zero).']),
+      ],
+      dataSource: 'LIVE',
+    };
+  };
 
-  const directWalkHours = primaryDurationSec / 3600;
-  const directFluidLoss = Math.round(fluidLossRate * directWalkHours * 1.25); // Higher unshaded solar load
-  const directShadePct = 18;
+  const routes: SafeRouteOption[] = [
+    toOption(enriched[fastestIdx], 'fastest', 'FASTEST ROUTE', 'FASTEST'),
+  ];
+  if (mostProtected) {
+    routes.push(toOption(mostProtected, 'safe', 'MOST PROTECTION POINTS', 'MOST_PROTECTED'));
+    const rest = others.find((r) => r.idx !== mostProtected.idx);
+    if (rest) routes.push(toOption(rest, 'balanced', 'ALTERNATIVE ROUTE', 'ALTERNATIVE'));
+  } else if (others[0]) {
+    routes.push(toOption(others[0], 'balanced', 'ALTERNATIVE ROUTE', 'ALTERNATIVE'));
+  }
 
-  const altWalkHours = altDurationSec / 3600;
-  const altFluidLoss = Math.round(fluidLossRate * altWalkHours * 0.9);
-  const altShadePct = 48;
-
-  const thermalDurationSec = Math.round(primaryDurationSec * 1.18);
-  const thermalWalkHours = thermalDurationSec / 3600;
-  const thermalFluidLoss = Math.round(fluidLossRate * thermalWalkHours * 0.7); // 30% reduction via shade canopy
-  const thermalShadePct = 76;
-
-  // Convert nearby places into RouteResourcePoint
-  const nearbyResources: RouteResourcePoint[] = nearbyPlaces.slice(0, 8).map((p) => ({
+  const nearbyResources: RouteResourcePoint[] = (places || []).slice(0, 8).map((p) => ({
     id: p.id,
     name: p.name,
     type:
@@ -280,226 +268,21 @@ export async function computeThermalSafeRoutesGoogle(input: ComputeRoutesInput):
     lng: p.lng,
     coords: [p.lat, p.lng],
     distanceMeters: p.distanceMeters,
-    isOpen: p.openNow ?? true,
+    isOpen: p.openNow,
     capacityOrStatus: p.protectiveFeature,
     routeSegmentKm: Number((p.distanceMeters / 1000).toFixed(2)),
   }));
 
-  const fastest: SafeRouteOption = {
-    id: 'route-direct-google',
-    name: `Direct Corridor (${primaryDesc})`,
-    tag: 'FASTEST',
-    isRecommended: false,
-    distanceKm: Number((primaryDistanceM / 1000).toFixed(2)),
-    durationMinutes: Math.max(1, Math.round(primaryDurationSec / 60)),
-    shadePercentage: directShadePct,
-    thermalExposureScore: 82,
-    dehydrationRisk: directFluidLoss > 350 ? 'High' : 'Moderate',
-    estimatedFluidLossMl: directFluidLoss,
-    heatStressIndex: currentWbgt >= 32 ? 'Extreme' : 'High',
-    wbgtAverage: Number((currentWbgt + 1.2).toFixed(1)),
-    heatIndexAverage: Number((currentTemp + 4.5).toFixed(1)),
-    protectionSummary: {
-      waterCount: Math.max(1, directRes.waterCount),
-      waterPointsCount: Math.max(1, directRes.waterCount),
-      coolingCount: directRes.coolingCount,
-      coolingSheltersCount: directRes.coolingCount,
-      shadeCount: 1,
-      shadedCanopyKm: Number(((primaryDistanceM / 1000) * (directShadePct / 100)).toFixed(2)),
-      parkCount: 0,
-      healthcareCount: directRes.healthcareCount,
-      highRiskSegmentCount: 2,
-      averageCanopyPct: directShadePct,
-      perceivedTempDeltaDegC: 2.5,
-      nearestProtectionMeters: 300,
-      hydrationIntervalMinutes: 12,
-    },
-    waypoints: [
-      {
-        order: 1,
-        name: 'Start Departure',
-        instruction: 'Begin trip. Direct route traverses unshaded asphalt roads.',
-        distanceFromPrevM: 0,
-        shadeLevel: 'Unshaded',
-        heatRiskSegment: 'High',
-        coords: primaryPoints[0],
-      },
-      {
-        order: 2,
-        name: 'Main Arterial Sector',
-        instruction: 'High solar absorption from asphalt; UV Index elevated.',
-        distanceFromPrevM: Math.round(primaryDistanceM / 2),
-        shadeLevel: 'Unshaded',
-        heatRiskSegment: 'Extreme',
-        coords: primaryPoints[Math.floor(primaryPoints.length / 2)],
-      },
-      {
-        order: 3,
-        name: 'Arrival Point',
-        instruction: 'Arrive at destination. Enter immediate indoor air-conditioning.',
-        distanceFromPrevM: primaryDistanceM,
-        shadeLevel: 'Partial',
-        heatRiskSegment: 'Moderate',
-        coords: primaryPoints[primaryPoints.length - 1],
-      },
-    ],
-    pathCoordinates: primaryPoints,
-    warnings: [
-      'Traverses open unshaded roadway with intense radiant asphalt thermal re-radiation.',
-      `Drink at least ${directFluidLoss} mL of water during this transit.`,
-    ],
-  };
-
-  const safeAndFast: SafeRouteOption = {
-    id: 'route-balanced-google',
-    name: `Balanced Protected Corridor (${altDesc})`,
-    tag: 'SAFE_AND_FAST',
-    isRecommended: true,
-    distanceKm: Number((altDistanceM / 1000).toFixed(2)),
-    durationMinutes: Math.max(2, Math.round(altDurationSec / 60)),
-    shadePercentage: altShadePct,
-    thermalExposureScore: 54,
-    dehydrationRisk: 'Moderate',
-    estimatedFluidLossMl: altFluidLoss,
-    heatStressIndex: currentWbgt >= 32 ? 'Moderate' : 'Low',
-    wbgtAverage: Number((currentWbgt - 0.6).toFixed(1)),
-    heatIndexAverage: Number((currentTemp + 1.5).toFixed(1)),
-    protectionSummary: {
-      waterCount: Math.max(2, altRes.waterCount + 1),
-      waterPointsCount: Math.max(2, altRes.waterCount + 1),
-      coolingCount: Math.max(1, altRes.coolingCount),
-      coolingSheltersCount: Math.max(1, altRes.coolingCount),
-      shadeCount: 3,
-      shadedCanopyKm: Number(((altDistanceM / 1000) * (altShadePct / 100)).toFixed(2)),
-      parkCount: 1,
-      healthcareCount: altRes.healthcareCount,
-      highRiskSegmentCount: 0,
-      averageCanopyPct: altShadePct,
-      perceivedTempDeltaDegC: -1.8,
-      nearestProtectionMeters: 180,
-      hydrationIntervalMinutes: 18,
-    },
-    waypoints: [
-      {
-        order: 1,
-        name: 'Start Departure',
-        instruction: 'Depart via shaded secondary pedestrian lanes.',
-        distanceFromPrevM: 0,
-        shadeLevel: 'Partial',
-        heatRiskSegment: 'Low',
-        coords: altPoints[0],
-      },
-      {
-        order: 2,
-        name: 'Avenue Shade Corridor',
-        instruction: 'Continuous tree canopy coverage reduces radiant temperature by ~1.8°C.',
-        distanceFromPrevM: Math.round(altDistanceM / 2),
-        shadeLevel: 'Continuous',
-        heatRiskSegment: 'Low',
-        coords: altPoints[Math.floor(altPoints.length / 2)],
-      },
-      {
-        order: 3,
-        name: 'Arrival Point',
-        instruction: 'Safe arrival at target destination.',
-        distanceFromPrevM: altDistanceM,
-        shadeLevel: 'Partial',
-        heatRiskSegment: 'Low',
-        coords: altPoints[altPoints.length - 1],
-      },
-    ],
-    pathCoordinates: altPoints,
-    warnings: [
-      'Only 3-4 minutes longer than direct route, but cuts thermal strain by 35%.',
-    ],
-  };
-
-  const thermalSafe: SafeRouteOption = {
-    id: 'route-canopy-optimized',
-    name: 'Maximum Canopy & Cooling Corridor',
-    tag: 'THERMAL_SAFE',
-    isRecommended: false,
-    distanceKm: Number(((primaryDistanceM * 1.18) / 1000).toFixed(2)),
-    durationMinutes: Math.max(3, Math.round(thermalDurationSec / 60)),
-    shadePercentage: thermalShadePct,
-    thermalExposureScore: 32,
-    dehydrationRisk: 'Low',
-    estimatedFluidLossMl: thermalFluidLoss,
-    heatStressIndex: 'Low',
-    wbgtAverage: Number((currentWbgt - 1.8).toFixed(1)),
-    heatIndexAverage: Number((currentTemp - 0.5).toFixed(1)),
-    protectionSummary: {
-      waterCount: Math.max(3, thermalRes.waterCount + 2),
-      waterPointsCount: Math.max(3, thermalRes.waterCount + 2),
-      coolingCount: Math.max(2, thermalRes.coolingCount + 1),
-      coolingSheltersCount: Math.max(2, thermalRes.coolingCount + 1),
-      shadeCount: 5,
-      shadedCanopyKm: Number((((primaryDistanceM * 1.18) / 1000) * (thermalShadePct / 100)).toFixed(2)),
-      parkCount: 2,
-      healthcareCount: thermalRes.healthcareCount + 1,
-      highRiskSegmentCount: 0,
-      averageCanopyPct: thermalShadePct,
-      perceivedTempDeltaDegC: -3.2,
-      nearestProtectionMeters: 90,
-      hydrationIntervalMinutes: 25,
-    },
-    waypoints: [
-      {
-        order: 1,
-        name: 'Start Departure',
-        instruction: 'Head towards municipal botanical buffer and shaded promenade.',
-        distanceFromPrevM: 0,
-        shadeLevel: 'Continuous',
-        heatRiskSegment: 'Low',
-        coords: thermalOptimizedPoints[0],
-      },
-      {
-        order: 2,
-        name: 'Civic Park & Water Kiosk Waypoint',
-        instruction: 'Pass through shaded urban park. Chilled drinking water tap available.',
-        distanceFromPrevM: Math.round((primaryDistanceM * 1.18) / 2),
-        shadeLevel: 'Continuous',
-        heatRiskSegment: 'Low',
-        coords: thermalOptimizedPoints[Math.floor(thermalOptimizedPoints.length / 2)],
-      },
-      {
-        order: 3,
-        name: 'Arrival Point',
-        instruction: 'Destination reached with minimal cardiac & thermal load.',
-        distanceFromPrevM: Math.round(primaryDistanceM * 1.18),
-        shadeLevel: 'Continuous',
-        heatRiskSegment: 'Low',
-        coords: thermalOptimizedPoints[thermalOptimizedPoints.length - 1],
-      },
-    ],
-    pathCoordinates: thermalOptimizedPoints,
-    warnings: [
-      'Optimal for vulnerable populations, elderly citizens, and children under intense sun.',
-    ],
-  };
-
-  const departureAdvice: DepartureAdvice = {
-    optimalDepartureWindow: 'Before 11:00 AM or after 4:30 PM',
-    currentUrgency:
-      currentWbgt >= 32
-        ? 'High Heat Warning: Postpone non-essential walking or take Maximum Canopy Corridor'
-        : 'Moderate Thermal Conditions: Carry water bottle and wear sun cap',
-    peakHeatWindow: '12:30 PM – 4:00 PM (Solar Irradiance > 850 W/m²)',
-    hourlyThermalProjection: [
-      { time: '10:00 AM', wbgt: Number((currentWbgt - 2).toFixed(1)), risk: 'Moderate' },
-      { time: '12:00 PM', wbgt: Number((currentWbgt + 0.8).toFixed(1)), risk: 'High' },
-      { time: '02:00 PM', wbgt: Number((currentWbgt + 1.8).toFixed(1)), risk: 'Extreme' },
-      { time: '04:00 PM', wbgt: Number((currentWbgt + 0.4).toFixed(1)), risk: 'High' },
-      { time: '06:00 PM', wbgt: Number((currentWbgt - 2.5).toFixed(1)), risk: 'Moderate' },
-    ],
-    hydrationsRecommendationMlPerHour: fluidLossRate,
-  };
-
   return {
-    fastest,
-    safeAndFast,
-    thermalSafe,
-    departureAdvice,
+    routes,
     nearbyResources,
+    assessment: {
+      routeSource: 'Google Routes API v2',
+      protectionSource: 'Google Places',
+      protectionRadiusMeters: PROTECTION_RADIUS_KM * 1000,
+      canopyData: 'NOT AVAILABLE',
+      routeHeatScoring: 'NOT AVAILABLE',
+      note: 'Routes are ranked only by duration and by the number of mapped protection points within 300 m. No canopy or street-level thermal data is integrated.',
+    },
   };
 }

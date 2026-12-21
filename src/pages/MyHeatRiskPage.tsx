@@ -40,8 +40,9 @@ export const MyHeatRiskPage: React.FC = () => {
   const rawRiskScore = heatRiskData?.riskScore ?? riskCurrent?.riskScore;
   const hasLiveRisk = typeof rawRiskScore === 'number' && !isNaN(rawRiskScore);
   const riskScore: number = hasLiveRisk ? rawRiskScore : 0;
-  const riskLevel: RiskLevel =
-    heatRiskData?.riskLevel || riskCurrent?.overallRiskLevel || (hasLiveRisk ? 'Moderate' : 'Moderate');
+  // When no validated risk exists the page shows an unavailable state (see early return below); this level is
+  // then never displayed as an assessment.
+  const riskLevel: RiskLevel = heatRiskData?.riskLevel || riskCurrent?.overallRiskLevel || 'Low';
   const currentStatus: string =
     heatRiskData?.currentStatus ||
     (riskLevel === 'Extreme'
@@ -52,13 +53,13 @@ export const MyHeatRiskPage: React.FC = () => {
       ? 'Take additional care'
       : 'Normal heat conditions');
 
-  const peakPeriod: string = heatRiskData?.peakRiskPeriod || '12 PM – 4 PM';
-  const lowestPeriod: string = heatRiskData?.lowestRiskPeriod || '6 AM – 9 AM';
-  const riskIncreasingTime: string = heatRiskData?.riskIncreasingTime || '10:00 AM';
-  const riskDecreasingTime: string = heatRiskData?.riskDecreasingTime || '4:30 PM';
-  const dataStatus = heatRiskData?.dataStatus || 'LIVE';
-  const lastUpdated = heatRiskData?.lastUpdated || lastUpdatedTime || 'Just now';
-  const confidence = heatRiskData?.confidence || 'High Confidence · Verified multi-sensor IMD & Open-Meteo consensus';
+  const peakPeriod: string = heatRiskData?.peakRiskPeriod ?? 'Not available';
+  const lowestPeriod: string = heatRiskData?.lowestRiskPeriod ?? 'Not available';
+  const riskIncreasingTime: string = heatRiskData?.riskIncreasingTime ?? 'Not available';
+  const riskDecreasingTime: string = heatRiskData?.riskDecreasingTime ?? 'Not available';
+  const dataStatus = heatRiskData?.dataStatus || 'NOT AVAILABLE';
+  const lastUpdated = heatRiskData?.lastUpdated || lastUpdatedTime || 'Not available';
+  const confidence = heatRiskData?.confidence || 'Confidence not available';
 
   // Styling helper for Risk Levels
   const getRiskStyle = (lvl: RiskLevel) => {
@@ -125,60 +126,24 @@ export const MyHeatRiskPage: React.FC = () => {
   const gaugeCircumference = 2 * Math.PI * gaugeRadius;
   const gaugeOffset = gaugeCircumference - (Math.min(100, Math.max(0, riskScore)) / 100) * gaugeCircumference;
 
-  // Hourly items fallback
-  const hourlyData = heatRiskData?.hourlyRisk || [
-    { timeLabel: '8 AM', hour: 8, riskScore: 28, riskLevel: 'Low' as RiskLevel, isCurrent: false, isPeak: false, isLowest: true, trend: 'lowest' as const, note: 'Lowest heat-risk period of the day' },
-    { timeLabel: '10 AM', hour: 10, riskScore: 48, riskLevel: 'Moderate' as RiskLevel, isCurrent: false, isPeak: false, isLowest: false, trend: 'increasing' as const, note: 'Risk begins increasing rapidly' },
-    { timeLabel: '12 PM', hour: 12, riskScore: 72, riskLevel: 'High' as RiskLevel, isCurrent: false, isPeak: false, isLowest: false, trend: 'peak' as const, note: 'Entering peak danger window' },
-    { timeLabel: '2 PM', hour: 14, riskScore: 78, riskLevel: 'High' as RiskLevel, isCurrent: true, isPeak: true, isLowest: false, trend: 'peak' as const, note: 'Highest-risk period' },
-    { timeLabel: '4 PM', hour: 16, riskScore: 74, riskLevel: 'High' as RiskLevel, isCurrent: false, isPeak: false, isLowest: false, trend: 'peak' as const, note: 'Sustained elevated exposure' },
-    { timeLabel: '6 PM', hour: 18, riskScore: 52, riskLevel: 'Moderate' as RiskLevel, isCurrent: false, isPeak: false, isLowest: false, trend: 'decreasing' as const, note: 'Risk starts decreasing' },
-    { timeLabel: '8 PM', hour: 20, riskScore: 32, riskLevel: 'Low' as RiskLevel, isCurrent: false, isPeak: false, isLowest: false, trend: 'decreasing' as const, note: 'Evening cooling window' },
-  ];
-
-  // Risk drivers fallback
-  const riskDrivers = heatRiskData?.riskDrivers || [
-    {
-      name: 'Heat Intensity',
-      category: 'Atmospheric Warmth',
-      percentage: 30,
-      impact: 'High' as const,
-      description: 'Elevated ambient temperature combined with high atmospheric thermal content.',
-    },
-    {
-      name: 'Outdoor Exposure',
-      category: 'Sun & Zenith',
-      percentage: 25,
-      impact: 'High' as const,
-      description: 'Direct solar radiation load hitting unshaded streets and walkways.',
-    },
-    {
-      name: 'Local Area Conditions',
-      category: 'Urban Environment',
-      percentage: 20,
-      impact: 'High' as const,
-      description: `${location.ward.builtDensityPct}% paved surfaces absorbing and re-radiating heat (+${location.ward.uhiOffsetDegC}°C UHI).`,
-    },
-    {
-      name: 'Vulnerability',
-      category: 'Community Defenses',
-      percentage: 15,
-      impact: 'Moderate' as const,
-      description: `Sparse tree canopy (${location.ward.treeCanopyPct}%) and concentrated at-risk population.`,
-    },
-    {
-      name: 'Time of Day',
-      category: 'Diurnal Peak',
-      percentage: 10,
-      impact: 'High' as const,
-      description: 'Midday thermal accumulation window with minimal natural shadows.',
-    },
-  ];
+  // No fallback series: when the server returned nothing, there is nothing to chart.
+  const hourlyData = heatRiskData?.hourlyRisk ?? [];
+  const riskDrivers = heatRiskData?.riskDrivers ?? [];
 
   // Dynamic explanation
-  const riskExplanation =
-    heatRiskData?.riskExplanation ||
-    `Your current heat risk is ${riskLevel.toUpperCase()} because several local conditions and exposure factors—including midday solar intensity and dense paved surfaces in ${location.ward.name.split(':')[0]}—are increasing heat impact.`;
+  const riskExplanation = heatRiskData?.riskExplanation ?? 'Risk explanation not available.';
+
+  if (!heatRiskData && !riskCurrent) {
+    return (
+      <div className="max-w-3xl mx-auto p-6">
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-sm text-slate-600">
+          <p className="font-bold text-slate-800 mb-1">Heat risk not available</p>
+          <p>{apiError || 'No validated weather data is available for this location right now.'}</p>
+          <button onClick={() => refreshData()} className="mt-3 px-3 py-1.5 bg-slate-800 text-white rounded-lg text-xs font-semibold">Retry</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8 pb-20 max-w-5xl mx-auto animate-in fade-in duration-300">
@@ -187,7 +152,7 @@ export const MyHeatRiskPage: React.FC = () => {
         <div className="flex items-center justify-between p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs shadow-xs">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>{apiError} Showing local calibrated heat-risk baseline.</span>
+            <span>{apiError} </span>
           </div>
           <button
             onClick={() => refreshData()}
@@ -708,7 +673,7 @@ export const MyHeatRiskPage: React.FC = () => {
         </p>
 
         <p className="text-xs text-slate-500 leading-relaxed pt-1">
-          This calculation integrates real-time environmental data with your local built density ({location.ward.builtDensityPct}%), urban heat island offset (+{location.ward.uhiOffsetDegC}°C), and midday solar zenith to establish your precise human thermal exposure risk.
+          {location.ward.profileAvailable ? `Calculated from model weather data plus the curated ward profile (built density ${location.ward.builtDensityPct}%, UHI offset +${location.ward.uhiOffsetDegC}°C).` : 'Calculated from model weather data and time-of-day exposure only: no ward profile is available for this location.'}
         </p>
       </section>
 

@@ -117,12 +117,12 @@ const defaultWard: WardInfo = {
     [-0.015, -0.015],
     [0.015, -0.015],
   ],
-  population: 0,
-  vulnerableCount: 0,
-  treeCanopyPct: 0,
-  builtDensityPct: 0,
-  vulnerabilityIndex: 0,
-  uhiOffsetDegC: 0,
+  population: null,
+  vulnerableCount: null,
+  treeCanopyPct: null,
+  builtDensityPct: null,
+  vulnerabilityIndex: null,
+  uhiOffsetDegC: null,
   highRiskAreas: [],
   lowRiskAreas: [],
 };
@@ -299,11 +299,23 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       }
 
-      if (wcRes.ok) setWeatherCurrent(await wcRes.json());
-      if (whRes.ok) setWeatherHourly(await whRes.json());
-      if (wfRes.ok) setWeatherForecast(await wfRes.json());
-      if (tcRes.ok) setThermalCurrent(await tcRes.json());
-      if (rcRes.ok) setRiskCurrent(await rcRes.json());
+      // On failure never keep the previous location's data on screen: clear it and surface the server's reason.
+      let coreFailure: string | null = null;
+      const noteFailure = async (res: Response) => {
+        if (coreFailure) return;
+        let msg = `Live data unavailable (HTTP ${res.status}).`;
+        try {
+          const b = await res.json();
+          if (b?.error || b?.message) msg = String(b.error || b.message);
+          if (b?.retryAfterSec) msg += ` Retry in ~${b.retryAfterSec}s.`;
+        } catch { /* ignore */ }
+        coreFailure = msg;
+      };
+      if (wcRes.ok) setWeatherCurrent(await wcRes.json()); else { setWeatherCurrent(null as any); await noteFailure(wcRes); }
+      if (whRes.ok) setWeatherHourly(await whRes.json()); else { setWeatherHourly([] as any); await noteFailure(whRes); }
+      if (wfRes.ok) setWeatherForecast(await wfRes.json()); else { setWeatherForecast([]); await noteFailure(wfRes); }
+      if (tcRes.ok) setThermalCurrent(await tcRes.json()); else { setThermalCurrent(null as any); await noteFailure(tcRes); }
+      if (rcRes.ok) setRiskCurrent(await rcRes.json()); else { setRiskCurrent(null as any); await noteFailure(rcRes); }
       if (myRiskRes.ok) setMyRiskData(await myRiskRes.json());
       if (heatRiskRes.ok) {
         const hrData = await heatRiskRes.json();
@@ -312,7 +324,7 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setPersonalImpact(hrData.personalImpact);
         }
       }
-      if (hwRes.ok) setHeatwaveStatus(await hwRes.json());
+      if (hwRes.ok) setHeatwaveStatus(await hwRes.json()); else setHeatwaveStatus(null as any);
       if (ppRes.ok) setProtectionPoints(await ppRes.json());
       if (psRes.ok) setProtectionSummary(await psRes.json());
       if (hcRes.ok) setHealthcareFacilities(await hcRes.json());
@@ -333,6 +345,7 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       if (lrRes.ok) setLongRangeReport(await lrRes.json());
 
+      if (coreFailure) setApiError(coreFailure);
       const now = new Date();
       setLastUpdatedTime(
         now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -449,14 +462,17 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
         [lat - 0.05, lng + 0.05],
         [lat - 0.05, lng - 0.05],
       ],
-      population: 150000,
-      vulnerableCount: 30000,
-      treeCanopyPct: 26,
-      builtDensityPct: 74,
-      vulnerabilityIndex: 58,
-      uhiOffsetDegC: 1.8,
-      highRiskAreas: ['Commercial Center', 'Transit Terminus', 'Main Arterial Road'],
-      lowRiskAreas: ['Public Park & Shaded Avenue', 'Waterfront Greenway'],
+      // No ward profile exists for a custom location: nothing is invented. The server resolves the real
+      // ward (if the point is inside the curated dataset) on the next fetch.
+      population: null,
+      vulnerableCount: null,
+      treeCanopyPct: null,
+      builtDensityPct: null,
+      vulnerabilityIndex: null,
+      uhiOffsetDegC: null,
+      highRiskAreas: [],
+      lowRiskAreas: [],
+      profileAvailable: false,
     };
 
     setLocation((prev) => {

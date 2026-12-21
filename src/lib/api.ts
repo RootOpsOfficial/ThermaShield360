@@ -13,7 +13,7 @@ export const API_BASE_URL = (
 /**
  * Resolves an API path to the canonical URL.
  * In same-origin deployment, '/api/weather/current' -> '/api/weather/current'
- * In Cloudflare Pages deployment, '/api/weather/current' -> 'https://thermashield.onrender.com/api/weather/current'
+ * In Cloudflare Pages deployment, '/api/weather/current' -> 'https://thermashield360.onrender.com/api/weather/current'
  */
 export function getApiUrl(path: string): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;

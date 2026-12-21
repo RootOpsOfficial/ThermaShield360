@@ -6,15 +6,22 @@ dotenv.config();
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-if (!supabaseUrl || !supabaseServiceRoleKey) {
+/** True only when both server-side Supabase variables are present. */
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseServiceRoleKey);
+
+if (!isSupabaseConfigured) {
   console.warn(
-    '[Supabase] Warning: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not defined in environment variables.'
+    '[Supabase] SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not set. The server will start, but ' +
+      'database-backed features will report the database as unavailable.'
   );
 }
 
+// createClient() throws on an empty URL, which used to crash the whole process at import time.
+// When unconfigured we hand it a non-routable placeholder so every query fails fast with a normal
+// error (already handled by callers and by checkSupabaseHealth) instead of killing the server.
 export const supabase: SupabaseClient = createClient(
-  supabaseUrl || '',
-  supabaseServiceRoleKey || '',
+  supabaseUrl || 'https://supabase-not-configured.invalid',
+  supabaseServiceRoleKey || 'not-configured',
   {
     auth: {
       persistSession: false,
@@ -54,6 +61,9 @@ export async function checkSupabaseHealth(): Promise<{
   tablesExist: boolean;
   error?: string;
 }> {
+  if (!isSupabaseConfigured) {
+    return { connected: false, tablesExist: false, error: 'SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not configured' };
+  }
   try {
     const { data, error } = await supabase.from('wards').select('id').limit(1);
     if (error) {

@@ -7,6 +7,7 @@ import {
   MultiAgencyCoordinationStatus,
   RegionalResponseStage,
 } from '../types/disaster.js';
+import { sanitizeJurisdiction } from './disasterSanitizer.js';
 
 export const PUNE_AFFECTED_AREAS: DisasterAffectedArea[] = [
   {
@@ -540,7 +541,7 @@ export const INITIAL_COORDINATION_STATUS: MultiAgencyCoordinationStatus = {
   },
 };
 
-export const REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = [
+const RAW_REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = [
   {
     id: 'pune-division',
     name: 'Pune Division',
@@ -1139,3 +1140,6 @@ export const REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = [
     currentResponseStage: 'COORDINATE',
   },
 ];
+
+/** Sanitized: identity/geography only. See disasterSanitizer.ts. */
+export const REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = RAW_REGIONAL_JURISDICTIONS.map(sanitizeJurisdiction);

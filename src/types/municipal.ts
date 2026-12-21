@@ -17,17 +17,19 @@ export interface MunicipalWardData {
   center: [number, number];
   bounds: [number, number][];
   population: number;
-  vulnerableCount: number;
+  vulnerableCount: number | null;
   riskLevel: MunicipalRiskLevel;
   riskScore: number;
   thermalStress: string;
   wbgt: number;
   temp: number;
   vulnerableExposure: string;
-  demand: number;
-  capacity: number;
-  protectionGap: number;
-  fulfillmentPct: number;
+  /** No validated protection-demand model: always null */
+  demand: number | null;
+  /** Sum of stated daily capacities of registered active assets; null if none registered */
+  capacity: number | null;
+  protectionGap: number | null;
+  fulfillmentPct: number | null;
   whyAttention: string;
   recommendedAction: string;
 }
@@ -36,16 +38,16 @@ export interface MunicipalSummary {
   cityName: string;
   department: string;
   dateTime: string;
-  dataStatus: 'MODELLED' | 'LIVE';
-  currentHeatRisk: MunicipalRiskLevel;
-  currentRiskScore: number;
+  dataStatus: 'LIVE' | 'STALE' | 'UNAVAILABLE';
+  currentHeatRisk: MunicipalRiskLevel | null;
+  currentRiskScore: number | null;
   highRiskWardsCount: number;
   totalWardsCount: number;
-  totalProtectionGap: number;
-  totalDemand: number;
-  totalCapacity: number;
-  priorityWard: MunicipalWardData;
-  priorityAction: string;
+  totalProtectionGap: number | null;
+  totalDemand: number | null;
+  totalCapacity: number | null;
+  priorityWard: MunicipalWardData | null;
+  priorityAction: string | null;
   fiveDayOutlook: Array<{
     day: string;
     date: string;
@@ -57,7 +59,7 @@ export interface MunicipalSummary {
     subtitle: string;
     recommendation: string;
     severity: 'Critical' | 'High' | 'Developing' | 'Normal';
-  };
+  } | null;
 }
 
 export interface MunicipalActionItem {

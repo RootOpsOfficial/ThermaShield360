@@ -1,5 +1,5 @@
 export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Extreme';
-export type DataSourceLabel = 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED';
+export type DataSourceLabel = 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED' | 'STALE';
 export type FacilityStatus = 'Available' | 'Limited' | 'Unavailable';
 
 export interface WardInfo {
@@ -11,14 +11,20 @@ export interface WardInfo {
   regionType?: 'Maharashtra' | 'National' | 'Local';
   center: [number, number];
   bounds: [number, number][];
-  population: number;
-  vulnerableCount: number;
-  treeCanopyPct: number;
-  builtDensityPct: number;
-  vulnerabilityIndex: number;
-  uhiOffsetDegC: number;
+  /**
+   * Ward profile attributes. They exist only for locations inside a curated ward dataset (profileAvailable = true).
+   * For any other location they are null: they are never filled with guessed or borrowed values.
+   */
+  population: number | null;
+  vulnerableCount: number | null;
+  treeCanopyPct: number | null;
+  builtDensityPct: number | null;
+  vulnerabilityIndex: number | null;
+  uhiOffsetDegC: number | null;
   highRiskAreas: string[];
   lowRiskAreas: string[];
+  /** true only when population/vulnerability/UHI come from the curated ward dataset */
+  profileAvailable?: boolean;
 }
 
 export interface WeatherCurrent {
@@ -26,14 +32,21 @@ export interface WeatherCurrent {
   feelsLike: number;
   humidity: number;
   windSpeed: number;
-  windDirection: number;
+  windDirection: number | null;
   solarIrradiance: number;
-  uvIndex: number;
-  pressure: number;
-  weatherCode: number;
-  weatherDescription: string;
+  uvIndex: number | null;
+  pressure: number | null;
+  weatherCode: number | null;
+  weatherDescription: string | null;
   source: DataSourceLabel;
+  /** Time of the data itself (observation / model-analysis valid time), ISO 8601 UTC. Not the retrieval time. */
   lastUpdated: string;
+  observedAt?: string;
+  retrievedAt?: string;
+  provider?: string;
+  dataType?: 'MODEL_ANALYSIS';
+  status?: 'VERIFIED' | 'PARTIAL' | 'STALE' | 'FAILED' | 'NOT AVAILABLE';
+  utcOffsetSeconds?: number;
 }
 
 export interface WeatherHourly {
@@ -59,9 +72,18 @@ export interface WeatherDailyForecast {
   humidityAvg: number;
   solarRadiationMax: number;
   riskLevel: RiskLevel;
-  heatwaveStatus: 'None' | 'Heatwave' | 'Severe Heatwave';
+  heatwaveStatus: 'None' | 'Heatwave' | 'Severe Heatwave' | 'Indeterminate';
   peakPeriod: string;
   summary: string;
+  /** Derived from the hourly series at the thermally worst hour of the day (additive) */
+  wbgtMax?: number;
+  utciMax?: number;
+  peakHour?: number;
+  humidityAtPeak?: number;
+  windAtPeakMs?: number;
+  normalTmaxC?: number | null;
+  departureC?: number | null;
+  heatwaveBasis?: string;
 }
 
 export interface ThermalCurrent {
@@ -133,8 +155,9 @@ export interface ModelConfidenceData {
 export interface UnifiedHeatwaveVerdict {
   isHeatwaveComing: boolean;
   verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING';
-  unifiedConfidencePct: number; // The ONE combined number from all resources
-  confidenceGrade: 'Very High' | 'High' | 'Moderate' | 'Low';
+  /** Inter-model agreement (%) when real; null = no validated confidence (never 0) */
+  unifiedConfidencePct: number | null;
+  confidenceGrade: 'Very High' | 'High' | 'Moderate' | 'Low' | null;
   nextArrivalWindow: string;
   expectedDuration: string;
   threatLevel: 'Extreme' | 'High' | 'Moderate' | 'Low';
@@ -143,7 +166,7 @@ export interface UnifiedHeatwaveVerdict {
   confidenceBasis: string;
   contributingModels: {
     name: string;
-    confidence: number;
+    confidence: number | null;
     weightPct: number;
     contributionScore: number;
     availability?: string;
@@ -174,8 +197,8 @@ export interface EarlyWarningHorizon {
   heatwaveStatus: HeatwavePredictionStatus;
   verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING';
   statusHeadline: string;
-  unifiedConfidencePct: number; // The ONE combined number for this horizon
-  consensusConfidencePct: number;
+  unifiedConfidencePct: number | null;
+  consensusConfidencePct: number | null;
   expectedOnsetDates: string;
   expectedDuration: string;
   severityLevel: 'Extreme' | 'High' | 'Moderate' | 'Low';
@@ -196,6 +219,20 @@ export interface EarlyWarningHorizon {
   disclaimer?: string;
 }
 
+export interface EnsembleOutlookDay {
+  date: string;
+  leadDays: number;
+  memberCount: number;
+  meanTmaxC: number;
+  spreadC: number | null;
+  p10TmaxC: number;
+  p90TmaxC: number;
+  /** Share of ensemble members meeting IMD numeric heat-wave criteria; null if no climate normal */
+  heatwaveProbabilityPct: number | null;
+  severeHeatwaveProbabilityPct: number | null;
+  basis: string;
+}
+
 export interface LongRangeDataBasis {
   /** Real operational forecast source actually used for the near-term horizon */
   operationalForecastSource: string;
@@ -210,6 +247,8 @@ export interface LongRangeDataBasis {
   /** Real GEFS member exceedance probability for the heatwave threshold (%) */
   ensembleExceedancePct: number | null;
   ensembleAvailable: boolean;
+  /** GFS 0.5° ensemble daily-Tmax outlook (up to 14 days); empty when unavailable */
+  ensembleOutlook?: EnsembleOutlookDay[];
   climatologyAvailable: boolean;
   climatologySource: string;
   climatologyReferencePeriod: string;
@@ -484,10 +523,10 @@ export interface CitizenHeatRiskResponse {
     trend: 'increasing' | 'decreasing' | 'peak' | 'steady' | 'lowest';
     note?: string;
   }>;
-  peakRiskPeriod: string;
-  lowestRiskPeriod: string;
-  riskIncreasingTime: string;
-  riskDecreasingTime: string;
+  peakRiskPeriod: string | null;
+  lowestRiskPeriod: string | null;
+  riskIncreasingTime: string | null;
+  riskDecreasingTime: string | null;
   riskDrivers: Array<{
     name: string;
     category: string;
@@ -505,9 +544,9 @@ export interface CitizenHeatRiskResponse {
     riskLevel: RiskLevel;
     currentStatus: string;
     isCurrentWard: boolean;
-    builtDensityPct?: number;
-    treeCanopyPct?: number;
-    uhiOffsetDegC?: number;
+    builtDensityPct?: number | null;
+    treeCanopyPct?: number | null;
+    uhiOffsetDegC?: number | null;
   }>;
   riskExplanation: string;
   dataStatus: DataSourceLabel;
@@ -621,9 +660,10 @@ export interface LocalRiskMapAreaFeature {
     humidity: number;
     wind_speed: number;
     solar_irradiance: number;
-    uhi_offset: number;
-    built_density_pct: number;
-    tree_canopy_pct: number;
+    uhi_offset: number | null;
+    built_density_pct: number | null;
+    tree_canopy_pct: number | null;
+    profile_available?: boolean;
     is_current_area: boolean;
     center: [number, number];
   };
@@ -683,7 +723,7 @@ export interface CitizenAlert {
   dataSource: string;
   status: 'Active' | 'Active - Urgent' | 'Escalating' | 'Resolved' | 'Expired' | 'De-escalated' | 'Watching';
   confidence?: number;
-  dataTag: 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED';
+  dataTag: 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED' | 'STALE';
   expectedStart?: string;
   expectedEnd?: string;
   peakPeriod?: string;
@@ -729,7 +769,7 @@ export interface CitizenMyRiskData {
   humidity: number;
   wind: number;
   solarRadiation: number;
-  uvIndex: number;
+  uvIndex: number | null;
   wbgt: number;
   utci: number;
   heatIndex: number;
@@ -742,12 +782,14 @@ export interface CitizenMyRiskData {
     points: string[];
   };
   vulnerability: {
-    score: number;
-    level: string;
-    builtDensityPct: number;
-    treeCanopyPct: number;
-    vulnerablePopulation: number;
-    uhiOffsetDegC: number;
+    score: number | null;
+    level: string | null;
+    builtDensityPct: number | null;
+    treeCanopyPct: number | null;
+    vulnerablePopulation: number | null;
+    uhiOffsetDegC: number | null;
+    /** false when no curated ward profile exists for the location */
+    profileAvailable?: boolean;
     explanation: string;
     factors: Array<{
       factor: string;
@@ -759,9 +801,9 @@ export interface CitizenMyRiskData {
   exposure: {
     score: number;
     level: string;
-    peakHours: string;
+    peakHours: string | null;
     solarIrradiance: number;
-    daytimeWindow: string;
+    daytimeWindow: string | null;
     explanation: string;
   };
   riskDrivers: Array<{
@@ -796,16 +838,16 @@ export interface CitizenMyRiskData {
     utci: number;
     trend: string;
   }>;
-  peakRiskPeriod: string;
+  peakRiskPeriod: string | null;
   nearbyProtection: {
-    waterPoints: { count: number; nearestDistanceKm: number; nearestName: string; status: string };
-    coolingCentres: { count: number; nearestDistanceKm: number; nearestName: string; capacityAvailable: number; status: string };
-    shadeAreas: { count: number; nearestDistanceKm: number; nearestName: string; status: string };
-    healthcare: { count: number; nearestDistanceKm: number; nearestName: string; availableHeatBeds: number; status: string };
+    waterPoints: { count: number; nearestDistanceKm: number | null; nearestName: string | null; status: string };
+    coolingCentres: { count: number; nearestDistanceKm: number | null; nearestName: string | null; capacityAvailable: number | null; status: string };
+    shadeAreas: { count: number; nearestDistanceKm: number | null; nearestName: string | null; status: string };
+    healthcare: { count: number; nearestDistanceKm: number | null; nearestName: string | null; availableHeatBeds: number | null; status: string };
     totalFacilitiesCount: number;
     availabilityStatus: string;
     expectedProtectionDemand: 'High' | 'Moderate' | 'Critical';
-    protectionGap: string;
+    protectionGap: string | null;
     nearestPoints: Array<{
       id: string;
       name: string;
@@ -836,16 +878,28 @@ export interface HeatwaveStatus {
   status: string;
   alertCode: 'RED' | 'ORANGE' | 'YELLOW' | 'GREEN';
   currentTemp: number;
+  todayMaxTemp?: number | null;
   thresholdTemp: number;
-  departureFromNormalDegC: number;
+  departureFromNormalDegC: number | null;
+  normalTmaxC?: number | null;
   durationDays: number;
   dayOfEpisode: number;
+  meetsTwoDayCondition?: boolean;
   persistence: string;
-  peakPeriod: string;
-  riskTrend: string;
+  peakPeriod: string | null;
+  riskTrend: string | null;
   trajectory: string;
-  forecastConfidence: number;
+  /** No validated skill metric exists; always null. */
+  forecastConfidence: number | null;
   issuingAgency: string;
+  region?: string;
+  regionBasis?: string;
+  normalsAvailable?: boolean;
+  normalsSource?: string | null;
+  normalsReferencePeriod?: string | null;
+  note?: string;
+  /** Provenance status of the underlying weather data (LIVE / STALE ...). */
+  dataStatus?: string;
   source: DataSourceLabel;
 }
 

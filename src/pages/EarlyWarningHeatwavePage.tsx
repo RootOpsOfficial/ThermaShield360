@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useCitizen } from '../context/CitizenContext.js';
-import { EarlyWarningHorizon, LongRangeEarlyWarningReport, UnifiedHeatwaveVerdict, WeatherDailyForecast } from '../types.js';
+import { EarlyWarningHorizon, LongRangeDataBasis, LongRangeEarlyWarningReport, UnifiedHeatwaveVerdict, WeatherDailyForecast } from '../types.js';
 import {
   Flame,
   CheckCircle2,
@@ -125,8 +125,11 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
     Promise.all([
       fetch(
         `/api/risk/long-range-warning?lat=${lat}&lng=${lng}&location=${encodeURIComponent(selectedLocationName)}`
-      ).then((res) => res.json()),
-      fetch(`/api/weather/forecast?lat=${lat}&lng=${lng}&location=${encodeURIComponent(selectedLocationName)}`).then((res) => res.json()),
+      ).then((res) => {
+        if (!res.ok) throw new Error(`Long-range warning unavailable (HTTP ${res.status})`);
+        return res.json();
+      }),
+      fetch(`/api/weather/forecast?lat=${lat}&lng=${lng}&location=${encodeURIComponent(selectedLocationName)}`).then((res) => (res.ok ? res.json() : null)),
     ])
       .then(([reportData, forecastData]) => {
         if (isMounted) {
@@ -156,7 +159,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
   };
 
   const unifiedVerdict: UnifiedHeatwaveVerdict | null = report.unifiedVerdict || null;
-  const dataBasis = report.dataBasis ?? null;
+  const dataBasis: LongRangeDataBasis | null = report.dataBasis ?? null;
   const climatologySummary = report.climatology ?? null;
 
   const isHeatwaveComing = unifiedVerdict?.isHeatwaveComing ?? false;
@@ -237,12 +240,15 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
   // Ward micro-climate offset — the same offset the server applies to the
   // operational heatwave classification, so the panel and the API always agree.
   const uhiOffsetC = location.ward?.uhiOffsetDegC ?? 0;
-  const HEATWAVE_THRESHOLD_C = 38.5;
-  const SEVERE_HEATWAVE_THRESHOLD_C = 40.0;
 
   const adjustedMaxOf = (day: WeatherDailyForecast): number => Math.round((day.tempMax + uhiOffsetC) * 10) / 10;
-  const isHeatwaveDay = (day: WeatherDailyForecast): boolean => adjustedMaxOf(day) >= HEATWAVE_THRESHOLD_C;
-  const isSevereDay = (day: WeatherDailyForecast): boolean => adjustedMaxOf(day) >= SEVERE_HEATWAVE_THRESHOLD_C;
+  // Classification comes from the shared server classifier (IMD numeric criteria on model data, with
+  // climatological normals and region). The page no longer carries its own thresholds. 'Indeterminate'
+  // means the normal/region needed for an official-style classification was unavailable: it is NOT counted.
+  const isHeatwaveDay = (day: WeatherDailyForecast): boolean => day.heatwaveStatus === 'Heatwave' || day.heatwaveStatus === 'Severe Heatwave';
+  const isSevereDay = (day: WeatherDailyForecast): boolean => day.heatwaveStatus === 'Severe Heatwave';
+  const isIndeterminateDay = (day: WeatherDailyForecast): boolean => day.heatwaveStatus === 'Indeterminate';
+  const d1to5Indeterminate = days1to5.filter(isIndeterminateDay).length;
   const peakAdjustedOf = (days: WeatherDailyForecast[]): number | null =>
     days.length > 0 ? Math.round(Math.max(...days.map(adjustedMaxOf)) * 10) / 10 : null;
 
@@ -292,12 +298,15 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
       ? dataBasis.consensusSources.join('  ·  ')
       : 'No verified operational source returned data';
 
-  const extendedAgreementPct: number | null =
-    dataBasis?.ensembleAvailable && typeof dataBasis?.ensembleSpreadDegC === 'number'
-      ? Math.max(25, Math.min(98, Math.round(100 - dataBasis.ensembleSpreadDegC * 12)))
-      : null;
+  // Ensemble (GFS 0.5°, via Open-Meteo): per-day share of members meeting the IMD numeric criteria.
+  // No spread->percentage conversion is applied; spread is shown in degrees.
+  const ensembleOutlook = dataBasis?.ensembleOutlook ?? [];
+  const ensembleProbs = ensembleOutlook
+    .map((e) => e.heatwaveProbabilityPct)
+    .filter((v): v is number => typeof v === 'number');
+  const extendedAgreementPct: number | null = ensembleProbs.length ? Math.max(...ensembleProbs) : null;
   const extendedAgreementSources: string = dataBasis?.ensembleAvailable
-    ? `NOAA GEFS ${typeof dataBasis?.ensembleSpreadDegC === 'number' ? `(σ ${dataBasis.ensembleSpreadDegC}°C)` : ''}`.trim()
+    ? `NOAA GEFS-equivalent ensemble${ensembleOutlook[0] ? ` · ${ensembleOutlook[0].memberCount} members` : ''}`
     : 'Ensemble unavailable for this location';
 
   const operationalAdvisoryActive = d1to5HeatwaveCount > 0;
@@ -354,7 +363,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
             {/* Single Combined Number */}
             <div className="px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-right">
               <span className="text-xs font-black text-slate-900">
-                {horizon.unifiedConfidencePct}%
+                {horizon.unifiedConfidencePct === null ? '—' : `${horizon.unifiedConfidencePct}%`}
               </span>
               <span className="text-[9px] text-slate-400 block -mt-0.5">Confidence</span>
             </div>
@@ -627,7 +636,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
                         : 'bg-slate-100 text-slate-700'
                     }`}
                   >
-                    {unifiedVerdict ? `${unifiedVerdict.confidenceGrade} Confidence` : 'Awaiting verified data'}
+                    {unifiedVerdict && unifiedVerdict.confidenceGrade ? `${unifiedVerdict.confidenceGrade} Confidence` : unifiedVerdict ? 'Confidence not available' : 'Awaiting verified data'}
                   </span>
                   <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
                     {basisChipLabel}
@@ -667,7 +676,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
                 <span>1 to 5 Day Operational Heatwave Forecast</span>
               </h2>
               <p className="text-[11px] text-slate-500 font-medium">
-                Live operational forecast for {activeLocation} — IMD-aligned thresholds with ward UHI offset (+{uhiOffsetC}°C)
+                Live operational forecast for {activeLocation} — model-derived thresholds with ward UHI offset (+{uhiOffsetC}°C)
               </p>
             </div>
           </div>
@@ -710,7 +719,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
               {d1to5HeatwaveCount} / {days1to5.length || 0} Days
             </span>
             <span className="text-[10px] text-slate-500 font-medium">
-              Meeting IMD criteria (≥{HEATWAVE_THRESHOLD_C}°C UHI-adjusted)
+              Model-derived, IMD criteria{d1to5Indeterminate > 0 ? ` • ${d1to5Indeterminate} day(s) indeterminate (no climate normal)` : ''}
             </span>
           </div>
 
@@ -914,7 +923,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
 
           <div className="p-3 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
             <span className="text-[10px] font-extrabold text-blue-600 uppercase tracking-wider block">
-              Sub-Seasonal Agreement
+              Peak ensemble heat-wave probability
             </span>
             <span className="text-xl sm:text-2xl font-black text-slate-900 mt-0.5 block">
               {extendedAgreementPct !== null ? `${extendedAgreementPct}%` : '—'}
@@ -927,6 +936,38 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
             </span>
           </div>
         </div>
+
+        {ensembleOutlook.length > 0 && (
+          <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white">
+            <table className="w-full text-xs">
+              <caption className="text-left p-3 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                Ensemble daily-maximum outlook (model-derived, not an official IMD warning)
+              </caption>
+              <thead>
+                <tr className="text-slate-500 text-[10px] uppercase">
+                  <th className="p-2 text-left">Date</th>
+                  <th className="p-2 text-right">Mean Tmax</th>
+                  <th className="p-2 text-right">P10–P90</th>
+                  <th className="p-2 text-right">Spread σ</th>
+                  <th className="p-2 text-right">Heat-wave members</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ensembleOutlook.map((e) => (
+                  <tr key={e.date} className="border-t border-slate-100">
+                    <td className="p-2 font-semibold">{e.date}</td>
+                    <td className="p-2 text-right">{e.meanTmaxC}°C</td>
+                    <td className="p-2 text-right">{e.p10TmaxC}–{e.p90TmaxC}°C</td>
+                    <td className="p-2 text-right">{e.spreadC === null ? '—' : `${e.spreadC}°C`}</td>
+                    <td className="p-2 text-right" title={e.basis}>
+                      {e.heatwaveProbabilityPct === null ? 'n/a (no climate normal)' : `${e.heatwaveProbabilityPct}%`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         {/* 10 Daily Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -1097,10 +1138,10 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
               {(unifiedVerdict?.contributingModels ?? []).some((m) => m.weightPct > 0) && (
                 <p className="font-mono text-[10px]">
                   {(unifiedVerdict?.contributingModels ?? [])
-                    .filter((m) => m.weightPct > 0)
+                    .filter((m) => m.weightPct > 0 && m.confidence !== null)
                     .map((m) => `(${m.name} ${m.confidence}% × ${(m.weightPct / 100).toFixed(2)})`)
                     .join(' + ')}{' '}
-                  = <strong>{unifiedVerdict?.unifiedConfidencePct ?? 0}% Combined Score</strong>
+                  = <strong>{unifiedVerdict?.unifiedConfidencePct ?? 'n/a'}{unifiedVerdict?.unifiedConfidencePct != null ? '%' : ''} Inter-model agreement</strong>
                 </p>
               )}
             </div>
@@ -1253,7 +1294,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-700">Combined score for this horizon:</span>
                 <span className="font-black text-slate-900 text-sm">
-                  {activeSectorResources.unifiedConfidencePct}%
+                  {activeSectorResources.unifiedConfidencePct === null ? 'Not available' : `${activeSectorResources.unifiedConfidencePct}%`}
                 </span>
               </div>
               <p className="text-[10px] text-slate-600 leading-relaxed">{activeSectorResources.confidenceBasis}</p>

@@ -599,37 +599,78 @@ export function categorizeThermalStress(
   return 'Low';
 }
 
+function exposureFactorForHour(hourOfDay: number): number {
+  // Exposure diurnal multiplier: peak sun exposure occurs between 11 AM and 5 PM (local time)
+  if (hourOfDay >= 11 && hourOfDay <= 16) return 1.0;
+  if ((hourOfDay >= 9 && hourOfDay < 11) || (hourOfDay > 16 && hourOfDay <= 18)) return 0.75;
+  return 0.4;
+}
+
+const clamp100 = (v: number) => Math.min(100, Math.max(0, v));
+
+/**
+ * Exact additive terms of the composite score (before the 5..100 bound), so the
+ * explanation shown to users is the real arithmetic of the score and not a story about it.
+ * Weightings: 50% thermal hazard (WBGT incl. ward UHI offset), 30% ward vulnerability, 20% time-of-day exposure.
+ */
+export function compositeRiskBreakdown(
+  wbgt: number,
+  vulnerabilityIndex: number | null,
+  hourOfDay: number,
+  uhiOffset: number | null
+): {
+  exposureFactor: number;
+  /** true when ward vulnerability is unavailable: score uses hazard + exposure only, re-normalised (weights 0.5/0.2 -> /0.7) */
+  partial: boolean;
+  components: { key: 'thermal_hazard' | 'uhi_offset' | 'vulnerability' | 'exposure'; points: number }[];
+} {
+  const exposureFactor = exposureFactorForHour(hourOfDay);
+  // A missing UHI offset means "no ward adjustment applied" (0), not a guessed offset.
+  const uhi = uhiOffset ?? 0;
+  // Base hazard normalized from WBGT (22C = 0, 34C = 100)
+  const hazardBase = clamp100(((wbgt - 22) / (34 - 22)) * 100);
+  const hazardWithUhi = clamp100(((wbgt + uhi - 22) / (34 - 22)) * 100);
+  if (vulnerabilityIndex === null) {
+    const k = 1 / 0.7;
+    return {
+      exposureFactor,
+      partial: true,
+      components: [
+        { key: 'thermal_hazard', points: hazardBase * 0.5 * k },
+        { key: 'uhi_offset', points: (hazardWithUhi - hazardBase) * 0.5 * k },
+        { key: 'exposure', points: exposureFactor * 100 * 0.2 * k },
+      ],
+    };
+  }
+  return {
+    exposureFactor,
+    partial: false,
+    components: [
+      { key: 'thermal_hazard', points: hazardBase * 0.5 },
+      { key: 'uhi_offset', points: (hazardWithUhi - hazardBase) * 0.5 },
+      { key: 'vulnerability', points: vulnerabilityIndex * 0.3 },
+      { key: 'exposure', points: exposureFactor * 100 * 0.2 },
+    ],
+  };
+}
+
 /**
  * Calculates a unified citizen risk score (0-100) from thermal hazard, vulnerability, and exposure
  */
 export function calculateCompositeRiskScore(
   wbgt: number | null,
   utci: number | null,
-  vulnerabilityIndex: number,
+  vulnerabilityIndex: number | null,
   hourOfDay: number,
-  uhiOffset: number
-): { score: number; level: RiskLevel } {
+  uhiOffset: number | null
+): { score: number; level: RiskLevel; partial: boolean; available: boolean } {
   if (wbgt === null || utci === null) {
-    return { score: 10, level: 'Low' };
+    // No validated thermal input: there is NO risk assessment (callers must show "not available", not "Low").
+    return { score: 0, level: 'Low', partial: false, available: false };
   }
 
-  // Base hazard normalized from WBGT (20C = 0, 36C = 100)
-  const thermalHazard = Math.min(100, Math.max(0, ((wbgt + uhiOffset - 22) / (34 - 22)) * 100));
-
-  // Exposure diurnal multiplier: peak sun exposure occurs between 11 AM and 5 PM
-  let exposureFactor = 0.5;
-  if (hourOfDay >= 11 && hourOfDay <= 16) {
-    exposureFactor = 1.0;
-  } else if ((hourOfDay >= 9 && hourOfDay < 11) || (hourOfDay > 16 && hourOfDay <= 18)) {
-    exposureFactor = 0.75;
-  } else {
-    exposureFactor = 0.4;
-  }
-
-  // Weightings: 50% thermal hazard, 30% ward urban vulnerability, 20% temporal exposure
-  const compositeScore = Math.round(
-    thermalHazard * 0.5 + vulnerabilityIndex * 0.3 + exposureFactor * 100 * 0.2
-  );
+  const { components, partial } = compositeRiskBreakdown(wbgt, vulnerabilityIndex, hourOfDay, uhiOffset);
+  const compositeScore = Math.round(components.reduce((a, c) => a + c.points, 0));
 
   const boundedScore = Math.min(100, Math.max(5, compositeScore));
 
@@ -638,7 +679,7 @@ export function calculateCompositeRiskScore(
   else if (boundedScore >= 55) level = 'High';
   else if (boundedScore >= 35) level = 'Moderate';
 
-  return { score: boundedScore, level };
+  return { score: boundedScore, level, partial, available: true };
 }
 
 /**

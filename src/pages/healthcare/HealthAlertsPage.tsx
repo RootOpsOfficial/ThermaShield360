@@ -17,44 +17,8 @@ export const HealthAlertsPage: React.FC = () => {
 
   const activeAlert = summary.activeAlert;
 
-  const alertHistory = [
-    {
-      id: 'ha-hist-1',
-      title: 'ELEVATED HEAT-HEALTH EMERGENCY SURGE',
-      severity: 'High',
-      what: 'Anticipated surge in severe heat exhaustion and dehydration-related trauma cases.',
-      where: 'Central & Eastern Pune Wards (Kasba Peth, Hadapsar, Swargate)',
-      when: 'Next 72 Hours (11:30 AM – 4:30 PM daily)',
-      why: 'Wet Bulb Globe Temperature exceeding 30.5°C coupled with high dense urban radiant heat load.',
-      action: 'Prepare heat-related emergency capacity, activate cold saline resuscitation protocols, and alert peripheral triage clinics.',
-      status: 'ACTIVE',
-      issued: 'Today, 08:30 AM IST',
-    },
-    {
-      id: 'ha-hist-2',
-      title: 'HEAT EXHAUSTION SURGE IN INDUSTRIAL WORKERS',
-      severity: 'Moderate',
-      what: 'Elevated presentation of mild dehydration and muscle cramps from industrial manufacturing zones.',
-      where: 'Hadapsar Industrial Estate & Transit Depots',
-      when: 'Yesterday (12:00 PM – 5:00 PM)',
-      why: 'Radiant heat trapped inside uninsulated sheet metal structures.',
-      action: 'Mobile hydration tankers deployed and ORS packets distributed.',
-      status: 'RESOLVED',
-      issued: 'Yesterday, 11:00 AM IST',
-    },
-    {
-      id: 'ha-hist-3',
-      title: 'SEASONAL BASELINE RE-CALIBRATION',
-      severity: 'Informational',
-      what: 'Seasonal pre-monsoon heat protocol activated across municipal health centers.',
-      where: 'All 6 Pune Medical Zones',
-      when: '3 Days Ago',
-      why: 'IMD regional synoptic advisory forecasting early dry heat onset.',
-      action: 'Staff rosters adjusted to ensure double-nurse shifts during peak hours.',
-      status: 'RESOLVED',
-      issued: '3 Days Ago',
-    },
-  ];
+  // Previously a hardcoded list of invented past advisories. No validated healthcare incident-log source exists.
+  const alertHistory: Array<{ id: string; title: string; severity: string; what: string; where: string; when: string; why: string; action: string; status: string; issued: string }> = [];
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">

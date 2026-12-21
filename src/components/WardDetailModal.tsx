@@ -1,4 +1,5 @@
 import React from 'react';
+import { fmtInt } from '../lib/fmt.js';
 import { MunicipalWardData } from '../types/municipal.js';
 import {
   X,
@@ -69,12 +70,12 @@ export const WardDetailModal: React.FC<WardDetailModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
             <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
               <span className="text-[10px] font-bold text-slate-400 uppercase">Population</span>
-              <p className="text-lg font-black text-slate-800 mt-0.5">{ward.population.toLocaleString()}</p>
+              <p className="text-lg font-black text-slate-800 mt-0.5">{ward.population?.toLocaleString() ?? 'Not available'}</p>
               <span className="text-[10px] text-slate-500">Total residents</span>
             </div>
             <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
               <span className="text-[10px] font-bold text-slate-400 uppercase">Vulnerable</span>
-              <p className="text-lg font-black text-rose-600 mt-0.5">{ward.vulnerableCount.toLocaleString()}</p>
+              <p className="text-lg font-black text-rose-600 mt-0.5">{ward.vulnerableCount?.toLocaleString() ?? 'Not available'}</p>
               <span className="text-[10px] text-slate-500">Seniors & laborers</span>
             </div>
             <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
@@ -84,8 +85,8 @@ export const WardDetailModal: React.FC<WardDetailModalProps> = ({
             </div>
             <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
               <span className="text-[10px] font-bold text-slate-400 uppercase">Protection Gap</span>
-              <p className="text-lg font-black text-slate-900 mt-0.5">{ward.protectionGap.toLocaleString()}</p>
-              <span className="text-[10px] text-slate-500">{ward.fulfillmentPct}% capacity</span>
+              <p className="text-lg font-black text-slate-900 mt-0.5">{fmtInt(ward.protectionGap)}</p>
+              <span className="text-[10px] text-slate-500">{ward.fulfillmentPct === null ? 'Demand model not available' : `${ward.fulfillmentPct}% capacity`}</span>
             </div>
           </div>
 
@@ -108,22 +109,22 @@ export const WardDetailModal: React.FC<WardDetailModalProps> = ({
             <div className="flex items-center justify-between text-xs font-bold text-slate-800">
               <span>Protection Capacity vs Demand</span>
               <span className="text-slate-500 font-medium">
-                {ward.capacity.toLocaleString()} served / {ward.demand.toLocaleString()} expected
+                {fmtInt(ward.capacity)} registered capacity / demand not available
               </span>
             </div>
             {/* Progress Bar */}
             <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden flex">
               <div
                 className="bg-emerald-500 h-full rounded-full transition-all duration-500"
-                style={{ width: `${Math.min(100, ward.fulfillmentPct)}%` }}
+                style={{ width: `${Math.min(100, ward.fulfillmentPct ?? 0)}%` }}
               ></div>
             </div>
             <div className="flex items-center justify-between text-[11px] text-slate-500">
               <span className="flex items-center gap-1 text-emerald-600 font-semibold">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Covered: {ward.capacity.toLocaleString()}
+                <CheckCircle2 className="w-3.5 h-3.5" /> Registered capacity: {fmtInt(ward.capacity)}
               </span>
               <span className="flex items-center gap-1 text-rose-600 font-semibold">
-                <ShieldAlert className="w-3.5 h-3.5" /> Shortfall: {ward.protectionGap.toLocaleString()} citizens
+                <ShieldAlert className="w-3.5 h-3.5" /> Shortfall: {fmtInt(ward.protectionGap)}
               </span>
             </div>
           </div>

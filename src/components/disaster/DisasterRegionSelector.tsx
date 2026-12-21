@@ -1,3 +1,4 @@
+import { fmtNum } from './NoValidatedFeed';
 import React, { useState, useMemo } from 'react';
 import { useDisaster } from '../../context/DisasterContext.js';
 import { ALL_LOCATIONS, LocationItem } from '../../data/allLocations.js';
@@ -116,8 +117,10 @@ export const DisasterRegionSelector: React.FC = () => {
     );
   }, [affectedAreas, trimmedQuery]);
 
-  const getRiskColor = (risk: string) => {
+  const getRiskColor = (risk: string | null) => {
     switch (risk) {
+      case null:
+        return 'bg-slate-500 text-white';
       case 'Critical':
         return 'bg-red-600 text-white';
       case 'High':
@@ -475,7 +478,7 @@ export const DisasterRegionSelector: React.FC = () => {
                             </span>
                           ) : (
                             <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 shrink-0">
-                              {region.summary.regionalHeatStatus.tier.split(' ')[0]}
+                              {region.summary.regionalHeatStatus.tier?.split(' ')[0] ?? 'No live data'}
                             </span>
                           )}
                         </div>
@@ -560,7 +563,7 @@ export const DisasterRegionSelector: React.FC = () => {
                                 area.heatRisk
                               )}`}
                             >
-                              {area.heatRisk}
+                              {area.heatRisk ?? 'No data'}
                             </span>
                             {isSelected && (
                               <span className="text-[10px] font-bold text-red-700 bg-red-100 px-2 py-0.5 rounded-full flex items-center gap-1">
@@ -578,9 +581,9 @@ export const DisasterRegionSelector: React.FC = () => {
                         </div>
 
                         <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500">
-                          <span>Temp: {area.temperatureC}°C</span>
+                          <span>Temp: {fmtNum(area.temperatureC, '°C')}</span>
                           <span className="text-rose-600 font-medium">
-                            Surge: {area.healthImpact.estimatedDailyAdmissions}/d
+                            Surge: {area.healthImpact ? `${area.healthImpact.estimatedDailyAdmissions}/d` : '—'}
                           </span>
                         </div>
                       </div>

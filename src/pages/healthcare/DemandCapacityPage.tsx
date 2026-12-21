@@ -259,7 +259,7 @@ export const DemandCapacityPage: React.FC = () => {
 
         <div className="space-y-4">
           {projections.map((p, idx) => {
-            const demandPct = Math.min(100, Math.round((p.demand / 150) * 100));
+            const demandPct = Math.min(100, p.demand === null ? 0 : Math.round((p.demand / 150) * 100));
             const hasCapacity = p.capacity !== null;
             const capacityPct = hasCapacity ? Math.min(100, Math.round(((p.capacity as number) / 150) * 100)) : 0;
             const hasDeficit = p.gap !== null && p.gap > 0;

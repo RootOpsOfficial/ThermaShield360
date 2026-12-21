@@ -194,7 +194,7 @@ export const SettingsPage: React.FC = () => {
           <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-black/5 cursor-pointer">
             <div>
               <p className="font-bold text-slate-800">Urgent Heatwave Warnings</p>
-              <p className="text-slate-500">Push notifications when IMD declares Orange or Red alert.</p>
+              <p className="text-slate-500">Push notifications for model-derived heat-wave alerts (not official IMD warnings).</p>
             </div>
             <input
               type="checkbox"
@@ -239,10 +239,10 @@ export const SettingsPage: React.FC = () => {
           <span>Connected Systems & Data Grounding</span>
         </div>
         <p className="text-slate-600 leading-relaxed">
-          ThermaShield 360 Citizen Workspace is powered by live Indian Meteorological Department (IMD) observation nodes in Pune, Open-Meteo High Resolution Solar Radiation, and PostGIS Ward Boundary spatial layers.
+          ThermaShield 360 Citizen Workspace is powered by Open-Meteo model analysis and forecasts (including solar radiation), NASA POWER climatology, and ward boundary spatial layers. IMD data is not currently integrated.
         </p>
         <div className="pt-1 flex flex-wrap gap-2 text-[11px] text-slate-500 font-medium">
-          <span>• IMD Station: Shivajinagar (43063)</span>
+          <span>• IMD station feed: not connected</span>
           <span>• Engine: Wet Bulb Stull (2011) + NOAA Heat Index</span>
           <span>• GIS: Pune Municipal Corporation (PMC) Wards</span>
         </div>

@@ -1,4 +1,5 @@
 import { FusedConsensusMeteorology } from '../fusion/multiSourceFusionEngine.js';
+import { calculateWBGT, calculateUTCI, categorizeThermalStress } from '../../server/thermalEngine.js';
 
 export interface HorizonDeterministicData {
   tempForecastC: number | null;
@@ -54,15 +55,20 @@ export interface HorizonLadderItem {
   leadTimeLabel: string;
   scientificNature: string;
   primarySources: string[];
-  confidencePct: number;
+  /** Real signal-quality figure (multi-source agreement) where one exists; null when no validated metric exists. */
+  confidencePct: number | null;
   confidenceDescriptor: string;
+  /** false when no validated data source for this horizon is integrated. */
+  available: boolean;
+  unavailableReason?: string;
   displayMode: 'deterministic_hourly' | 'ensemble_spread' | 'subseasonal_anomaly' | 'seasonal_tercile' | 'climate_indicators';
   data:
     | HorizonDeterministicData
     | HorizonMediumRangeData
     | HorizonSubSeasonalData
     | HorizonSeasonalData
-    | HorizonClimateSignalsData;
+    | HorizonClimateSignalsData
+    | null;
 }
 
 export interface MultiHorizonLadderReport {
@@ -70,11 +76,12 @@ export interface MultiHorizonLadderReport {
   location: string;
   coordinates: { lat: number; lng: number };
   horizons: HorizonLadderItem[];
+  /** IMD is not integrated (authorization pending). Always NOT_AVAILABLE; nothing here is an IMD statement. */
   imdSpecialLayer: {
-    status: string;
-    warningColor: 'GREEN' | 'YELLOW' | 'ORANGE' | 'RED';
+    status: 'NOT_AVAILABLE';
+    warningColor: null;
     bulletinSummary: string;
-    ensoStatement: string;
+    ensoStatement: string | null;
   };
 }
 
@@ -92,37 +99,52 @@ export function generateMultiHorizonLadder(
   const spread = fusedConsensus?.agreementMatrix.spreadTempDegC ?? 0;
   const confidenceA = fusedConsensus?.agreementMatrix.confidenceScorePct ?? 0;
 
-  let heatRisk: 'LOW' | 'MODERATE' | 'HIGH' | 'EXTREME' | 'NOT_AVAILABLE' = 'LOW';
-  if (currentTemp === null) {
-    heatRisk = 'NOT_AVAILABLE';
-  } else if (currentTemp >= 42) {
-    heatRisk = 'EXTREME';
-  } else if (currentTemp >= 38) {
-    heatRisk = 'HIGH';
-  } else if (currentTemp >= 34) {
-    heatRisk = 'MODERATE';
+  // Category from the shared thermal engine (WBGT/UTCI thresholds), not from a flat air-temperature cut-off.
+  let heatRisk: 'LOW' | 'MODERATE' | 'HIGH' | 'EXTREME' | 'NOT_AVAILABLE' = 'NOT_AVAILABLE';
+  if (currentTemp !== null && currentRh !== null && currentWs !== null && currentSolar !== null) {
+    const wbgt = calculateWBGT(currentTemp, currentRh, currentSolar, Math.max(0.6, currentWs));
+    const utci = calculateUTCI(currentTemp, currentRh, Math.max(0.6, currentWs), currentSolar);
+    const cat = categorizeThermalStress(wbgt, utci, currentTemp);
+    heatRisk = cat === 'Extreme' ? 'EXTREME' : cat === 'High' ? 'HIGH' : cat === 'Moderate' ? 'MODERATE' : 'LOW';
   }
 
-  // Decaying confidence down the temporal ladder (NWP -> Medium-Range -> Sub-Seasonal -> Seasonal -> Climate)
-  const confA = confidenceA > 0 ? confidenceA : 85;
-  const confB = Math.min(76, Math.max(25, Math.round(confA * 0.86)));
-  const confC = Math.min(62, Math.max(20, Math.round(confB * 0.82)));
-  const confD = Math.min(52, Math.max(15, Math.round(confC * 0.84)));
-  const confE = Math.min(38, Math.max(10, Math.round(confD * 0.73)));
+  // Horizon A uses real fused model values. Horizons B-E previously displayed invented probabilities, spreads,
+  // skill scores, ENSO/IOD indices and source attributions (C3S/IRI/ECMWF members) that were never retrieved.
+  // They are now explicitly unavailable until a real source is integrated.
+  const unavailable = (
+    id: HorizonLadderItem['id'],
+    title: string,
+    leadTimeLabel: string,
+    displayMode: HorizonLadderItem['displayMode'],
+    reason: string
+  ): HorizonLadderItem => ({
+    id,
+    title,
+    leadTimeLabel,
+    scientificNature: 'Not integrated',
+    primarySources: [],
+    confidencePct: null,
+    confidenceDescriptor: 'NOT AVAILABLE — no validated source',
+    available: false,
+    unavailableReason: reason,
+    displayMode,
+    data: null,
+  });
 
   const horizons: HorizonLadderItem[] = [
-    // Horizon A: 0–5 Days (High-Resolution NWP)
     {
       id: 'horizon_a',
       title: 'Horizon A: Operational NWP',
-      leadTimeLabel: '0–5 DAYS (HOURLY)',
-      scientificNature: 'Coupled High-Resolution Numerical Weather Prediction (Deterministic)',
-      primarySources: ['ECMWF IFS', 'NOAA GFS', 'Open-Meteo', 'IMD AWS Station'],
-      confidencePct: confA,
+      leadTimeLabel: 'NOW (HOURLY MODEL ANALYSIS)',
+      scientificNature: 'Multi-source fused model analysis (see Fusion tab for the sources that actually responded)',
+      primarySources: fusedConsensus?.agreementMatrix ? ['Fused from sources that returned validated data'] : [],
+      confidencePct: confidenceA > 0 ? confidenceA : null,
       confidenceDescriptor:
-        confA >= 80
-          ? `HIGH CONFIDENCE (Multi-Source Spread ±${spread}°C)`
-          : `MODERATE/REDUCED CONFIDENCE (Multi-Source Spread ±${spread}°C)`,
+        confidenceA > 0
+          ? `Inter-source agreement ${confidenceA}% (multi-source spread ±${spread}°C). This measures agreement between sources, not forecast skill.`
+          : 'NOT AVAILABLE — no multi-source agreement could be computed',
+      available: currentTemp !== null,
+      unavailableReason: currentTemp === null ? 'No provider returned validated data' : undefined,
       displayMode: 'deterministic_hourly',
       data: {
         tempForecastC: currentTemp,
@@ -131,119 +153,18 @@ export function generateMultiHorizonLadder(
         solarRadiationWm2: currentSolar,
         dewPointC: currentDp,
         heatRiskCategory: heatRisk,
-        ensembleProbabilityPct: confA,
-        spreadDegC: spread,
+        ensembleProbabilityPct: null,
+        spreadDegC: confidenceA > 0 ? spread : null,
       } as HorizonDeterministicData,
     },
-
-    // Horizon B: 6–14 Days (Medium-Range Ensembles)
-    {
-      id: 'horizon_b',
-      title: 'Horizon B: Medium-Range Ensembles',
-      leadTimeLabel: '6–14 DAYS',
-      scientificNature: 'Probabilistic Ensembles (ECMWF 51-Member EPS & NOAA GEFS 31-Member)',
-      primarySources: ['ECMWF EPS', 'NOAA GEFS', 'MME Medium-Range'],
-      confidencePct: confB,
-      confidenceDescriptor:
-        confB >= 70
-          ? 'MODERATE-HIGH CONFIDENCE (Ensemble Spread ±1.8°C)'
-          : 'REDUCED CONFIDENCE (Propagated Model Spread)',
-      displayMode: 'ensemble_spread',
-      data: {
-        eventProbabilityPct: (currentTemp !== null && currentTemp >= 35) ? 68 : 28,
-        exceedanceProbabilityPct: (currentTemp !== null && currentTemp >= 35) ? 68 : 28,
-        confidencePct: confB,
-        forecastSpreadDegC: 1.8,
-        temperatureTrend: (currentTemp !== null && currentTemp >= 35) ? 'RISING' : 'STABLE',
-        confidenceScore: confB,
-        sourceSpread: '31 of 51 ECMWF members project typical regional trajectory over Western Maharashtra',
-      } as HorizonMediumRangeData,
-    },
-
-    // Horizon C: 15–46 Days (Sub-Seasonal S2S)
-    {
-      id: 'horizon_c',
-      title: 'Horizon C: Sub-Seasonal Outlook',
-      leadTimeLabel: '15–46 DAYS (S2S)',
-      scientificNature: 'Sub-Seasonal to Seasonal Coupled Anomaly Modeling (ECMWF S2S & NOAA CFSv2)',
-      primarySources: ['ECMWF Sub-Seasonal', 'NOAA CFSv2 Extended', 'WMO S2S Project'],
-      confidencePct: confC,
-      confidenceDescriptor: 'MODERATE CONFIDENCE (Weekly Averaged Anomalies)',
-      displayMode: 'subseasonal_anomaly',
-      data: {
-        weeklyAnomalyTendencyDegC: fusedConsensus?.climatologicalAnomalyDegC !== null && fusedConsensus?.climatologicalAnomalyDegC !== undefined
-          ? Math.round(fusedConsensus.climatologicalAnomalyDegC * 0.65 * 10) / 10
-          : 0.8,
-        aboveNormalProbabilityPct: fusedConsensus?.climatologicalAnomalyDegC !== null && fusedConsensus?.climatologicalAnomalyDegC !== undefined
-          ? Math.min(88, Math.max(15, Math.round(50 + fusedConsensus.climatologicalAnomalyDegC * 8)))
-          : 50,
-        modelSkillScore: 'Skill: 0.64 ACC over Peninsular India',
-        regionalSignal: fusedConsensus?.climatologicalAnomalyDegC && fusedConsensus.climatologicalAnomalyDegC > 1.0
-          ? 'Upper-tropospheric anticyclone inducing subsidence and reduced regional convective cloud cover'
-          : 'Zonal westerly flow maintaining near-climatological thermal boundary over Deccan Plateau',
-        scientificDisclaimer: 'At 15–46 days, atmospheric memory limits daily point predictability. Values represent 7-day mean temperature anomaly tendencies.',
-      } as HorizonSubSeasonalData,
-    },
-
-    // Horizon D: 1–6 Months (Seasonal Forecasts)
-    {
-      id: 'horizon_d',
-      title: 'Horizon D: Seasonal Early Warning',
-      leadTimeLabel: '1–6 MONTHS',
-      scientificNature: 'C3S Multi-Model Seasonal Ensemble & Columbia IRI Probabilistic Forecasts',
-      primarySources: ['Copernicus C3S (SEAS5, UKMO, Météo-France)', 'IRI Columbia'],
-      confidencePct: confD,
-      confidenceDescriptor: 'SEASONAL SKILL (Source-Attributed Tercile Distribution)',
-      displayMode: 'seasonal_tercile',
-      data: (() => {
-        const now = new Date();
-        const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-        const m1 = (now.getMonth() + 1) % 12;
-        const m3 = (now.getMonth() + 3) % 12;
-        const y3 = now.getFullYear() + Math.floor((now.getMonth() + 3) / 12);
-        const targetMonths = `${monthNames[m1]} – ${monthNames[m3]} ${y3}`;
-        const issueDate = `${monthNames[now.getMonth()]} ${now.getFullYear()} Cycle`;
-
-        const departure = fusedConsensus?.climatologicalAnomalyDegC ?? 0;
-        const abovePct = Math.min(78, Math.max(22, Math.round(48 + departure * 4)));
-        const nearPct = Math.round((100 - abovePct) * 0.65);
-        const belowPct = 100 - abovePct - nearPct;
-
-        return {
-          targetMonths,
-          aboveNormalProbabilityPct: abovePct,
-          nearNormalProbabilityPct: nearPct,
-          belowNormalProbabilityPct: belowPct,
-          sourceSystem: `C3S Multi-System Seasonal (${issueDate}) / IRI`,
-          issueDate,
-          skillContext: 'Forecast skill derived from tropical ocean heat content, MJO phase, and teleconnection patterns.',
-        } as HorizonSeasonalData;
-      })(),
-    },
-
-    // Horizon E: 6–12 Months (Long-Lead Climate Teleconnections)
-    {
-      id: 'horizon_e',
-      title: 'Horizon E: Climate Signals',
-      leadTimeLabel: '6–12 MONTHS',
-      scientificNature: 'Coupled Ocean-Atmosphere Macro Climate Teleconnections & Historical Baselines',
-      primarySources: ['NOAA CPC ENSO Outlook', 'ECMWF Ocean Reanalysis', 'IMD Climate Normal'],
-      confidencePct: confE,
-      confidenceDescriptor: 'PROBABILISTIC CLIMATE SIGNAL (High Lead Uncertainty)',
-      displayMode: 'climate_indicators',
-      data: (() => {
-        const departure = fusedConsensus?.climatologicalAnomalyDegC ?? 0;
-        const analogRisk = Math.min(75, Math.max(15, Math.round(36 + departure * 3)));
-        return {
-          derivedSignalName: 'ThermaShield-Derived Probabilistic Climate Signal',
-          ensoIndexNino34AnomalyDegC: 0.35,
-          iodDipoleModeIndexDegC: 0.08,
-          sstAnomalyStatus: 'Neutral ENSO state projected through forward lead horizon; near-normal Indian Ocean Dipole',
-          historicalAnalogRiskPct: analogRisk,
-          uncertaintyDescriptor: 'This is a ThermaShield-derived probabilistic macro signal based on oceanic teleconnections, NOT an official day-specific forecast.',
-        } as HorizonClimateSignalsData;
-      })(),
-    },
+    unavailable('horizon_b', 'Horizon B: Medium-Range Ensembles', '6–14 DAYS', 'ensemble_spread',
+      'A 6–14 day Tmax ensemble is not implemented. The GEFS client samples a single hour, which cannot support a medium-range exceedance probability.'),
+    unavailable('horizon_c', 'Horizon C: Sub-Seasonal Outlook', '15–46 DAYS (S2S)', 'subseasonal_anomaly',
+      'No ECMWF/NOAA sub-seasonal product is integrated.'),
+    unavailable('horizon_d', 'Horizon D: Seasonal Early Warning', '1–6 MONTHS', 'seasonal_tercile',
+      'No Copernicus C3S or IRI seasonal product is integrated.'),
+    unavailable('horizon_e', 'Horizon E: Climate Signals', '6–12 MONTHS', 'climate_indicators',
+      'No ENSO/IOD index feed is integrated.'),
   ];
 
   return {
@@ -252,17 +173,10 @@ export function generateMultiHorizonLadder(
     coordinates: { lat, lng },
     horizons,
     imdSpecialLayer: {
-      status: currentTemp !== null ? 'ACTIVE_OBSERVATION' : 'OFFLINE_OR_UNAVAILABLE',
-      warningColor: currentTemp && currentTemp >= 40 ? 'ORANGE' : currentTemp && currentTemp >= 37 ? 'YELLOW' : 'GREEN',
-      bulletinSummary:
-        currentTemp && currentTemp >= 40
-          ? 'IMD Pune Observatory warns of elevated daytime heating across interior Maharashtra. Citizens advised to avoid direct peak sun (12:00–15:30 IST).'
-          : currentTemp && currentTemp >= 37
-          ? 'IMD Pune Observatory notes moderate afternoon heat stress in exposed urban areas.'
-          : currentTemp !== null
-          ? 'IMD Pune Observatory reports normal seasonal temperatures. No official heat wave warning in effect.'
-          : 'IMD Pune official AWS observations currently unauthenticated or unavailable.',
-      ensoStatement: 'IMD Monsoon Mission CFS confirms ENSO-neutral transition across equatorial Pacific.',
+      status: 'NOT_AVAILABLE',
+      warningColor: null,
+      bulletinSummary: 'No IMD bulletin is available: the official IMD API is not integrated. No official warning status is implied.',
+      ensoStatement: null,
     },
   };
 }

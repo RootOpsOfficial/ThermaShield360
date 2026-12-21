@@ -1,4 +1,5 @@
 import { supabase } from './supabase.js';
+import { isDemoAlertRow, isDemoActionRow, isDemoAssetRow, isDemoDemographicsRow } from './demoSeed.js';
 
 export interface WardRow {
   id: string;
@@ -276,7 +277,8 @@ export async function getWardDemographics(wardId?: string): Promise<WardDemograp
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  // Drop DEMO_IMPORT / unverified seed rows: they hold invented figures
+  return (data || []).filter((row: any) => !isDemoDemographicsRow(row));
 }
 
 /**
@@ -310,7 +312,7 @@ export async function getProtectionAssets(options?: {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row: any) => !isDemoAssetRow(row));
 }
 
 /**
@@ -393,7 +395,7 @@ export async function getActiveMunicipalAlerts(options?: {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row: any) => !isDemoAlertRow(row));
 }
 
 /**
@@ -442,7 +444,7 @@ export async function getMunicipalActions(options?: {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row: any) => !isDemoActionRow(row));
 }
 
 /**
@@ -509,9 +511,20 @@ export async function saveWeatherObservations(
 ): Promise<void> {
   if (!observations || observations.length === 0) return;
 
+  // Integrity guard: never persist demo/synthetic rows or rows missing a measurement into production tables.
+  const clean = observations.filter(
+    (o) =>
+      (o as any).data_source_type !== 'DEMO_IMPORT' &&
+      Object.values(o as Record<string, unknown>).length > 0 && [(o as any).temp_c, (o as any).wbgt_c, (o as any).utci_c, (o as any).heat_index_c].every((v) => typeof v === 'number' && Number.isFinite(v))
+  );
+  if (clean.length !== observations.length) {
+    console.warn(`[DatabaseService] saveWeatherObservations: rejected ${observations.length - clean.length} incomplete/demo row(s)`);
+  }
+  if (clean.length === 0) return;
+
   const { error } = await supabase
     .from('weather_observations')
-    .upsert(observations, { onConflict: 'location_key,observed_at' });
+    .upsert(clean, { onConflict: 'location_key,observed_at' });
 
   if (error) {
     console.warn('[DatabaseService] saveWeatherObservations error:', error.message);

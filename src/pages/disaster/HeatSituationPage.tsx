@@ -1,3 +1,4 @@
+import { NoValidatedFeed, fmtNum } from '../../components/disaster/NoValidatedFeed.js';
 import React, { useState } from 'react';
 import { useDisaster } from '../../context/DisasterContext.js';
 import { DisasterRegionSelector } from '../../components/disaster/DisasterRegionSelector.js';
@@ -38,19 +39,6 @@ export const HeatSituationPage: React.FC = () => {
       ? affectedAreas
       : affectedAreas.filter((a) => a.district === selectedDistrict);
 
-  // Near-term hourly diurnal outlook for the region
-  const nearTermOutlook = [
-    { time: '10:00 AM', temp: (summary.regionalHeatStatus.currentPeakTempC - 4.2).toFixed(1), wbgt: 28.5, status: 'Developing' },
-    { time: '11:00 AM', temp: (summary.regionalHeatStatus.currentPeakTempC - 2.4).toFixed(1), wbgt: 30.2, status: 'High' },
-    { time: '12:00 PM', temp: (summary.regionalHeatStatus.currentPeakTempC - 0.8).toFixed(1), wbgt: 31.8, status: 'Critical' },
-    { time: '01:00 PM', temp: summary.regionalHeatStatus.currentPeakTempC.toFixed(1), wbgt: 32.7, status: 'Critical' },
-    { time: '02:00 PM', temp: (summary.regionalHeatStatus.currentPeakTempC + 0.2).toFixed(1), wbgt: 32.9, status: 'Critical' },
-    { time: '03:00 PM', temp: (summary.regionalHeatStatus.currentPeakTempC - 0.5).toFixed(1), wbgt: 32.1, status: 'Critical' },
-    { time: '04:00 PM', temp: (summary.regionalHeatStatus.currentPeakTempC - 1.7).toFixed(1), wbgt: 30.8, status: 'High' },
-    { time: '05:00 PM', temp: (summary.regionalHeatStatus.currentPeakTempC - 3.6).toFixed(1), wbgt: 29.2, status: 'Developing' },
-    { time: '06:00 PM', temp: (summary.regionalHeatStatus.currentPeakTempC - 5.4).toFixed(1), wbgt: 27.6, status: 'Normal' },
-  ];
-
   return (
     <div className="space-y-6 pb-16 animate-in fade-in duration-200">
       {/* 0. Location Selector Bar */}
@@ -64,7 +52,7 @@ export const HeatSituationPage: React.FC = () => {
               REGIONAL RISK POSTURE
             </span>
             <span className="text-xs font-bold text-slate-400">
-              {summary.regionalHeatStatus.tier}
+              {summary.regionalHeatStatus.tier ?? 'No official tier'}
             </span>
             <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
               SOURCE: {selectedRegion.weatherSource}
@@ -86,7 +74,7 @@ export const HeatSituationPage: React.FC = () => {
               PEAK HEAT WAVE WINDOW
             </span>
             <span className="text-xs font-black text-slate-900">
-              {summary.regionalHeatStatus.diurnalWindow.split('(')[0]}
+              {summary.regionalHeatStatus.diurnalWindow ? summary.regionalHeatStatus.diurnalWindow.split('(')[0] : 'Not available'}
             </span>
           </div>
         </div>
@@ -102,22 +90,22 @@ export const HeatSituationPage: React.FC = () => {
             CURRENT PEAK TEMPERATURE
           </span>
           <span className="text-3xl sm:text-4xl font-black text-red-600">
-            {summary.regionalHeatStatus.currentPeakTempC}°C
+            {fmtNum(summary.regionalHeatStatus.currentPeakTempC, '°C')}
           </span>
           <p className="text-xs text-slate-500 mt-1 font-medium">
-            Thermal departure above seasonal baseline
+            Highest live model-analysis temperature across monitored areas
           </p>
         </div>
 
         <div className="bg-white p-5 rounded-3xl border border-black/5 shadow-xs">
           <span className="text-[10px] font-black uppercase text-slate-400 block mb-1">
-            HIGHEST HEAT INDEX
+            HIGHEST WBGT
           </span>
           <span className="text-3xl sm:text-4xl font-black text-orange-600">
-            {summary.regionalHeatStatus.highestIndexC}°C
+            {fmtNum(summary.regionalHeatStatus.highestIndexC, '°C')} WBGT
           </span>
           <p className="text-xs text-slate-500 mt-1 font-medium">
-            Physiological thermal stress feeling
+            Highest calculated WBGT across monitored areas
           </p>
         </div>
 
@@ -126,10 +114,10 @@ export const HeatSituationPage: React.FC = () => {
             REGIONAL SEVERITY
           </span>
           <span className="text-3xl sm:text-4xl font-black text-slate-900">
-            {summary.regionalHeatStatus.severity}
+            {summary.regionalHeatStatus.severity ?? 'No live data'}
           </span>
           <p className="text-xs text-red-600 font-bold mt-1">
-            Official Warning: {summary.regionalHeatStatus.tier.split(' ')[0]}
+            Official warning: not connected (no IMD feed)
           </p>
         </div>
 
@@ -138,65 +126,19 @@ export const HeatSituationPage: React.FC = () => {
             METEOROLOGICAL TREND
           </span>
           <span className="text-3xl sm:text-4xl font-black text-red-700">
-            {summary.regionalHeatStatus.trend}
+            {summary.regionalHeatStatus.trend ?? 'Not available'}
           </span>
           <p className="text-xs text-slate-500 mt-1 font-medium">
-            Confidence: {summary.forecastConfidence.level} (IMD Convergence)
+            Forecast confidence: not available
           </p>
         </div>
       </div>
 
-      {/* 2. Near-Term Outlook (Hourly Progression Timeline - Phase 8) */}
-      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-black/5 shadow-xs">
-        <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <Sun className="w-4 h-4 text-orange-600" />
-            <span className="text-xs font-black uppercase tracking-wider text-slate-800">
-              NEAR-TERM DIURNAL OUTLOOK TIMELINE (TODAY)
-            </span>
-          </div>
-          <span className="text-[10px] font-bold text-slate-400">
-            {selectedRegion.weatherSource}
-          </span>
-        </div>
-
-        {/* Hourly cards horizontal scroll */}
-        <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-9 gap-2 overflow-x-auto pb-1">
-          {nearTermOutlook.map((item, idx) => (
-            <div
-              key={idx}
-              className={`p-3 rounded-2xl text-center border transition-all ${
-                item.status === 'Critical'
-                  ? 'bg-red-50 border-red-200 text-red-950 font-bold'
-                  : item.status === 'High'
-                  ? 'bg-orange-50 border-orange-200 text-orange-950'
-                  : 'bg-slate-50 border-slate-200 text-slate-700'
-              }`}
-            >
-              <span className="text-[10px] text-slate-400 font-medium block">
-                {item.time}
-              </span>
-              <span className="text-sm font-black block mt-1">
-                {item.temp}°C
-              </span>
-              <span className="text-[10px] opacity-75 block">
-                WBGT {item.wbgt}°
-              </span>
-              <span
-                className={`inline-block mt-1 text-[8px] font-black px-1.5 py-0.5 rounded ${
-                  item.status === 'Critical'
-                    ? 'bg-red-600 text-white'
-                    : item.status === 'High'
-                    ? 'bg-orange-500 text-white'
-                    : 'bg-slate-200 text-slate-800'
-                }`}
-              >
-                {item.status}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
+      {/* 2. Near-term hourly outlook: previously synthesized from fixed offsets; removed. */}
+      <NoValidatedFeed
+        title="NEAR-TERM DIURNAL OUTLOOK"
+        note="Not available at jurisdiction level — no validated hourly feed. Per-location hourly thermal forecasts are on the Forecast pages."
+      />
 
       {/* 3. Affected Districts / Cities Breakdown */}
       <div className="bg-white rounded-3xl p-5 sm:p-6 border border-black/5 shadow-xs">
