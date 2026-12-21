@@ -7,20 +7,38 @@ import {
   MunicipalAlertItem,
 } from '../types/municipal.js';
 import { WeatherCurrent, WeatherDailyForecast } from './types.js';
-import { calculateWBGT, calculateUTCI, categorizeThermalStress } from './thermalEngine.js';
+import { calculateWBGT, calculateUTCI, categorizeThermalStress, calculateCompositeRiskScore } from './thermalEngine.js';
 import { CivicProtectionAssetRow, WardDemographicsRow } from './databaseService.js';
 
+const RISK_TO_MUNICIPAL: Record<string, MunicipalWardData['riskLevel']> = {
+  Low: 'Normal',
+  Moderate: 'Developing',
+  High: 'High',
+  Extreme: 'Critical',
+};
+
+function istHourNow(): number {
+  return Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date())) % 24;
+}
+
+/**
+ * Ward risk from LIVE weather only. Without a validated current observation no ward is assessed (empty list);
+ * the previous seasonal defaults (32 °C / 48 % RH), the invented protection-demand ratios, the default asset
+ * capacities (150 per asset, 1420-2400 per ward) and the 0.45/0.35/0.20 gap-weighted score were removed.
+ *
+ * Ward population / vulnerability / UHI come from the curated project dataset, which is an UNVERIFIED
+ * estimate (see docs). Demand cannot be modelled validly, so demand / gap / fulfilment are null; capacity is
+ * known only when registered civic assets in the database state a daily capacity.
+ */
 export function getMunicipalWards(
   weather?: WeatherCurrent,
   assets?: CivicProtectionAssetRow[],
   demographics?: WardDemographicsRow[],
   cityFilter?: string
 ): MunicipalWardData[] {
-  // If no live weather provided, use base seasonal conditions
-  const baseTemp = weather?.temp ?? 32.0;
-  const baseRh = weather?.humidity ?? 48;
-  const baseWind = (weather?.windSpeed ?? 8.0) / 3.6; // m/s
-  const baseSolar = weather?.solarIrradiance ?? 500;
+  if (!weather) return [];
+  const baseWind = weather.windSpeed / 3.6; // m/s
+  const hour = istHourNow();
 
   let targetWards = ALL_REGIONAL_WARDS;
   if (cityFilter && cityFilter !== 'All') {
@@ -33,53 +51,30 @@ export function getMunicipalWards(
   }
 
   return targetWards.map((ward) => {
-    // 1. Calculate ward microclimate incorporating Urban Heat Island (UHI) offset
-    const wardTemp = Math.round((baseTemp + ward.uhiOffsetDegC) * 10) / 10;
-    const wardRh = Math.max(20, Math.min(95, Math.round(baseRh - ward.uhiOffsetDegC * 1.5)));
-    const wardWbgt = calculateWBGT(wardTemp, wardRh, baseSolar, baseWind);
-    const wardUtci = calculateUTCI(wardTemp, wardRh, baseWind, baseSolar);
+    // Ward microclimate: ambient + the ward's (unverified) UHI offset. Humidity is left as observed.
+    const wardTemp = Math.round((weather.temp + ward.uhiOffsetDegC) * 10) / 10;
+    const wardWbgt = calculateWBGT(wardTemp, weather.humidity, weather.solarIrradiance, baseWind);
+    const wardUtci = calculateUTCI(wardTemp, weather.humidity, baseWind, weather.solarIrradiance);
     const thermalStressCategory = categorizeThermalStress(wardWbgt, wardUtci, wardTemp);
 
-    // 2. Vulnerability & Demographic demand
     const demo = demographics?.find((d) => d.ward_id === ward.id);
-    const vulnerableCount = demo?.vulnerable_count ?? ward.vulnerableCount;
+    const vulnerableCount: number | null = typeof demo?.vulnerable_count === 'number' ? demo.vulnerable_count : null;
 
-    // Protection demand ratio scales with biological thermal load (WBGT)
-    let demandRatio = 0.04;
-    if (wardWbgt >= 32.0) demandRatio = 0.16;
-    else if (wardWbgt >= 29.0) demandRatio = 0.12;
-    else if (wardWbgt >= 26.0) demandRatio = 0.08;
-
-    const demand = Math.round(vulnerableCount * demandRatio);
-
-    // 3. Protection capacity from database assets
+    // Capacity only from registered, active assets that state a daily capacity.
     const wardAssets = (assets || []).filter((a) => a.ward_id === ward.id && a.is_active);
-    let capacity = wardAssets.reduce((sum, a) => sum + (a.daily_capacity || 150), 0);
-    if (capacity === 0) {
-      // Default baseline municipal capacity if no specific assets registered in DB
-      capacity = ward.id === 'ward-21' ? 1420 : ward.id === 'ward-18' ? 2200 : ward.id === 'ward-25' ? 2400 : 1600;
-    }
+    const stated = wardAssets.filter((a) => typeof a.daily_capacity === 'number');
+    const capacity: number | null = stated.length > 0 ? stated.reduce((sum, a) => sum + (a.daily_capacity as number), 0) : null;
 
-    const protectionGap = Math.max(0, demand - capacity);
-    const fulfillmentPct = demand > 0 ? Math.min(100, Math.round((capacity / demand) * 100)) : 100;
+    // Shared composite engine (hazard / vulnerability / exposure); vulnerability index is the curated estimate.
+    const composite = calculateCompositeRiskScore(wardWbgt, wardUtci, ward.vulnerabilityIndex, hour, ward.uhiOffsetDegC);
+    const riskScore = composite.score;
+    const riskLevel = RISK_TO_MUNICIPAL[composite.level] ?? 'Normal';
 
-    // 4. Deterministic composite ward risk score: (thermal * 0.45) + (vulnerability * 0.35) + (gap * 0.20)
-    const thermalHazard = Math.min(100, Math.max(0, ((wardWbgt - 20) / (34 - 20)) * 100));
-    const gapRatio = demand > 0 ? Math.min(100, (protectionGap / demand) * 100) : 0;
-    const riskScore = Math.round(thermalHazard * 0.45 + (ward.vulnerabilityIndex || 50) * 0.35 + gapRatio * 0.2);
-
-    let riskLevel: MunicipalWardData['riskLevel'] = 'Normal';
-    if (riskScore >= 75) riskLevel = 'Critical';
-    else if (riskScore >= 55) riskLevel = 'High';
-    else if (riskScore >= 35) riskLevel = 'Developing';
-
-    const whyAttention = `${ward.builtDensityPct}% built density (+${ward.uhiOffsetDegC}°C UHI elevation) with ${vulnerableCount.toLocaleString()} vulnerable residents and a ${protectionGap.toLocaleString()} person daytime protection shortfall.`;
+    const whyAttention = `Calculated WBGT ${wardWbgt}°C (${thermalStressCategory}). Ward profile (${ward.builtDensityPct}% built density, +${ward.uhiOffsetDegC}°C UHI offset, vulnerability index ${ward.vulnerabilityIndex}) is an unverified project estimate.`;
     const recommendedAction =
-      protectionGap > 2000
-        ? `Deploy mobile mist-cooling tankers at ${ward.highRiskAreas[0] || 'central junctions'} and extend civic cooling shelter hours.`
-        : protectionGap > 500
-        ? `Install high-flow cold water dispensers and mandate midday outdoor rest periods.`
-        : `Maintain routine municipal water kiosk replenishment and shaded resting canopies.`;
+      riskLevel === 'Critical' || riskLevel === 'High'
+        ? 'Review cooling-shelter hours, drinking-water points and outdoor-work advisories for this ward.'
+        : 'Maintain routine water-point and shade provisioning.';
 
     return {
       id: ward.id,
@@ -96,11 +91,11 @@ export function getMunicipalWards(
       thermalStress: `WBGT ${wardWbgt}°C (${thermalStressCategory} Load)`,
       wbgt: wardWbgt,
       temp: wardTemp,
-      vulnerableExposure: `${vulnerableCount.toLocaleString()} At-Risk Residents (${ward.zone})`,
-      demand,
+      vulnerableExposure: vulnerableCount === null ? 'Vulnerable-resident count not available' : `${vulnerableCount.toLocaleString()} At-Risk Residents (${ward.zone})`,
+      demand: null,
       capacity,
-      protectionGap,
-      fulfillmentPct,
+      protectionGap: null,
+      fulfillmentPct: null,
       whyAttention,
       recommendedAction,
     };
@@ -116,116 +111,57 @@ export function getMunicipalSummary(
 ): MunicipalSummary {
   const wards = getMunicipalWards(weather, assets, demographics, cityFilter);
   const highRiskWards = wards.filter((w) => w.riskLevel === 'High' || w.riskLevel === 'Critical');
-  const totalGap = wards.reduce((acc, w) => acc + w.protectionGap, 0);
-  const totalDemand = wards.reduce((acc, w) => acc + w.demand, 0);
-  const totalCapacity = wards.reduce((acc, w) => acc + w.capacity, 0);
-  const priorityWard = wards[0] || getMunicipalWards()[0];
+  const priorityWard = wards[0] ?? null;
+  const capacities = wards.map((w) => w.capacity).filter((c): c is number => c !== null);
 
   const now = new Date();
   const dateTimeStr =
-    now.toLocaleDateString('en-IN', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    }) +
+    now.toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' }) +
     ' • ' +
-    now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+    now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }) +
+    ' IST';
 
-  // Derive 5-day outlook directly from actual forecast
-  const fiveDayOutlook = (forecast && forecast.length >= 5 ? forecast.slice(0, 5) : []).map((f, idx) => ({
+  // Outlook comes only from the real forecast days (as many as exist; never padded).
+  const fiveDayOutlook = (forecast ?? []).slice(0, 5).map((f, idx) => ({
     day: idx === 0 ? 'Today' : idx === 1 ? 'Tomorrow' : f.dayName,
-    date: idx === 0 ? 'Current' : `+${idx} Day${idx > 1 ? 's' : ''}`,
+    date: f.date,
     tempMax: f.tempMax,
-    riskLevel: (f.riskLevel === 'Extreme' ? 'Critical' : f.riskLevel) as 'Critical' | 'High' | 'Developing' | 'Normal',
+    riskLevel: RISK_TO_MUNICIPAL[f.riskLevel] ?? 'Normal',
   }));
 
-  const currentHeatRisk = priorityWard.riskLevel;
-  const currentRiskScore = priorityWard.riskScore;
-
-  const currentAlert: MunicipalSummary['currentAlert'] = {
-    title: `${priorityWard.name.toUpperCase()} — ${currentHeatRisk.toUpperCase()} HUMAN HEAT RISK`,
-    subtitle: `Thermal stress (WBGT ${priorityWard.wbgt}°C) with a ${priorityWard.protectionGap.toLocaleString()} citizen protection gap.`,
-    recommendation: priorityWard.recommendedAction,
-    severity: currentHeatRisk === 'Critical' ? 'Critical' : currentHeatRisk === 'High' ? 'High' : 'Developing',
-  };
-
-  const cityName = cityFilter && cityFilter !== 'All'
-    ? `${cityFilter} Municipal Corporation`
-    : 'Maharashtra & National Municipal Grid';
+  const cityName = cityFilter && cityFilter !== 'All' ? `${cityFilter} Municipal Corporation` : 'Maharashtra & National Municipal Grid';
 
   return {
     cityName,
     department: 'Disaster Management & Heat Action Cell',
     dateTime: dateTimeStr,
-    dataStatus: weather?.source === 'LIVE' ? 'LIVE' : 'MODELLED',
-    currentHeatRisk,
-    currentRiskScore,
+    dataStatus: weather?.source === 'LIVE' ? 'LIVE' : weather?.status === 'STALE' ? 'STALE' : 'UNAVAILABLE',
+    currentHeatRisk: priorityWard ? priorityWard.riskLevel : null,
+    currentRiskScore: priorityWard ? priorityWard.riskScore : null,
     highRiskWardsCount: highRiskWards.length,
     totalWardsCount: wards.length,
-    totalProtectionGap: totalGap,
-    totalDemand,
-    totalCapacity,
+    totalProtectionGap: null,
+    totalDemand: null,
+    totalCapacity: capacities.length ? capacities.reduce((a, b) => a + b, 0) : null,
     priorityWard,
-    priorityAction: `Deploy emergency protection assets & extend shelter hours in ${priorityWard.name}.`,
-    fiveDayOutlook:
-      fiveDayOutlook.length >= 5
-        ? fiveDayOutlook
-        : [
-            { day: 'Today', date: 'Current', tempMax: weather?.temp ?? 32.0, riskLevel: currentHeatRisk },
-            { day: 'Tomorrow', date: '+1 Day', tempMax: (weather?.temp ?? 32.0) + 0.8, riskLevel: currentHeatRisk },
-            { day: 'Day 3', date: '+2 Days', tempMax: (weather?.temp ?? 32.0) + 1.2, riskLevel: currentHeatRisk },
-            { day: 'Day 4', date: '+3 Days', tempMax: (weather?.temp ?? 32.0) + 0.5, riskLevel: currentHeatRisk },
-            { day: 'Day 5', date: '+4 Days', tempMax: (weather?.temp ?? 32.0) - 0.5, riskLevel: 'Developing' },
-          ],
-    currentAlert,
+    priorityAction: priorityWard ? `Review heat-protection measures in ${priorityWard.name}.` : null,
+    fiveDayOutlook,
+    currentAlert: priorityWard
+      ? {
+          title: `${priorityWard.name.toUpperCase()} — ${priorityWard.riskLevel.toUpperCase()} CALCULATED HEAT RISK`,
+          subtitle: `Calculated WBGT ${priorityWard.wbgt}°C. Protection demand and gap are not available (no validated demand model).`,
+          recommendation: priorityWard.recommendedAction,
+          severity: priorityWard.riskLevel,
+        }
+      : null,
   };
 }
 
 import { supabase } from './supabase.js';
+import { isDemoActionRow, isDemoAlertRow } from './demoSeed.js';
 
-let actionsStore: MunicipalActionItem[] = [
-  {
-    id: 'act-1',
-    priority: 'HIGH',
-    ward: 'Ward 21: Kasba Peth',
-    wardId: 'ward-21',
-    action: 'Deploy Mobile Mist-Cooling & Water Tankers',
-    time: '11:30 AM – 4:30 PM (Peak Solar)',
-    reason: 'Critical WBGT (31.8°C), 89% paved surface mass, and 4,380 citizen protection gap.',
-    status: 'In Progress',
-  },
-  {
-    id: 'act-2',
-    priority: 'HIGH',
-    ward: 'Ward 18: Hadapsar',
-    wardId: 'ward-18',
-    action: 'Open 2 Additional Community AC Cooling Centers',
-    time: '10:00 AM – 6:00 PM',
-    reason: '57,500 vulnerable industrial workers under uninsulated metal roofs with high gap.',
-    status: 'Approved',
-  },
-  {
-    id: 'act-3',
-    priority: 'HIGH',
-    ward: 'Ward 25: Swargate',
-    wardId: 'ward-25',
-    action: 'Erect Tensile Shading & Distribute Free ORS',
-    time: '12:00 PM – 5:00 PM',
-    reason: 'High transit pedestrian volume without continuous natural tree shade.',
-    status: 'Review',
-  },
-  {
-    id: 'act-4',
-    priority: 'MEDIUM',
-    ward: 'Ward 14: Shivajinagar',
-    wardId: 'ward-14',
-    action: 'Replenish Smart Water Kiosks along FC Road',
-    time: '09:00 AM – 1:00 PM',
-    reason: 'Heavy footfall corridor experiencing rapid daytime electrolyte depletion.',
-    status: 'Completed',
-  },
-];
+// Actions exist only when entered in the database (municipal_action_queue). Nothing is seeded in code.
+let actionsStore: MunicipalActionItem[] = [];
 
 export async function getMunicipalActions(): Promise<MunicipalActionItem[]> {
   if (supabase) {
@@ -236,7 +172,7 @@ export async function getMunicipalActions(): Promise<MunicipalActionItem[]> {
         .order('created_at', { ascending: false });
 
       if (!error && data && data.length > 0) {
-        return data.map((d: any) => ({
+        return data.filter((d: any) => !isDemoActionRow(d)).map((d: any) => ({
           id: d.id,
           priority: d.priority,
           ward: d.ward_display_name,
@@ -277,41 +213,12 @@ export async function updateMunicipalActionStatus(
   return item || null;
 }
 
+/**
+ * No validated municipal inventory of cooling centres, water points, shade areas or heat-stroke beds is
+ * integrated. The previous hard-coded counts/capacities (24 / 142 / 38 / 16 ...) were invented and removed.
+ */
 export function getProtectionResources(): ProtectionResourceItem[] {
-  return [
-    {
-      name: 'Air-Conditioned Civic Cooling Sanctuaries',
-      type: 'Cooling Centres',
-      count: 24,
-      capacity: '4,200 Citizens / Day',
-      status: 'Active',
-      provenance: 'CURATED',
-    },
-    {
-      name: 'Smart Cold Water Dispensing Kiosks',
-      type: 'Water Points',
-      count: 142,
-      capacity: '45,000 Liters / Day',
-      status: 'Operational',
-      provenance: 'LIVE',
-    },
-    {
-      name: 'Shaded Tensile Walkways & Canopied Parks',
-      type: 'Shade / Rest Areas',
-      count: 38,
-      capacity: '6,800 Citizens / Day',
-      status: 'Operational',
-      provenance: 'CURATED',
-    },
-    {
-      name: 'Dedicated Emergency Heat Stroke Beds',
-      type: 'Healthcare',
-      count: 16,
-      capacity: '65 Dedicated ICU/Ward Beds',
-      status: 'Standby Ready',
-      provenance: 'MODELLED',
-    },
-  ];
+  return [];
 }
 
 // In-memory store ONLY for alerts authored through the API while the database is unreachable.
@@ -327,7 +234,7 @@ export async function getMunicipalAlertsList(): Promise<MunicipalAlertItem[]> {
         .order('dispatched_at', { ascending: false });
 
       if (!error && data && data.length > 0) {
-        return data.map((d: any) => ({
+        return data.filter((d: any) => !isDemoAlertRow(d)).map((d: any) => ({
           id: d.id,
           severity: d.severity,
           what: d.what,

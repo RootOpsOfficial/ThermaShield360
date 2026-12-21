@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { fmtInt } from '../lib/fmt.js';
 import { MunicipalWardData, MunicipalRiskLevel } from '../types/municipal.js';
 import { MapPin, Info, Shield, Thermometer } from 'lucide-react';
 
@@ -309,7 +310,7 @@ export const PuneWardMap: React.FC<PuneWardMapProps> = ({
           </div>
           <div className="text-[11px] text-slate-300 space-y-0.5">
             <p>Thermal Stress: <span className="font-semibold text-white">{hoveredWard.thermalStress}</span></p>
-            <p>Protection Gap: <span className="font-semibold text-rose-400">{hoveredWard.protectionGap.toLocaleString()} citizens</span></p>
+            <p>Protection Gap: <span className="font-semibold text-rose-400">{fmtInt(hoveredWard.protectionGap)}</span></p>
           </div>
         </div>
       )}

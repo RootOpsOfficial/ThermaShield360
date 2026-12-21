@@ -1,4 +1,5 @@
 import { supabase } from './supabase.js';
+import { isDemoAlertRow, isDemoActionRow, isDemoAssetRow, isDemoDemographicsRow } from './demoSeed.js';
 
 export interface WardRow {
   id: string;
@@ -276,7 +277,8 @@ export async function getWardDemographics(wardId?: string): Promise<WardDemograp
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  // Drop DEMO_IMPORT / unverified seed rows: they hold invented figures
+  return (data || []).filter((row: any) => !isDemoDemographicsRow(row));
 }
 
 /**
@@ -310,7 +312,7 @@ export async function getProtectionAssets(options?: {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row: any) => !isDemoAssetRow(row));
 }
 
 /**
@@ -393,7 +395,7 @@ export async function getActiveMunicipalAlerts(options?: {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row: any) => !isDemoAlertRow(row));
 }
 
 /**
@@ -442,7 +444,7 @@ export async function getMunicipalActions(options?: {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row: any) => !isDemoActionRow(row));
 }
 
 /**

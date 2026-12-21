@@ -409,7 +409,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                   {displayedWard.name}
                 </h3>
                 <p className="text-xs font-semibold text-rose-600 mt-1">
-                  Protection Gap: High ({displayedWard.protectionGap.toLocaleString()} Citizens Unserved)
+                  Calculated heat risk: {displayedWard.riskLevel} (protection gap not available)
                 </p>
               </div>
 
