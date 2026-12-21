@@ -761,9 +761,11 @@ export const CitizenHomePage: React.FC = () => {
               isComing: horizon.isHeatwaveComing,
               window: horizon.expectedOnsetDates,
               score:
-                horizon.unifiedConfidencePct +
-                "% " +
-                (horizon.evidenceBasis === "CLIMATOLOGICAL" ? "Climatological" : "Model Agreement"),
+                horizon.evidenceBasis === "CLIMATOLOGICAL"
+                  ? "Climatological (no confidence value)"
+                  : horizon.unifiedConfidencePct === null
+                  ? "Confidence not available"
+                  : horizon.unifiedConfidencePct + "% Model Agreement",
               whyHappening: [horizon.statusHeadline, ...(horizon.climateDrivers ?? [])]
                 .filter(Boolean)
                 .join(" "),

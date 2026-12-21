@@ -20,6 +20,7 @@
  * climatological heat season from the 20-year record and are labelled CLIMATOLOGICAL.
  */
 
+import { classifyHeatwaveDay } from './heatwaveClassifier.js';
 import {
   EarlyWarningHorizon,
   EvidenceBasis,
@@ -27,6 +28,7 @@ import {
   LongRangeEarlyWarningReport,
   ModelConfidenceData,
   UnifiedHeatwaveVerdict,
+  EnsembleOutlookDay,
 } from '../types.js';
 import { fetchWeatherData } from './weatherService.js';
 import { fetchNoaaGefsRaw } from '../services/data/noaa/gefs/gefsClient.js';
@@ -140,12 +142,6 @@ function summariseEpisode(days: PreparedDay[], startIndex: number, endIndex: num
   };
 }
 
-/** Convert the real GEFS member spread into a probabilistic confidence percentage. */
-function ensembleConfidenceFromSpread(spreadDegC: number | null): number | null {
-  if (spreadDegC === null) return null;
-  return clamp(Math.round(100 - spreadDegC * 12), 25, 98);
-}
-
 function fullNameForSource(source: string): string {
   switch (source) {
     case 'ECMWF IFS':
@@ -169,6 +165,7 @@ function fullNameForSource(source: string): string {
 
 interface GefsSummary {
   available: boolean;
+  /** σ across members of the CURRENT-hour temperature (near-term spread only) */
   spreadDegC: number | null;
   exceedancePct: number | null;
   memberCount: number | null;
@@ -252,14 +249,15 @@ function buildOperationalEvidence(params: {
       fullName: fullNameForSource('NOAA GEFS'),
       dataType: 'ENSEMBLE',
       availability: 'LIVE',
-      confidencePct: ensembleConfidenceFromSpread(gefs.spreadDegC),
+      // No validated spread->percentage conversion exists; spread and exceedance are reported as-is.
+      confidencePct: null,
       prediction:
         gefs.exceedancePct !== null
-          ? `${gefs.exceedancePct}% of ensemble members exceed the 40°C severe-heatwave threshold at the current hourly valid time`
-          : 'Ensemble member spread retrieved',
+          ? `${gefs.exceedancePct}% of ensemble members meet the heat-wave criteria`
+          : 'Ensemble daily-maximum statistics retrieved (see ensemble outlook)',
       anomalyDegC: null,
       agreement: true,
-      notes: `${gefs.memberCount ?? 0} ensemble members. Member spread ${gefs.spreadDegC ?? '—'}°C.`,
+      notes: `${gefs.memberCount ?? 0} ensemble members (GFS 0.5° ensemble via Open-Meteo). Current-hour member spread ${gefs.spreadDegC ?? 'n/a'}°C.`,
       observedValueC: null,
       retrievedAt: new Date().toISOString(),
     });
@@ -295,7 +293,7 @@ function buildSeasonalEvidence(params: {
   targetNormals: MonthlyClimatologicalNormal[];
   climatology: ClimatologyBaseline | null;
   operationalSources: { name: string; availability: string }[];
-  seasonalConfidencePct: number;
+  seasonalConfidencePct: number | null;
 }): ModelConfidenceData[] {
   const { targetNormals, climatology, operationalSources, seasonalConfidencePct } = params;
   const evidence: ModelConfidenceData[] = [];
@@ -469,21 +467,42 @@ export async function generateLongRangeEarlyWarning(
   // 3. Confidence derived strictly from real signal quality
   // ---------------------------------------------------------------------------
   const fusionAgreementPct = fusion ? fusion.agreementMatrix.confidenceScorePct : null;
-  const ensembleConfPct = ensembleConfidenceFromSpread(gefs?.spreadDegC ?? null);
 
+  // Confidence = real inter-model agreement only. No weighting between agreement and ensemble spread
+  // is validated, so none is applied; the ensemble is reported separately (ensembleOutlook).
   let operationalConfidencePct: number | null = null;
   let operationalConfidenceBasis = 'No verified operational model returned data for this location.';
-
-  if (fusionAgreementPct !== null && ensembleConfPct !== null) {
-    operationalConfidencePct = Math.round(fusionAgreementPct * 0.65 + ensembleConfPct * 0.35);
-    operationalConfidenceBasis = `65% weight on real inter-model agreement across ${fusion!.contributingModels.length} NWP cores (${fusionAgreementPct}%) + 35% weight on the NOAA GEFS ${gefs?.memberCount ?? 0}-member spread (σ ${gefs?.spreadDegC}°C → ${ensembleConfPct}%).`;
-  } else if (fusionAgreementPct !== null) {
+  if (fusionAgreementPct !== null) {
     operationalConfidencePct = fusionAgreementPct;
-    operationalConfidenceBasis = `Derived from real inter-model agreement across ${fusion!.contributingModels.length} NWP cores (spread ${fusion!.agreementMatrix.spreadTempDegC}°C, ${fusion!.agreementMatrix.agreementLevel}).`;
-  } else if (ensembleConfPct !== null) {
-    operationalConfidencePct = ensembleConfPct;
-    operationalConfidenceBasis = `Derived from the NOAA GEFS ensemble spread (σ ${gefs?.spreadDegC}°C).`;
+    operationalConfidenceBasis = `Inter-model agreement across ${fusion!.contributingModels.length} NWP cores (spread ${fusion!.agreementMatrix.spreadTempDegC}°C, ${fusion!.agreementMatrix.agreementLevel}). This is agreement between models, not a calibrated probability of a heat wave.`;
   }
+
+  // Ensemble outlook: per-member daily Tmax run through the SAME classifier as the deterministic forecast.
+  // Probability = share of members meeting the criteria. Needs a climate normal for the date; otherwise null.
+  const gefsDaily = gefsLive ? gefsRaw!.dailyTmax ?? [] : [];
+  const ensembleRegion = weather?.heatwave?.region ?? 'PLAINS';
+  const ensembleOutlook: EnsembleOutlookDay[] = gefsDaily.map((d) => {
+    const normal = dailyList.find((x) => x.date === d.date)?.normalTmaxC ?? null;
+    let probPct: number | null = null;
+    let severePct: number | null = null;
+    if (normal !== null) {
+      const cats = d.memberTmaxC.map((t) => classifyHeatwaveDay(t, normal, ensembleRegion).category);
+      probPct = Math.round((cats.filter((c) => c === 'HEATWAVE' || c === 'SEVERE_HEATWAVE').length / cats.length) * 100);
+      severePct = Math.round((cats.filter((c) => c === 'SEVERE_HEATWAVE').length / cats.length) * 100);
+    }
+    return {
+      date: d.date,
+      leadDays: d.leadDays,
+      memberCount: d.memberCount,
+      meanTmaxC: d.meanC,
+      spreadC: d.spreadC,
+      p10TmaxC: d.p10C,
+      p90TmaxC: d.p90C,
+      heatwaveProbabilityPct: probPct,
+      severeHeatwaveProbabilityPct: severePct,
+      basis: normal === null ? 'Climate normal unavailable: probability not computed' : 'Share of members meeting IMD numeric criteria (model-derived)',
+    };
+  });
 
   const currentMonthNormal =
     climatology?.monthlyNormals.find((m) => m.monthIndex === now.getMonth()) ?? null;
@@ -556,8 +575,8 @@ export async function generateLongRangeEarlyWarning(
         : forecastDays > 0
         ? `No day in the live ${forecastDays}-day forecast meets the IMD heat-wave criteria (model-derived).${indeterminateDays > 0 ? ` ${indeterminateDays} day(s) could not be classified (climate normal unavailable) — not treated as safe.` : ''}`
         : 'No verified operational forecast is available for this location.',
-    unifiedConfidencePct: operationalBasis === 'UNAVAILABLE' ? 0 : operationalConfidencePct ?? 0,
-    consensusConfidencePct: fusionAgreementPct ?? 0,
+    unifiedConfidencePct: operationalBasis === 'UNAVAILABLE' ? null : operationalConfidencePct,
+    consensusConfidencePct: fusionAgreementPct,
     expectedOnsetDates:
       episodeWindowLabel !== null
         ? episodeWindowLabel
@@ -638,12 +657,8 @@ export async function generateLongRangeEarlyWarning(
     const heatProne = climatologyAvailable && (peakNormalC as number) >= HEATWAVE_THRESHOLD_C;
     const margin = climatologyAvailable ? round1((peakNormalC as number) - HEATWAVE_THRESHOLD_C) : null;
 
-    const seasonalConfidencePct =
-      !climatologyAvailable || margin === null
-        ? 0
-        : heatProne
-        ? clamp(Math.round(45 + Math.min(margin, 6) * 5), 45, 75)
-        : clamp(Math.round(50 + Math.min(-margin, 8) * 3), 45, 78);
+    // Climatology is not a forecast: no confidence percentage can be derived from it.
+    const seasonalConfidencePct: number | null = null;
 
     const heatProneInWindow = withNormals
       .filter((w) => (w.normal.normalMaxTempC as number) >= HEATWAVE_THRESHOLD_C)
@@ -760,8 +775,9 @@ export async function generateLongRangeEarlyWarning(
   // ---------------------------------------------------------------------------
   const contributingModels: UnifiedHeatwaveVerdict['contributingModels'] = [];
 
+  // Weights are the fusion engine's own relative model weights (sum to 100%); nothing is re-weighted here.
   if (fusion && fusion.contributingModels.length > 0 && operationalConfidencePct !== null) {
-    const weightPoolPct = overallBasis === 'CLIMATOLOGICAL' ? 0 : gefsLive ? 65 : 100;
+    const weightPoolPct = overallBasis === 'CLIMATOLOGICAL' ? 0 : 100;
     const totalRawWeight = fusion.contributingModels.reduce((sum, m) => sum + m.weight, 0) || 1;
     for (const m of fusion.contributingModels) {
       const weightPct = Math.round((m.weight / totalRawWeight) * weightPoolPct);
@@ -775,26 +791,24 @@ export async function generateLongRangeEarlyWarning(
       });
     }
   }
-  if (gefsLive && ensembleConfPct !== null) {
-    const gefsWeight = overallBasis === 'CLIMATOLOGICAL' ? 0 : 35;
+  if (gefsLive) {
+    // Ensemble is reported separately (ensembleOutlook); it carries no consensus weight or confidence number.
     contributingModels.push({
       name: 'NOAA GEFS',
-      confidence: ensembleConfPct,
-      weightPct: gefsWeight,
-      contributionScore: Math.round(ensembleConfPct * gefsWeight) / 100,
+      confidence: null,
+      weightPct: 0,
+      contributionScore: 0,
       availability: 'LIVE',
       dataType: 'ENSEMBLE',
     });
   }
 
   if (climatology?.available) {
-    const seasonalSummaryConfidence =
-      nearestHeatProneSeasonalHorizon?.unifiedConfidencePct ?? seasonalHorizons[0]?.unifiedConfidencePct ?? 0;
     contributingModels.push({
       name: 'NASA POWER Climatology',
-      confidence: seasonalSummaryConfidence,
-      weightPct: overallBasis === 'CLIMATOLOGICAL' ? 100 : 0,
-      contributionScore: overallBasis === 'CLIMATOLOGICAL' ? seasonalSummaryConfidence : 0,
+      confidence: null,
+      weightPct: 0,
+      contributionScore: 0,
       availability: climatology.status,
       dataType: 'REANALYSIS',
     });
@@ -803,7 +817,7 @@ export async function generateLongRangeEarlyWarning(
   const methodology =
     overallBasis === 'CLIMATOLOGICAL'
       ? `Long-lead horizon (beyond operational NWP skill): real 20-year monthly climatology from ${climatology?.source ?? 'NASA POWER'} (${climatology?.referencePeriod ?? 'reference period unavailable'}) for the requested grid cell. Operational cores carry no heatwave skill at this lead time and are not used. IMD official feed: NOT AVAILABLE (authorization required) — never substituted.`
-      : `Skill-weighted multi-source fusion across ${fusion?.contributingModels.length ?? 0} independent NWP core(s) (ECMWF IFS 0.55 / NOAA GFS 0.45, Open-Meteo aggregator de-duplicated) blended with the NOAA GEFS ${gefs?.memberCount ?? 0}-member ensemble spread. ERA5 reanalysis and NASA POWER 20-year climatology supply the anomaly baseline. IMD official feed: NOT AVAILABLE (authorization required) — never substituted.`;
+      : `Skill-weighted multi-source fusion across ${fusion?.contributingModels.length ?? 0} independent NWP core(s) (ECMWF IFS 0.55 / NOAA GFS 0.45, Open-Meteo aggregator de-duplicated) with the NOAA GEFS ${gefs?.memberCount ?? 0}-member ensemble reported separately as per-day heat-wave probability. ERA5 reanalysis and NASA POWER 20-year climatology supply the anomaly baseline. IMD official feed: NOT AVAILABLE (authorization required) — never substituted.`;
 
   const primaryGuidance = isHeatwaveComing
     ? overallBasis === 'CLIMATOLOGICAL'
@@ -816,7 +830,7 @@ export async function generateLongRangeEarlyWarning(
     verdict,
     unifiedConfidencePct,
     confidenceGrade:
-      overallBasis === 'CLIMATOLOGICAL' ? 'Moderate' : gradeFromConfidence(unifiedConfidencePct),
+      unifiedConfidencePct === null ? null : overallBasis === 'CLIMATOLOGICAL' ? 'Moderate' : gradeFromConfidence(unifiedConfidencePct),
     nextArrivalWindow,
     expectedDuration,
     threatLevel,
@@ -839,6 +853,7 @@ export async function generateLongRangeEarlyWarning(
     ensembleSpreadDegC: gefs?.spreadDegC ?? null,
     ensembleExceedancePct: gefs?.exceedancePct ?? null,
     ensembleAvailable: gefsLive,
+    ensembleOutlook,
     climatologyAvailable: climatology?.available === true,
     climatologySource: climatology?.source ?? 'NASA POWER Climatology',
     climatologyReferencePeriod: climatology?.referencePeriod ?? 'Unavailable',

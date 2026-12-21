@@ -1,5 +1,5 @@
 import { RawProviderPayload } from '../../types.js';
-import { NoaaGefsRawData, GefsMemberData } from './gefsTypes.js';
+import { NoaaGefsRawData, GefsMemberData, GefsDailyTmax } from './gefsTypes.js';
 import { calculateHaversineDistanceKm } from '../../../normalization/unitConverter.js';
 import { DataAvailabilityStatus } from '../../../normalization/thermaShieldRecord.js';
 import {
@@ -29,7 +29,7 @@ export async function fetchNoaaGefsRaw(
   }
 
   // NOAA GEFS 0.5° 30-member global ensemble
-  const endpoint = `https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${lat}&longitude=${lng}&models=gfs05&hourly=temperature_2m&forecast_days=7&timezone=auto`;
+  const endpoint = `https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${lat}&longitude=${lng}&models=gfs05&hourly=temperature_2m&daily=temperature_2m_max&forecast_days=14&timezone=auto`;
   const cacheKey = `noaaGefs:${lat.toFixed(2)},${lng.toFixed(2)}`;
 
   const gridLat = Math.round(lat * 2) / 2; // 0.5° grid
@@ -151,41 +151,98 @@ export async function fetchNoaaGefsRaw(
           });
         }
 
-        const currentHourIndex = new Date().getHours();
         const hourly = json.hourly || {};
-        const validTime = hourly.time?.[currentHourIndex]
-          ? new Date(hourly.time[currentHourIndex]).toISOString()
-          : new Date().toISOString();
+        const daily = json.daily || {};
+        const utcOffsetSec = typeof json.utc_offset_seconds === 'number' ? json.utc_offset_seconds : null;
+        if (utcOffsetSec === null || !Array.isArray(hourly.time)) {
+          return createUnavailablePayload({
+            provider: 'NOAA GEFS',
+            providerId: 'noaaGefs',
+            sourceUrl: endpoint,
+            model: 'GEFS-30',
+            availability: 'INVALID_RESPONSE',
+            httpStatus: 200,
+            responseTimeMs,
+            dataType: 'NOT_AVAILABLE',
+            sourceRole: 'ENSEMBLE',
+            errorMessage: 'GEFS payload missing utc_offset_seconds or hourly.time',
+            latitude: lat,
+            longitude: lng,
+            sourceLatitude: gridLat,
+            sourceLongitude: gridLng,
+            spatialMethod: 'NEAREST',
+            spatialDistanceKm: distKm,
+            resolution: '0.5 deg (~55km)',
+          });
+        }
 
-        const now = new Date();
-        const utcHour = now.getUTCHours();
-        const cycleHour = Math.floor(utcHour / 6) * 6;
-        const runTime = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), cycleHour, 0, 0)).toISOString();
+        // "Now" in the grid cell's own timezone (the previous code indexed by the SERVER's local hour,
+        // which is UTC on Render and therefore the wrong hour for India).
+        const nowLocalIso = new Date(Date.now() + utcOffsetSec * 1000).toISOString();
+        const nowLocalHourKey = nowLocalIso.slice(0, 13); // YYYY-MM-DDTHH
+        const currentHourIndex = (hourly.time as string[]).findIndex((t) => typeof t === 'string' && t.startsWith(nowLocalHourKey));
+        const todayLocal = nowLocalIso.slice(0, 10);
+        const validTime = currentHourIndex >= 0 ? new Date(Date.parse(hourly.time[currentHourIndex] + 'Z') - utcOffsetSec * 1000).toISOString() : null;
+        // Open-Meteo's ensemble API does not expose the model run time; it is left empty rather than guessed.
+        const runTime = '';
 
-        // Extract actual members
+        // Daily maximum temperature per member (real ensemble members, not a threshold on one hour)
+        const tmaxKeys = Object.keys(daily).filter((k) => k === 'temperature_2m_max' || k.startsWith('temperature_2m_max_member'));
+        const dailyDates: string[] = Array.isArray(daily.time) ? daily.time : [];
+        const dailyTmax: GefsDailyTmax[] = [];
+        dailyDates.forEach((date, di) => {
+          const vals: number[] = [];
+          for (const k of tmaxKeys) {
+            const v = daily[k]?.[di];
+            if (typeof v === 'number' && Number.isFinite(v)) vals.push(Math.round(v * 10) / 10);
+          }
+          if (vals.length < 5) return; // too few members for a meaningful distribution
+          vals.sort((a, b) => a - b);
+          const n = vals.length;
+          const mean = vals.reduce((a, b) => a + b, 0) / n;
+          const sd = n > 1 ? Math.sqrt(vals.reduce((acc, t) => acc + (t - mean) ** 2, 0) / (n - 1)) : null;
+          const q = (f: number) => vals[Math.min(n - 1, Math.floor(n * f))];
+          dailyTmax.push({
+            date,
+            leadDays: Math.round((Date.parse(date) - Date.parse(todayLocal)) / 86_400_000),
+            memberCount: n,
+            memberTmaxC: vals,
+            meanC: Math.round(mean * 10) / 10,
+            spreadC: sd === null ? null : Math.round(sd * 10) / 10,
+            p10C: q(0.1),
+            p50C: q(0.5),
+            p90C: q(0.9),
+            minC: vals[0],
+            maxC: vals[n - 1],
+          });
+        });
+
+        // Extract members at the current local hour (near-term consensus temperature only)
         const memberKeys = Object.keys(hourly).filter((k) => k.startsWith('temperature_2m_member'));
         const members: GefsMemberData[] = [];
         const memberTemps: number[] = [];
 
-        memberKeys.forEach((key) => {
-          const val = hourly[key]?.[currentHourIndex];
-          if (typeof val === 'number' && !isNaN(val) && isFinite(val)) {
-            const rounded = Math.round(val * 10) / 10;
-            memberTemps.push(rounded);
-            members.push({
-              memberId: key.replace('temperature_2m_', ''),
-              runTime,
-              validTime,
-              variable: 'temperature_2m',
-              value: rounded,
-              source: 'NOAA GEFS',
-              model: 'GEFS-0.5',
-            });
-          }
-        });
+        if (currentHourIndex >= 0 && validTime) {
+          memberKeys.forEach((key) => {
+            const val = hourly[key]?.[currentHourIndex];
+            if (typeof val === 'number' && !isNaN(val) && isFinite(val)) {
+              const rounded = Math.round(val * 10) / 10;
+              memberTemps.push(rounded);
+              members.push({
+                memberId: key.replace('temperature_2m_', ''),
+                runTime,
+                validTime,
+                variable: 'temperature_2m',
+                value: rounded,
+                source: 'NOAA GEFS',
+                model: 'GEFS-0.5',
+              });
+            }
+          });
+        }
 
         // Fail-safe validation: GEFS must return members to be LIVE
-        if (members.length === 0) {
+        if (members.length === 0 && dailyTmax.length === 0) {
           return createUnavailablePayload({
             provider: 'NOAA GEFS',
             providerId: 'noaaGefs',
@@ -207,33 +264,28 @@ export async function fetchNoaaGefsRaw(
           });
         }
 
-        // Mathematical ensemble metrics derived strictly from actual members
+        // Ensemble metrics derived strictly from actual members at the current local hour (null if none)
         memberTemps.sort((a, b) => a - b);
         const n = memberTemps.length;
-        const minTemp = memberTemps[0];
-        const maxTemp = memberTemps[n - 1];
-        const meanTemp = Math.round((memberTemps.reduce((a, b) => a + b, 0) / n) * 10) / 10;
-
-        // Real ensemble spread (sample standard deviation across members)
-        const variance = memberTemps.reduce((acc, t) => acc + Math.pow(t - meanTemp, 2), 0) / (n - 1 || 1);
-        const ensembleSpread = Math.round(Math.sqrt(variance) * 10) / 10;
-
-        // Quantiles
-        const p10 = memberTemps[Math.floor(n * 0.1)] ?? minTemp;
-        const p50 = memberTemps[Math.floor(n * 0.5)] ?? meanTemp;
-        const p90 = memberTemps[Math.floor(n * 0.9)] ?? maxTemp;
-
-        // Heatwave exceedance: percentage of members with T >= 40.0°C
-        const exceedanceCount = memberTemps.filter((t) => t >= 40.0).length;
-        const exceedancePct = Math.round((exceedanceCount / n) * 100);
+        const meanTemp = n ? Math.round((memberTemps.reduce((a, b) => a + b, 0) / n) * 10) / 10 : null;
+        const ensembleSpread =
+          n > 1 && meanTemp !== null
+            ? Math.round(Math.sqrt(memberTemps.reduce((acc, t) => acc + Math.pow(t - meanTemp, 2), 0) / (n - 1)) * 10) / 10
+            : null;
+        const pick = (f: number) => (n ? memberTemps[Math.min(n - 1, Math.floor(n * f))] : null);
+        const minTemp = n ? memberTemps[0] : null;
+        const maxTemp = n ? memberTemps[n - 1] : null;
+        const p10 = pick(0.1);
+        const p50 = pick(0.5);
+        const p90 = pick(0.9);
 
         const rawData: NoaaGefsRawData = {
           model: 'GEFS-Global-Ensemble',
-          ensembleMemberCount: n,
+          ensembleMemberCount: n || (dailyTmax[0]?.memberCount ?? 0),
           run: runTime,
           issuedAt: runTime,
-          validTime,
-          leadHours: currentHourIndex,
+          validTime: validTime as string,
+          leadHours: 0,
           latitude: gridLat,
           longitude: gridLng,
           ensembleMeanTempC: meanTemp,
@@ -243,7 +295,8 @@ export async function fetchNoaaGefsRaw(
           ensembleP90TempC: p90,
           ensembleMaxTempC: maxTemp,
           ensembleMinTempC: minTemp,
-          heatwaveExceedanceProbabilityPct: exceedancePct,
+          heatwaveExceedanceProbabilityPct: null,
+          dailyTmax,
           relativeHumidityMeanPct: null,
           windSpeedMeanMs: null,
           members,
@@ -257,8 +310,8 @@ export async function fetchNoaaGefsRaw(
           model: 'GEFS-30',
           run: runTime,
           issuedAt: runTime,
-          validTime,
-          forecastLeadHours: currentHourIndex,
+          validTime: validTime as string,
+          forecastLeadHours: 0,
           resolution: '0.5 deg (~55km)',
           latitude: lat,
           longitude: lng,

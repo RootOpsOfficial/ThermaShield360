@@ -550,17 +550,26 @@ app.get('/api/citizen/heat-impact', async (req: Request, res: Response) => {
     const outdoorExposure = req.query.outdoorExposure !== undefined
       ? req.query.outdoorExposure === 'true'
       : undefined;
-    const exposureDuration = (req.query.exposureDuration as string) || (outdoorExposure ? '1-2 hours' : '< 30 mins');
-    const ageGroup = (req.query.ageGroup as string) || 'Adult (18-64)';
+    const exposureDuration = (req.query.exposureDuration as string) || undefined;
+    const ageGroup = (req.query.ageGroup as string) || undefined;
     const hasHealthCondition = req.query.hasHealthCondition === 'true';
     const isOutdoorWorker = req.query.isOutdoorWorker === 'true';
 
-    // Query real nearby protection places via Google Places API (New)
-    const realPlaces = await fetchNearbyProtectionPlaces(lat, lng, 3000);
+    // Query real nearby protection places via Google Places API (New). A failed lookup leaves the counts
+    // undefined (unknown) rather than 0, so no "no cooling centres" claim is made from a failed request.
+    const realPlaces = await fetchNearbyProtectionPlaces(lat, lng, 3000).catch(() => null);
 
-    const nearbyCooling = realPlaces.filter((p) => p.category === 'COOLING_CENTER').length;
-    const nearbyWater = realPlaces.filter((p) => p.category === 'WATER_POINT').length;
-    const nearbyShade = realPlaces.filter((p) => p.category === 'SHADE_CANOPY').length;
+    const nearbyCooling = realPlaces ? realPlaces.filter((p) => p.category === 'COOLING_CENTER').length : undefined;
+    const nearbyWater = realPlaces ? realPlaces.filter((p) => p.category === 'WATER_POINT').length : undefined;
+    const nearbyShade = realPlaces ? realPlaces.filter((p) => p.category === 'SHADE_CANOPY').length : undefined;
+
+    // Peak heat hour from today's real remaining hourly WBGT series
+    const localHourNow = locationLocalHour(weather.current.utcOffsetSeconds);
+    const remainingToday = (weather.hourly || []).filter((h) => h.hour >= localHourNow && h.hour >= 6 && h.hour <= 20);
+    const peakHour = remainingToday.length ? remainingToday.reduce((m, h) => (h.wbgt > m.wbgt ? h : m), remainingToday[0]) : null;
+    const peakRiskPeriod = peakHour
+      ? `${((peakHour.hour + 11) % 12) + 1}:00 ${peakHour.hour < 12 ? 'AM' : 'PM'} (highest calculated WBGT ${peakHour.wbgt.toFixed(1)}°C)`
+      : null;
 
     // Optional destination comparison
     let destinationContext: any = undefined;
@@ -574,9 +583,9 @@ app.get('/api/citizen/heat-impact', async (req: Request, res: Response) => {
       if (!isNaN(destLat) && !isNaN(destLng)) {
         const destWeather = await fetchWeatherData(destLat, destLng);
         const { ward: destWard } = await resolveLocationOrWard(req, destLat, destLng);
-        const destPlaces = await fetchNearbyProtectionPlaces(destLat, destLng, 3000);
-        const destCooling = destPlaces.filter((p) => p.category === 'COOLING_CENTER').length;
-        const destWater = destPlaces.filter((p) => p.category === 'WATER_POINT').length;
+        const destPlaces = await fetchNearbyProtectionPlaces(destLat, destLng, 3000).catch(() => null);
+        const destCooling = destPlaces ? destPlaces.filter((p) => p.category === 'COOLING_CENTER').length : undefined;
+        const destWater = destPlaces ? destPlaces.filter((p) => p.category === 'WATER_POINT').length : undefined;
 
         destinationContext = {
           name: destName,
@@ -607,6 +616,7 @@ app.get('/api/citizen/heat-impact', async (req: Request, res: Response) => {
       nearbyCoolingCount: nearbyCooling,
       nearbyWaterCount: nearbyWater,
       nearbyShadeCount: nearbyShade,
+      peakRiskPeriod,
       destinationContext,
     });
 

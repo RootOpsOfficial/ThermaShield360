@@ -155,8 +155,9 @@ export interface ModelConfidenceData {
 export interface UnifiedHeatwaveVerdict {
   isHeatwaveComing: boolean;
   verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING';
-  unifiedConfidencePct: number; // The ONE combined number from all resources
-  confidenceGrade: 'Very High' | 'High' | 'Moderate' | 'Low';
+  /** Inter-model agreement (%) when real; null = no validated confidence (never 0) */
+  unifiedConfidencePct: number | null;
+  confidenceGrade: 'Very High' | 'High' | 'Moderate' | 'Low' | null;
   nextArrivalWindow: string;
   expectedDuration: string;
   threatLevel: 'Extreme' | 'High' | 'Moderate' | 'Low';
@@ -165,7 +166,7 @@ export interface UnifiedHeatwaveVerdict {
   confidenceBasis: string;
   contributingModels: {
     name: string;
-    confidence: number;
+    confidence: number | null;
     weightPct: number;
     contributionScore: number;
     availability?: string;
@@ -196,8 +197,8 @@ export interface EarlyWarningHorizon {
   heatwaveStatus: HeatwavePredictionStatus;
   verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING';
   statusHeadline: string;
-  unifiedConfidencePct: number; // The ONE combined number for this horizon
-  consensusConfidencePct: number;
+  unifiedConfidencePct: number | null;
+  consensusConfidencePct: number | null;
   expectedOnsetDates: string;
   expectedDuration: string;
   severityLevel: 'Extreme' | 'High' | 'Moderate' | 'Low';
@@ -218,6 +219,20 @@ export interface EarlyWarningHorizon {
   disclaimer?: string;
 }
 
+export interface EnsembleOutlookDay {
+  date: string;
+  leadDays: number;
+  memberCount: number;
+  meanTmaxC: number;
+  spreadC: number | null;
+  p10TmaxC: number;
+  p90TmaxC: number;
+  /** Share of ensemble members meeting IMD numeric heat-wave criteria; null if no climate normal */
+  heatwaveProbabilityPct: number | null;
+  severeHeatwaveProbabilityPct: number | null;
+  basis: string;
+}
+
 export interface LongRangeDataBasis {
   /** Real operational forecast source actually used for the near-term horizon */
   operationalForecastSource: string;
@@ -232,6 +247,8 @@ export interface LongRangeDataBasis {
   /** Real GEFS member exceedance probability for the heatwave threshold (%) */
   ensembleExceedancePct: number | null;
   ensembleAvailable: boolean;
+  /** GFS 0.5° ensemble daily-Tmax outlook (up to 14 days); empty when unavailable */
+  ensembleOutlook?: EnsembleOutlookDay[];
   climatologyAvailable: boolean;
   climatologySource: string;
   climatologyReferencePeriod: string;

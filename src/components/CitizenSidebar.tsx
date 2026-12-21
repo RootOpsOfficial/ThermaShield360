@@ -48,7 +48,7 @@ export const CitizenSidebar: React.FC = () => {
       id: 'future',
       label: 'Early Warning & Heatwave Forecast',
       icon: CalendarRange,
-      badge: heatwaveConfidencePct !== undefined ? `${heatwaveConfidencePct}%` : undefined,
+      badge: typeof heatwaveConfidencePct === "number" ? `${heatwaveConfidencePct}%` : undefined,
     },
     { id: 'thermal', label: 'Thermal Stress', icon: ThermometerSun },
     { id: 'map', label: 'Heat Risk Map', icon: Map },

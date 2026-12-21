@@ -35,6 +35,8 @@ export interface PersonalHeatImpactInput {
   nearbyCoolingCount?: number;
   nearbyWaterCount?: number;
   nearbyShadeCount?: number;
+  /** Real peak-heat hour for the location (from the hourly WBGT series); null/undefined = not available */
+  peakRiskPeriod?: string | null;
   // Destination comparison
   destinationContext?: {
     name: string;
@@ -127,7 +129,8 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
   // 2. Personal Context
   const activityStr = (input.activityType || 'General Outdoor Activity') as string;
   const isOutdoor = input.outdoorExposure !== undefined ? input.outdoorExposure : isActivityOutdoors(activityStr);
-  const duration = input.exposureDuration || (isOutdoor ? '1-2 hours' : '< 30 mins');
+  // Duration is only what the user stated; it is never assumed.
+  const duration = input.exposureDuration || 'Not specified';
   const isSenior = (input.ageGroup || '').toLowerCase().includes('senior') || (input.ageGroup || '').includes('65');
   const isChild = (input.ageGroup || '').toLowerCase().includes('child') || (input.ageGroup || '').includes('12');
   const hasHealthCondition = Boolean(input.hasHealthCondition);
@@ -135,6 +138,8 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
   // 3. Environmental & Location Factors
   const shadePct = input.ward?.treeCanopyPct !== undefined ? input.ward.treeCanopyPct : null;
   const builtDensity = input.ward?.builtDensityPct !== undefined ? input.ward.builtDensityPct : null;
+  // undefined = nearby-place lookup unavailable (unknown, NOT zero)
+  const coolingKnown = input.nearbyCoolingCount !== undefined;
   const coolingCount = input.nearbyCoolingCount ?? 0;
   const waterCount = input.nearbyWaterCount ?? 0;
   const shadeCount = input.nearbyShadeCount ?? 0;
@@ -149,42 +154,16 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
     intensity = 'Moderate';
   }
 
-  // Adjust risk level based on Personal + Location context (never relying on temperature alone!)
-  let riskScoreNum = 20; // baseline
-  if (baseThermalCategory === 'Extreme') riskScoreNum = 80;
-  else if (baseThermalCategory === 'High') riskScoreNum = 60;
-  else if (baseThermalCategory === 'Moderate') riskScoreNum = 40;
-
-  // Location modifiers
-  if (builtDensity && builtDensity > 70) riskScoreNum += 6; // high asphalt trapping heat
-  if (shadePct && shadePct < 20) riskScoreNum += 6; // low tree canopy
-  if (coolingCount === 0 && waterCount === 0 && isOutdoor) riskScoreNum += 8; // protection deficit
-  if (coolingCount >= 2 || waterCount >= 2) riskScoreNum -= 6; // protective buffering
-
-  // Personal modifiers
-  if (isOutdoor) {
-    if (duration === '3+ hours') riskScoreNum += 10;
-    else if (duration === '1-2 hours') riskScoreNum += 5;
-  } else {
-    riskScoreNum -= 14; // indoor buffer
-  }
-
-  if (isSenior || isChild) riskScoreNum += 8;
-  if (hasHealthCondition) riskScoreNum += 8;
-
-  riskScoreNum = Math.min(100, Math.max(5, riskScoreNum));
-
-  let finalRiskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical' = 'Low';
-  if (riskScoreNum >= 82) finalRiskLevel = 'Critical';
-  else if (riskScoreNum >= 68) finalRiskLevel = 'Extreme';
-  else if (riskScoreNum >= 50) finalRiskLevel = 'High';
-  else if (riskScoreNum >= 32) finalRiskLevel = 'Moderate';
+  // Risk level = the shared WBGT/UTCI category. Personal and location factors are reported as reasons and
+  // advice only: no validated coefficients exist for numeric personal adjustments, so none are applied
+  // (the previous additive +6/+8/-14 point modifiers were arbitrary and have been removed).
+  const finalRiskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' = baseThermalCategory;
 
   // 5. Plain Language "What this means for YOU"
   let headline = 'NORMAL THERMAL CONDITIONS';
   let meaningForUser = 'Current environmental conditions are within comfortable limits for normal daily activities.';
 
-  if (finalRiskLevel === 'Critical' || finalRiskLevel === 'Extreme') {
+  if (finalRiskLevel === 'Extreme') {
     headline = 'DANGEROUS HEAT STRESS';
     meaningForUser = isOutdoor
       ? `Because of the intense combination of ambient warmth (${temp}°C), radiant solar load (${solar} W/m²), and high humidity (${rh}%), prolonged outdoor activity may cause rapid fatigue, dehydration, and elevated heat strain.`
@@ -213,7 +192,10 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
   if (input.windSpeedKmH < 6) riskReasons.push(`Low wind speed (${input.windSpeedKmH} km/h) providing minimal convective cooling`);
   if (shadePct !== null && shadePct < 25) riskReasons.push(`Low ward tree canopy (${shadePct}%) offering limited natural shade`);
   if (builtDensity !== null && builtDensity > 70) riskReasons.push(`High built-up density (${builtDensity}%) increasing radiant surface backscatter`);
-  if (coolingCount === 0 && isOutdoor) riskReasons.push('Absence of immediate air-conditioned cooling centres within 500m');
+  if (coolingKnown && coolingCount === 0 && isOutdoor) riskReasons.push('No mapped cooling centres found nearby (Google Places)');
+  if (isOutdoor && (duration === '3+ hours' || duration === '1-2 hours')) riskReasons.push(`Stated outdoor exposure duration: ${duration}`);
+  if (isSenior || isChild) riskReasons.push('Age group is more sensitive to heat; this is not applied as a numeric adjustment');
+  if (hasHealthCondition) riskReasons.push('A pre-existing health condition was reported; this is not applied as a numeric adjustment');
 
   const actLower = activityStr.toLowerCase();
 
@@ -223,14 +205,14 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
     effects.push('Elevated risk of heat cramps and heat exhaustion without frequent shade breaks');
     warnings.push('Continuous metabolic heat generation under direct sun significantly elevates core body temperature.');
     warnings.push('Early warning signs include dizziness, muscle spasms, profuse sweating, and headache.');
-    recommendations.push('Take mandatory 15-minute rest breaks in deep shade for every 45 minutes of heavy work.');
-    recommendations.push('Drink 300–400 ml of water or electrolyte solution every 30 minutes, even without thirst.');
-    recommendations.push('Shift heaviest manual tasks to cooler early morning hours before 11:00 AM.');
+    recommendations.push('Take regular rest breaks in shade or a cool area, more often as heat stress rises.');
+    recommendations.push('Drink water frequently in small amounts (NIOSH guidance: about one cup every 15–20 minutes during hot work), even without thirst.');
+    recommendations.push('Shift the heaviest manual tasks to the cooler hours of the day.');
   } else if (actLower.includes('vendor') || actLower.includes('market') || actLower.includes('shop')) {
     effects.push('Radiant heat accumulation from heated asphalt and metal stalls elevating local thermal strain');
     effects.push('Steadily increasing dehydration throughout afternoon trading hours');
     effects.push('Physical lethargy and reduced concentration from prolonged standing');
-    warnings.push('Bitumen road surfaces can become 10°C to 15°C hotter than ambient air in the afternoon.');
+    warnings.push('Paved surfaces and metal stalls radiate additional heat in direct sun.');
     recommendations.push('Erect reflective fabric awnings or wet shade mats over stall counters.');
     recommendations.push('Keep a shaded, insulated drinking water container and sip continuously.');
     recommendations.push('Take rotational cooling breaks at nearby civic centres or air-conditioned shops.');
@@ -248,7 +230,7 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
     effects.push('Subtle dehydration from air-conditioning drying skin without noticeable sweat');
     warnings.push('Sharp thermal contrast when stepping from AC indoors to high-heat outdoor environments.');
     recommendations.push('Drink water regularly throughout office hours even without feeling thirsty.');
-    recommendations.push('Reschedule non-essential outdoor meetings and walking errands away from 12:00 PM – 4:00 PM.');
+    recommendations.push('Reschedule non-essential outdoor errands away from the hottest hours of the day.');
     recommendations.push('Use shaded park walkways or covered arcades for lunchtime transit.');
   } else if (actLower.includes('student') || actLower.includes('college')) {
     effects.push('Thermal fatigue reducing classroom focus and study concentration');
@@ -263,7 +245,7 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
     effects.push('Noticeable thermal discomfort and accelerated fluid loss through perspiration');
     effects.push('Elevated fatigue and increased pulse rate when walking under unshaded sun');
     effects.push('Higher heat strain during extended journeys on paved arterial roads');
-    warnings.push('Direct sunlight exposure can elevate core body temperature within 20–30 minutes.');
+    warnings.push('Direct sunlight and strenuous activity raise heat strain; take breaks in shade.');
     recommendations.push('Select canopy-covered green routes and tree-lined pedestrian avenues.');
     recommendations.push('Carry a water bottle and refill at municipal chilled drinking kiosks.');
     recommendations.push('Carry an umbrella or wear a wide-brim hat to shield against radiant solar load.');
@@ -272,7 +254,7 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
   // Vulnerability recommendations
   if (isSenior || hasHealthCondition) {
     warnings.push('Pre-existing cardiovascular or age-related factors reduce physiological heat dissipation capacity.');
-    recommendations.push('Stay in well-ventilated or air-conditioned environments during the 12:00 PM – 4:00 PM window.');
+    recommendations.push('Stay in well-ventilated or cool environments during the hottest hours of the day.');
   }
 
   // 7. Protection Factors
@@ -281,37 +263,38 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
   if (waterCount > 0) protectionFactors.push(`${waterCount} Municipal chilled drinking water kiosk(s) nearby`);
   if (shadeCount > 0) protectionFactors.push(`${shadeCount} Shaded public green space(s) / parks accessible`);
   if (shadePct !== null && shadePct >= 30) protectionFactors.push(`Good natural tree canopy coverage (${shadePct}%) in this ward`);
-  if (protectionFactors.length === 0) protectionFactors.push('Limited civic cooling infrastructure in immediate 500m zone');
+  if (protectionFactors.length === 0) protectionFactors.push(coolingKnown ? 'No mapped cooling, water or shade points found nearby' : 'Nearby protection points could not be retrieved');
 
   // 8. Destination Comparison (if provided)
   let destinationComparison: PersonalHeatImpact['destinationComparison'];
   if (input.destinationContext) {
     const dest = input.destinationContext;
-    const destWbgt = dest.wbgt ?? calculateWBGT(dest.temp, dest.humidity, dest.solarRadiation, (dest.windSpeedKmH || 8) / 3.6);
-    const destUtci = dest.utci ?? calculateUTCI(dest.temp, dest.humidity, (dest.windSpeedKmH || 8) / 3.6, dest.solarRadiation);
+    const destWbgt = dest.wbgt ?? calculateWBGT(dest.temp, dest.humidity, dest.solarRadiation, dest.windSpeedKmH / 3.6);
+    const destUtci = dest.utci ?? calculateUTCI(dest.temp, dest.humidity, dest.windSpeedKmH / 3.6, dest.solarRadiation);
     const destRisk = categorizeThermalStress(destWbgt, destUtci, dest.temp);
 
-    const isHigher = destWbgt > wbgt + 0.8 || dest.temp > temp + 1.5;
+    const rank = { Low: 0, Moderate: 1, High: 2, Extreme: 3, Critical: 4 } as const;
+    const isHigher = rank[destRisk] > rank[baseThermalCategory];
     const destFactors: string[] = [];
     if (dest.temp > temp + 0.8) destFactors.push(`Higher ambient temperature (+${(dest.temp - temp).toFixed(1)}°C)`);
     if (dest.humidity > rh + 5) destFactors.push(`Higher relative humidity (+${dest.humidity - rh}%)`);
     if (dest.solarRadiation > solar + 50) destFactors.push(`Greater direct solar exposure`);
     if (dest.windSpeedKmH < input.windSpeedKmH - 3) destFactors.push(`Lower wind ventilation`);
-    if ((dest.nearbyCoolingCount ?? 0) < coolingCount) destFactors.push(`Fewer nearby cooling sanctuaries`);
+    if (dest.nearbyCoolingCount !== undefined && coolingKnown && dest.nearbyCoolingCount < coolingCount) destFactors.push(`Fewer nearby cooling sanctuaries`);
 
     destinationComparison = {
       destinationName: dest.name,
       destinationRiskLevel: destRisk,
       isHigherRisk: isHigher,
       differenceSummary: isHigher
-        ? `Your destination (${dest.name}) is forecasted to have HIGHER thermal stress during your travel window.`
-        : `Your destination (${dest.name}) has similar or lower thermal stress compared to your current location.`,
-      factors: destFactors.length > 0 ? destFactors : ['Comparable microclimate conditions between both locations'],
+        ? `Current calculated heat-stress category at ${dest.name} (${destRisk}) is higher than at your location (${baseThermalCategory}).`
+        : `Current calculated heat-stress category at ${dest.name} (${destRisk}) is not higher than at your location (${baseThermalCategory}).`,
+      factors: destFactors.length > 0 ? destFactors : ['No notable difference in current conditions between both locations'],
       recommendations: isHigher
         ? [
             'Carry extra drinking water before departing',
             'Plan a 10-minute cooling break immediately upon arrival',
-            'Prefer canopied or transit routes that avoid open asphalt avenues',
+            'Prefer shaded or transit options where available',
           ]
         : ['Maintain routine hydration throughout your trip'],
     };
@@ -333,7 +316,7 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
       windSpeed: Number(input.windSpeedKmH.toFixed(1)),
       solarRadiation: Math.round(solar),
       shadeAvailability: shadePct,
-      coolingAvailability: coolingCount,
+      coolingAvailability: coolingKnown ? coolingCount : null,
     },
     activity: {
       type: activityStr,
@@ -344,7 +327,7 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
     effects,
     warnings,
     recommendations,
-    peakRiskPeriod: '12:00 PM – 04:30 PM',
+    peakRiskPeriod: input.peakRiskPeriod ?? 'Not available',
     protectionFactors,
     riskReasons,
     destinationComparison,
