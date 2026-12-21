@@ -82,6 +82,7 @@ import {
 import { checkAllProvidersHealth } from './src/services/data/providerHealthService.js';
 import { ingestAndAuditAllSources } from './src/services/validation/provenanceLedger.js';
 import { generateMultiHorizonLadder } from './src/services/earlyWarning/multiHorizonLadder.js';
+import { checkServerEnv } from './src/server/envCheck.js';
 import { fuseMultiSourceRecords } from './src/services/fusion/multiSourceFusionEngine.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2421,7 +2422,7 @@ app.get('/api/db/status', async (_req: Request, res: Response) => {
     const health = await checkSupabaseHealth();
     res.json({
       provider: 'Supabase PostgreSQL + PostGIS',
-      url: process.env.SUPABASE_URL || 'configured',
+      configured: Boolean(process.env.SUPABASE_URL),
       authProviders: ['email', 'google'],
       ...health,
     });
@@ -3001,6 +3002,10 @@ async function startServer() {
     console.error('[ThermaShield] Unhandled route error:', err?.message || err);
     return res.status(500).json({ error: 'Internal server error' });
   });
+
+  const envReport = checkServerEnv();
+  if (!envReport.ok) console.warn(`[ThermaShield] Missing required env vars (features degrade to NOT AVAILABLE): ${envReport.missingRequired.join(', ')}`);
+  for (const w of envReport.warnings) console.warn(`[ThermaShield] ENV WARNING: ${w}`);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`ThermaShield 360 Server running at http://0.0.0.0:${PORT}`);
