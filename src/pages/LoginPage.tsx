@@ -391,7 +391,7 @@ export const LoginPage: React.FC = () => {
               Authoritative Heat Intelligence for Every Citizen & Critical Agency
             </h1>
             <p className="text-sm sm:text-base text-slate-200/90 font-normal leading-relaxed max-w-2xl drop-shadow-xs">
-              Protecting citizens, outdoor workforces, clinical emergency grids, and municipal administrations against extreme heat anomalies through live biometeorological sensors, automated escalation playbooks, and Supabase cloud persistence.
+              Protecting citizens, outdoor workforces, clinical emergency grids, and municipal administrations against extreme heat anomalies through validated meteorological data, transparent thermal stress indices, and Supabase cloud persistence.
             </p>
           </div>
 
@@ -416,7 +416,7 @@ export const LoginPage: React.FC = () => {
               <div>
                 <h4 className="text-xs font-extrabold text-white">Healthcare Grid</h4>
                 <p className="text-[11px] text-slate-300 font-medium leading-snug">
-                  Hospital emergency surge models, cooling bath & cold saline reserves.
+                  Heat-illness readiness tracking, facility profiles, and cooling/saline preparedness.
                 </p>
               </div>
             </div>
@@ -448,10 +448,17 @@ export const LoginPage: React.FC = () => {
 
           {/* Trust Banner */}
           <div className="pt-2 flex flex-wrap items-center gap-3 text-xs text-slate-400 font-medium">
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <CheckCircle2 className="w-4 h-4" />
-              Supabase Auth & Database Connected
-            </span>
+            {isSupabaseConfigured ? (
+              <span className="flex items-center gap-1.5 text-emerald-400">
+                <CheckCircle2 className="w-4 h-4" />
+                Supabase Auth Configured
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5 text-amber-300">
+                <AlertCircle className="w-4 h-4" />
+                Supabase Auth Not Configured
+              </span>
+            )}
             <span>•</span>
             <span>Row-Level Security (RLS)</span>
             <span>•</span>
@@ -534,8 +541,8 @@ export const LoginPage: React.FC = () => {
               </div>
             )}
 
-            {/* Error Banner */}
-            {activeError && (
+            {/* Error Banner (suppress duplicate missing-config text when amber banner already shown) */}
+            {activeError && (isSupabaseConfigured || !activeError.toLowerCase().includes('not configured')) && (
               <div className="mb-4 p-3 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold flex items-start gap-2.5 animate-in fade-in duration-150">
                 <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                 <div className="flex-1">{activeError}</div>
