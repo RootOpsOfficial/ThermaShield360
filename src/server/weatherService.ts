@@ -64,7 +64,25 @@ interface CacheEntry {
 }
 
 const cache: Map<string, CacheEntry> = new Map();
+const MAX_CACHE_ENTRIES = 500;
 const inFlight = new Map<string, Promise<WeatherResult>>();
+
+function cacheGet(key: string): CacheEntry | undefined {
+  const entry = cache.get(key);
+  if (!entry) return undefined;
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry;
+}
+
+function cacheSet(key: string, entry: CacheEntry): void {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, entry);
+  if (cache.size > MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+}
 
 function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -117,11 +135,12 @@ interface HourPoint {
   temp: number;
   rh: number;
   windKmh: number;
-  dni: number;
+  /** Global Horizontal Irradiance (shortwave_radiation, W/m²); falls back to DNI only if absent in legacy fixtures. */
+  ghi: number;
   apparent: number | null;
   uv: number | null;
   wbgt: number;
-  utci: number;
+  utci: number | null;
 }
 
 /** Parse + validate an Open-Meteo response. Throws DataUnavailableError(INVALID_RESPONSE). */
@@ -130,7 +149,7 @@ function parseOpenMeteo(data: any): {
   elevation: number | null;
   observedAtMs: number;
   todayIso: string;
-  currentHourPoint: { temp: number; rh: number; windKmh: number; dni: number; apparent: number | null };
+  currentHourPoint: { temp: number; rh: number; windKmh: number; ghi: number; apparent: number | null };
   currentRaw: { pressure: number | null; windDir: number | null; code: number | null };
   hours: HourPoint[];
   dailyRaw: Map<string, { tMax: number | null; tMin: number | null; feelsMax: number | null }>;
@@ -150,11 +169,13 @@ function parseOpenMeteo(data: any): {
   const cTemp = num(c.temperature_2m);
   const cRh = num(c.relative_humidity_2m);
   const cWind = num(c.wind_speed_10m);
-  const cDni = num(c.direct_normal_irradiance);
-  if (cTemp === null || cRh === null || cWind === null || cDni === null) {
+  // Prefer Global Horizontal Irradiance (shortwave_radiation) for horizontal surface heat-balance;
+  // accept direct_normal_irradiance only if shortwave_radiation is absent.
+  const cGhi = num(c.shortwave_radiation) ?? num(c.direct_normal_irradiance);
+  if (cTemp === null || cRh === null || cWind === null || cGhi === null) {
     throw bad('current block lacks temperature, humidity, wind or irradiance');
   }
-  if (!validPlausible(cTemp, cRh, cWind, cDni)) throw bad('current values outside plausible range');
+  if (!validPlausible(cTemp, cRh, cWind, cGhi)) throw bad('current values outside plausible range');
 
   // Open-Meteo returns local wall-clock time (timezone=auto) plus utc_offset_seconds.
   const observedAtMs = Date.parse(`${c.time}:00Z`) - utcOffsetSeconds * 1000;
@@ -166,20 +187,22 @@ function parseOpenMeteo(data: any): {
     const t = num(h.temperature_2m?.[i]);
     const r = num(h.relative_humidity_2m?.[i]);
     const w = num(h.wind_speed_10m?.[i]);
-    const s = num(h.direct_normal_irradiance?.[i]);
+    const s = num(h.shortwave_radiation?.[i]) ?? num(h.direct_normal_irradiance?.[i]);
     if (t === null || r === null || w === null || s === null) continue; // never substitute missing inputs
     if (!validPlausible(t, r, w, s)) continue;
     const timeStr: string = h.time[i];
-    const wbgt = calculateWBGT(t, r, s, w / 3.6);
-    const utci = calculateUTCI(t, r, w / 3.6, s);
-    if (wbgt === null || utci === null) continue;
+    const windMs = w / 3.6;
+    const wbgt = calculateWBGT(t, r, s, windMs); // converts 10m -> 2m internally
+    const utci = calculateUTCI(t, r, windMs, s); // keeps 10m wind; null if OOB (e.g. wvp > 5 kPa)
+    // Retain extreme-heat hours even if UTCI is OOB (wvp > 5 kPa) as long as WBGT is valid
+    if (wbgt === null) continue;
     hours.push({
       dateIso: timeStr.slice(0, 10),
       hour: parseInt(timeStr.slice(11, 13), 10),
       temp: t,
       rh: r,
       windKmh: w,
-      dni: s,
+      ghi: s,
       apparent: num(h.apparent_temperature?.[i]),
       uv: num(h.uv_index?.[i]),
       wbgt,
@@ -202,7 +225,7 @@ function parseOpenMeteo(data: any): {
     elevation: num(data.elevation),
     observedAtMs,
     todayIso,
-    currentHourPoint: { temp: cTemp, rh: cRh, windKmh: cWind, dni: cDni, apparent: num(c.apparent_temperature) },
+    currentHourPoint: { temp: cTemp, rh: cRh, windKmh: cWind, ghi: cGhi, apparent: num(c.apparent_temperature) },
     currentRaw: { pressure: num(c.surface_pressure), windDir: num(c.wind_direction_10m), code: num(c.weather_code) },
     hours,
     dailyRaw,
@@ -255,7 +278,7 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
   const temp = fusedTemp ?? cp.temp;
   const rh = fusedRh ?? cp.rh;
   const windKmh = fusedWindMs !== null ? round1(fusedWindMs * 3.6) : cp.windKmh;
-  const solar = fusedSolar ?? cp.dni;
+  const solar = fusedSolar ?? cp.ghi;
   const pressure = fusedPressure ?? p.currentRaw.pressure;
 
   const contributing = (fused?.contributingModels ?? []).map((m) => m.model || m.source).filter(Boolean);
@@ -276,7 +299,7 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
   const code = p.currentRaw.code;
   const current: WeatherCurrent = {
     temp: round1(temp),
-    feelsLike: round1(hi),
+    feelsLike: hi !== null ? round1(hi) : round1(temp),
     humidity: Math.round(rh),
     windSpeed: round1(windKmh),
     windDirection: p.currentRaw.windDir,
@@ -304,7 +327,7 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
     feelsLike: round1(x.apparent ?? calculateHeatIndex(x.temp, x.rh)),
     humidity: Math.round(x.rh),
     windSpeed: round1(x.windKmh),
-    solarRadiation: Math.round(x.dni),
+    solarRadiation: Math.round(x.ghi),
     wbgt: x.wbgt,
     utci: x.utci,
     heatIndex: round1(calculateHeatIndex(x.temp, x.rh)),
@@ -312,7 +335,7 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
   }));
 
   // ---- daily: derived from the real hourly series; no fixed humidity / irradiance / peak window ----
-  const region = regionFromElevation(p.elevation);
+  const region = regionFromElevation(p.elevation, { lat, lng });
   const assessments: DatedAssessment[] = [];
   const daily: WeatherDailyForecast[] = [];
   const dates = Array.from(p.dailyRaw.keys()).sort();
@@ -329,7 +352,7 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
 
     const peak = dayHours.reduce((a, b) => (b.wbgt > a.wbgt ? b : a));
     const humidityAvg = Math.round(dayHours.reduce((s, x) => s + x.rh, 0) / dayHours.length);
-    const solarMax = Math.round(Math.max(...dayHours.map((x) => x.dni)));
+    const solarMax = Math.round(Math.max(...dayHours.map((x) => x.ghi)));
     const risk = categorizeThermalStress(peak.wbgt, peak.utci, peak.temp);
     const cat = assessment.category;
     const hwStatus: WeatherDailyForecast['heatwaveStatus'] =
@@ -377,7 +400,9 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
     regionBasis:
       region === 'HILLY'
         ? `Elevation ${p.elevation} m >= 1000 m: hilly-terrain criteria applied`
-        : 'Plains criteria applied (coastal/plains cannot be distinguished from coordinates alone)',
+        : region === 'COASTAL'
+        ? 'Matched known Indian coastal observatory station (<= 25 km): coastal criteria applied (37°C floor)'
+        : 'Plains criteria applied (default; pass explicit isCoastal flag for unlisted coastal locations)',
     episode,
     alertCode: episode ? heatwaveAlertCode(episode) : 'GREEN',
     normalsAvailable,
@@ -385,7 +410,7 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
     normalsReferencePeriod: clim && clim.available ? clim.referencePeriod : null,
     note:
       'IMD numeric heat-wave criteria applied to a single model grid point. This is not an official IMD declaration; ' +
-      'IMD uses station networks and its own 1981-2010 normals. Departure uses a coarse-grid reanalysis normal ' +
+      'IMD uses station networks (2+ stations, 2 consecutive days) and its own 1991-2020 normals. Departure uses a coarse-grid NASA POWER 2001-2020 reanalysis normal ' +
       (normalsAvailable ? '(available).' : '(UNAVAILABLE — departure-based criteria are reported as indeterminate).'),
   };
 
@@ -412,7 +437,7 @@ export async function fetchWeatherData(lat: number, lng: number): Promise<Weathe
   }
 
   const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)}`;
-  const cached = cache.get(cacheKey);
+  const cached = cacheGet(cacheKey);
   const now = Date.now();
 
   if (cached && now - cached.fetchedAtMs < CACHE_TTL_MS) {
@@ -437,9 +462,9 @@ export async function fetchWeatherData(lat: number, lng: number): Promise<Weathe
         latitude: String(lat),
         longitude: String(lng),
         current:
-          'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,direct_normal_irradiance',
+          'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,shortwave_radiation',
         hourly:
-          'temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,direct_normal_irradiance,uv_index',
+          'temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,shortwave_radiation,uv_index',
         daily: 'temperature_2m_max,temperature_2m_min,apparent_temperature_max',
         forecast_days: '16',
         past_days: String(PAST_DAYS),
@@ -474,7 +499,7 @@ export async function fetchWeatherData(lat: number, lng: number): Promise<Weathe
       }
 
       const result = await buildResult(lat, lng, json, Date.now());
-      cache.set(cacheKey, { fetchedAtMs: Date.now(), result });
+      cacheSet(cacheKey, { fetchedAtMs: Date.now(), result });
       console.log(`[WeatherService] Provider=${PROVIDER_NAME} Status=${result.status} Latency=${Date.now() - startedAt}ms`);
       return result;
     } catch (err: any) {

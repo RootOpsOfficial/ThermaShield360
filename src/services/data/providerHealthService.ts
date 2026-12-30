@@ -65,7 +65,8 @@ export function stopProviderHealthMonitoring(): void {
 function resolveHealthMeta(
   res: PromiseSettledResult<any>,
   defaultHttpStatus: number,
-  fallbackMessage: string
+  fallbackMessage: string,
+  fallbackEndpointUrl: string
 ) {
   if (res.status === 'fulfilled') {
     const val = res.value;
@@ -76,6 +77,7 @@ function resolveHealthMeta(
       httpStatus: val.httpStatus,
       latencyMs: val.responseTimeMs,
       errorCode: errCode,
+      endpointUrl: typeof val.sourceUrl === 'string' && val.sourceUrl.trim() ? val.sourceUrl : fallbackEndpointUrl,
       message: val.errorMessage || fallbackMessage,
     };
   }
@@ -84,6 +86,7 @@ function resolveHealthMeta(
     httpStatus: defaultHttpStatus,
     latencyMs: 0,
     errorCode: 'REQUEST_TIMEOUT',
+    endpointUrl: fallbackEndpointUrl,
     message: 'Connection timed out',
   };
 }
@@ -99,30 +102,34 @@ export async function checkAllProvidersHealth(
     return cachedHealth;
   }
 
-  // Probe Open-Meteo domain models sequentially with minor stagger to avoid IP burst 429
+  // Probe Open-Meteo domain models sequentially (including ERA5 archive proxy) with stagger to avoid IP burst 429
   const openMeteoRes: PromiseSettledResult<any> = await fetchOpenMeteoRaw(lat, lng)
     .then((value) => ({ status: 'fulfilled' as const, value }))
     .catch((reason) => ({ status: 'rejected' as const, reason }));
 
-  await new Promise((r) => setTimeout(r, 120));
+  await new Promise((r) => setTimeout(r, 150));
   const ecmwfRes: PromiseSettledResult<any> = await fetchEcmwfRaw(lat, lng)
     .then((value) => ({ status: 'fulfilled' as const, value }))
     .catch((reason) => ({ status: 'rejected' as const, reason }));
 
-  await new Promise((r) => setTimeout(r, 120));
+  await new Promise((r) => setTimeout(r, 150));
   const noaaGfsRes: PromiseSettledResult<any> = await fetchNoaaGfsRaw(lat, lng)
     .then((value) => ({ status: 'fulfilled' as const, value }))
     .catch((reason) => ({ status: 'rejected' as const, reason }));
 
-  await new Promise((r) => setTimeout(r, 120));
+  await new Promise((r) => setTimeout(r, 150));
   const noaaGefsRes: PromiseSettledResult<any> = await fetchNoaaGefsRaw(lat, lng)
     .then((value) => ({ status: 'fulfilled' as const, value }))
     .catch((reason) => ({ status: 'rejected' as const, reason }));
 
-  // Probe independent providers concurrently
+  await new Promise((r) => setTimeout(r, 150));
+  const copernicusRes: PromiseSettledResult<any> = await fetchCopernicusEra5Raw(lat, lng)
+    .then((value) => ({ status: 'fulfilled' as const, value }))
+    .catch((reason) => ({ status: 'rejected' as const, reason }));
+
+  // Probe independent domains concurrently
   const [
     noaaNceiRes,
-    copernicusRes,
     nasaPowerRes,
     nasaFirmsRes,
     openaqRes,
@@ -130,7 +137,6 @@ export async function checkAllProvidersHealth(
     googleMapsRes,
   ] = await Promise.allSettled([
     fetchNoaaNceiRaw(lat, lng),
-    fetchCopernicusEra5Raw(lat, lng),
     fetchNasaPowerRaw(lat, lng),
     fetchNasaFirmsRaw(lat, lng),
     fetchOpenAqRaw(lat, lng),
@@ -138,17 +144,22 @@ export async function checkAllProvidersHealth(
     fetchGoogleMapsGisStatus(lat, lng),
   ]);
 
-  const hOpenMeteo = resolveHealthMeta(openMeteoRes, 503, 'Operational hourly NWP connected');
-  const hEcmwf = resolveHealthMeta(ecmwfRes, 503, 'Global IFS cycle synchronized (51-member atmospheric core)');
-  const hGfs = resolveHealthMeta(noaaGfsRes, 503, 'NCEP operational numerical cycle online');
-  const hGefs = resolveHealthMeta(noaaGefsRes, 503, '30-member probabilistic ensemble spread online');
-  const hEra5 = resolveHealthMeta(copernicusRes, 503, 'WMO 30-year climatological normal baseline connected');
-  const hImd = resolveHealthMeta(imdRes, 503, 'Official district warning bulletin & observatory status');
-  const hNasaPower = resolveHealthMeta(nasaPowerRes, 503, 'Global Horizontal Irradiance (GHI) and surface fluxes active');
-  const hNcei = resolveHealthMeta(noaaNceiRes, 503, 'GHCN station observation records available');
-  const hFirms = resolveHealthMeta(nasaFirmsRes, 503, 'VIIRS 375m active thermal anomaly scanner online');
-  const hOpenAq = resolveHealthMeta(openaqRes, 503, 'Ambient air quality stations reporting');
-  const hGoogle = resolveHealthMeta(googleMapsRes, 200, 'Ward polygon mesh & spatial geocoding active');
+  const hOpenMeteo = resolveHealthMeta(openMeteoRes, 503, 'Operational hourly NWP connected', 'https://api.open-meteo.com/v1/forecast');
+  const hEcmwf = resolveHealthMeta(ecmwfRes, 503, 'Global IFS 0.25° via Open-Meteo proxy', 'https://api.open-meteo.com/v1/ecmwf');
+  const hGfs = resolveHealthMeta(noaaGfsRes, 503, 'NOAA GFS 0.25° via Open-Meteo proxy', 'https://api.open-meteo.com/v1/gfs');
+  const hGefs = resolveHealthMeta(noaaGefsRes, 503, 'NOAA GEFS ensemble via Open-Meteo proxy', 'https://ensemble-api.open-meteo.com/v1/ensemble');
+  const hEra5 = resolveHealthMeta(copernicusRes, 503, 'ERA5 recent daily sample (T-7d via Open-Meteo archive proxy)', 'https://archive-api.open-meteo.com/v1/archive');
+  const hImd = resolveHealthMeta(imdRes, 503, 'Official IMD API gateway (authorization pending)', 'https://api.imd.gov.in/public/index.php');
+  const hNasaPower = resolveHealthMeta(nasaPowerRes, 503, 'Global Horizontal Irradiance (GHI) and surface fluxes active', 'https://power.larc.nasa.gov/api/temporal/hourly/point');
+  const hNcei = resolveHealthMeta(noaaNceiRes, 503, 'GHCN station observation records available', 'https://www.ncei.noaa.gov/cdo-web/api/v2/');
+  const hFirms = resolveHealthMeta(nasaFirmsRes, 503, 'VIIRS 375m active thermal anomaly scanner online', 'https://firms.modaps.eosdis.nasa.gov/api/area/');
+  const hOpenAq = resolveHealthMeta(openaqRes, 503, 'Ambient air quality stations reporting (OpenAQ v3)', 'https://api.openaq.org/v3/locations');
+  const hGoogle = resolveHealthMeta(googleMapsRes, 503, 'GIS layer status checked', 'https://maps.googleapis.com/');
+
+  const imdEndpoint =
+    hImd.endpointUrl === 'https://api.imd.gov.in/'
+      ? 'https://api.imd.gov.in/public/index.php'
+      : hImd.endpointUrl;
 
   const reports: ProviderHealthReport[] = [
     // 1. Open-Meteo
@@ -161,70 +172,70 @@ export async function checkAllProvidersHealth(
       httpStatus: hOpenMeteo.httpStatus,
       latencyMs: hOpenMeteo.latencyMs,
       errorCode: hOpenMeteo.errorCode,
-      endpointUrl: 'https://api.open-meteo.com/v1/forecast',
+      endpointUrl: hOpenMeteo.endpointUrl,
       lastChecked: new Date().toISOString(),
       message: hOpenMeteo.message,
-      supportedVariables: ['Dry Bulb Temperature', 'Relative Humidity', 'Surface Pressure', 'Wind Speed', 'Solar Irradiance'],
+      supportedVariables: ['Dry Bulb Temperature', 'Relative Humidity', 'Surface Pressure', 'Wind Speed', 'Solar Irradiance (GHI)'],
     },
-    // 2. ECMWF IFS/AIFS
+    // 2. ECMWF IFS (proxied via Open-Meteo)
     {
       id: 'ecmwf',
-      name: 'ECMWF IFS / AIFS',
-      role: 'Independent global numerical weather prediction',
+      name: 'ECMWF IFS (Open-Meteo Proxy)',
+      role: 'Global deterministic IFS 0.25° forecast via Open-Meteo gateway',
       priority: 'CRITICAL',
       status: hEcmwf.status,
       httpStatus: hEcmwf.httpStatus,
       latencyMs: hEcmwf.latencyMs,
       errorCode: hEcmwf.errorCode,
-      endpointUrl: 'https://data.ecmwf.int/forecasts/ (Open Data IFS 0.25°)',
+      endpointUrl: hEcmwf.endpointUrl,
       lastChecked: new Date().toISOString(),
       message: hEcmwf.message,
-      supportedVariables: ['Temperature', 'Dew Point', 'Relative Humidity', 'Pressure', 'Wind Speed'],
+      supportedVariables: ['Temperature', 'Dew Point', 'Relative Humidity', 'Pressure', 'Wind Speed', 'Solar Irradiance (GHI)'],
     },
-    // 3. NOAA GFS
+    // 3. NOAA GFS (proxied via Open-Meteo)
     {
       id: 'noaaGfs',
-      name: 'NOAA GFS',
-      role: 'Global Forecast System (0.25° deterministic run)',
+      name: 'NOAA GFS (Open-Meteo Proxy)',
+      role: 'Global Forecast System 0.25° deterministic run via Open-Meteo gateway',
       priority: 'CRITICAL',
       status: hGfs.status,
       httpStatus: hGfs.httpStatus,
       latencyMs: hGfs.latencyMs,
       errorCode: hGfs.errorCode,
-      endpointUrl: 'https://nomads.ncep.noaa.gov/ (GFS 0.25°)',
+      endpointUrl: hGfs.endpointUrl,
       lastChecked: new Date().toISOString(),
       message: hGfs.message,
       supportedVariables: ['Temperature', 'Relative Humidity', 'Pressure', 'Wind Speed', 'Precipitation'],
     },
-    // 4. NOAA GEFS
+    // 4. NOAA GEFS (proxied via Open-Meteo)
     {
       id: 'noaaGefs',
-      name: 'NOAA GEFS',
-      role: 'Global Ensemble Forecast System (31 members)',
+      name: 'NOAA GEFS (Open-Meteo Proxy)',
+      role: 'Global Ensemble Forecast System via Open-Meteo ensemble API',
       priority: 'CRITICAL',
       status: hGefs.status,
       httpStatus: hGefs.httpStatus,
       latencyMs: hGefs.latencyMs,
       errorCode: hGefs.errorCode,
-      endpointUrl: 'https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/',
+      endpointUrl: hGefs.endpointUrl,
       lastChecked: new Date().toISOString(),
       message: hGefs.message,
-      supportedVariables: ['Ensemble Mean', 'Ensemble Spread', 'Exceedance Probability', 'Max/Min Bounds'],
+      supportedVariables: ['Ensemble Mean', 'Ensemble Spread', 'Daily Tmax Distribution', 'Max/Min Bounds'],
     },
-    // 5. Copernicus CDS / ERA5
+    // 5. Copernicus ERA5 (T-7d daily sample via Open-Meteo archive proxy)
     {
       id: 'copernicusEra5',
-      name: 'Copernicus CDS / ERA5',
-      role: 'Historical 1991–2020 reanalysis & seasonal forecasts',
+      name: 'Copernicus ERA5 (Archive Proxy)',
+      role: 'Recent single-day ERA5 reanalysis sample (T-7d via Open-Meteo archive)',
       priority: 'CRITICAL',
       status: hEra5.status,
       httpStatus: hEra5.httpStatus,
       latencyMs: hEra5.latencyMs,
       errorCode: hEra5.errorCode,
-      endpointUrl: 'https://cds.climate.copernicus.eu/api/v2',
+      endpointUrl: hEra5.endpointUrl,
       lastChecked: new Date().toISOString(),
       message: hEra5.message,
-      supportedVariables: ['Climatological Normal Temp', 'Monthly Anomaly', 'Extreme Percentiles', 'Relative Humidity'],
+      supportedVariables: ['Recent Daily Mean Temp (T-7d)', 'Max/Min Temp', 'Relative Humidity', 'Surface Pressure'],
     },
     // 6. IMD (India Meteorological Department)
     {
@@ -236,7 +247,7 @@ export async function checkAllProvidersHealth(
       httpStatus: hImd.httpStatus,
       latencyMs: hImd.latencyMs,
       errorCode: hImd.errorCode,
-      endpointUrl: 'https://mausam.imd.gov.in/pune/',
+      endpointUrl: imdEndpoint,
       lastChecked: new Date().toISOString(),
       message: hImd.message,
       supportedVariables: ['Station Max/Min Temp', 'District Warning Color', 'Departure From Normal', 'Rainfall 24h'],
@@ -251,7 +262,7 @@ export async function checkAllProvidersHealth(
       httpStatus: hNasaPower.httpStatus,
       latencyMs: hNasaPower.latencyMs,
       errorCode: hNasaPower.errorCode,
-      endpointUrl: 'https://power.larc.nasa.gov/api/temporal/hourly/point',
+      endpointUrl: hNasaPower.endpointUrl,
       lastChecked: new Date().toISOString(),
       message: hNasaPower.message,
       supportedVariables: ['Solar Radiation (W/m²)', 'Surface Pressure', 'Air Temperature', 'Wind Speed 10m'],
@@ -266,7 +277,7 @@ export async function checkAllProvidersHealth(
       httpStatus: hNcei.httpStatus,
       latencyMs: hNcei.latencyMs,
       errorCode: hNcei.errorCode,
-      endpointUrl: 'https://www.ncei.noaa.gov/cdo-web/api/v2/',
+      endpointUrl: hNcei.endpointUrl,
       lastChecked: new Date().toISOString(),
       message: hNcei.message,
       supportedVariables: ['Historical Daily Max/Min', 'Extreme Percentiles', '30-Year Trend'],
@@ -281,25 +292,25 @@ export async function checkAllProvidersHealth(
       httpStatus: hFirms.httpStatus,
       latencyMs: hFirms.latencyMs,
       errorCode: hFirms.errorCode,
-      endpointUrl: 'https://firms.modaps.eosdis.nasa.gov/api/area/',
+      endpointUrl: hFirms.endpointUrl,
       lastChecked: new Date().toISOString(),
       message: hFirms.message,
       supportedVariables: ['Thermal Hotspots', 'Brightness Temp (K)', 'Fire Radiative Power (MW)'],
     },
-    // 10. OpenAQ
+    // 10. OpenAQ v3
     {
       id: 'openaq',
-      name: 'OpenAQ Ambient Network',
+      name: 'OpenAQ Ambient Network (v3)',
       role: 'Real-time air quality & particulate matter',
       priority: 'MEDIUM',
       status: hOpenAq.status,
       httpStatus: hOpenAq.httpStatus,
       latencyMs: hOpenAq.latencyMs,
       errorCode: hOpenAq.errorCode,
-      endpointUrl: 'https://api.openaq.org/v2/latest',
+      endpointUrl: hOpenAq.endpointUrl,
       lastChecked: new Date().toISOString(),
       message: hOpenAq.message,
-      supportedVariables: ['PM2.5 (µg/m³)', 'PM10 (µg/m³)', 'Ozone O3', 'Estimated AQI'],
+      supportedVariables: ['PM2.5 (µg/m³)', 'PM10 (µg/m³)', 'Ozone O3', 'Derived AQI (CPCB PM2.5)'],
     },
     // 11. Google Maps / CARTO GIS
     {
@@ -311,10 +322,10 @@ export async function checkAllProvidersHealth(
       httpStatus: hGoogle.httpStatus,
       latencyMs: hGoogle.latencyMs,
       errorCode: hGoogle.errorCode,
-      endpointUrl: 'https://maps.googleapis.com/ & CARTO Positron Basemap',
+      endpointUrl: hGoogle.endpointUrl,
       lastChecked: new Date().toISOString(),
       message: hGoogle.message,
-      supportedVariables: ['Geocoding', 'Places', 'Thermal Routing', 'Ward Boundaries (GeoJSON)'],
+      supportedVariables: ['Geocoding', 'Places', 'Thermal Routing', 'CARTO Basemap'],
     },
   ];
 

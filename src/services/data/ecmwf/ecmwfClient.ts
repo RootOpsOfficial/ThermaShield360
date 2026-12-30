@@ -14,6 +14,8 @@ import {
   isOpenMeteoInCooldown,
   setOpenMeteoCooldown,
   getStaleCache,
+  findCurrentLocalHourIndex,
+  parseLocalWallTimeToUtcIso,
 } from '../openMeteoLimiter.js';
 
 export async function fetchEcmwfRaw(
@@ -28,8 +30,9 @@ export async function fetchEcmwfRaw(
     if (intercepted) return intercepted as RawProviderPayload<EcmwfRawData>;
   }
 
-  // ECMWF IFS 0.25° run via ECMWF Open Data / Open-Meteo ECMWF gateway
-  const endpoint = `https://api.open-meteo.com/v1/ecmwf?latitude=${lat}&longitude=${lng}&hourly=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,dew_point_2m,direct_normal_irradiance&forecast_days=7&timezone=auto`;
+  // ECMWF IFS 0.25° deterministic forecast proxied via Open-Meteo (NOT direct S3/51-member ensemble)
+  // Request Global Horizontal Irradiance (shortwave_radiation, W/m²)
+  const endpoint = `https://api.open-meteo.com/v1/ecmwf?latitude=${lat}&longitude=${lng}&hourly=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,dew_point_2m,shortwave_radiation&forecast_days=7&timezone=auto`;
   const cacheKey = `ecmwf:${lat.toFixed(3)},${lng.toFixed(3)}`;
 
   // 0.25° ECMWF IFS grid center
@@ -152,7 +155,53 @@ export async function fetchEcmwfRaw(
           });
         }
 
-        const currentHourIndex = new Date().getHours();
+        const utcOffsetSec = typeof json.utc_offset_seconds === 'number' ? json.utc_offset_seconds : null;
+        if (utcOffsetSec === null || !Array.isArray(json.hourly?.time)) {
+          return createUnavailablePayload({
+            provider: 'ECMWF IFS',
+            providerId: 'ecmwf',
+            sourceUrl: endpoint,
+            model: 'IFS-0.25 (Open-Meteo proxy)',
+            availability: 'INVALID_RESPONSE',
+            httpStatus: 200,
+            responseTimeMs,
+            dataType: 'NOT_AVAILABLE',
+            sourceRole: 'OPERATIONAL_FORECAST',
+            errorMessage: 'ECMWF payload missing utc_offset_seconds or hourly.time',
+            latitude: lat,
+            longitude: lng,
+            sourceLatitude: gridLat,
+            sourceLongitude: gridLng,
+            spatialMethod: 'BILINEAR',
+            spatialDistanceKm: distKm,
+            resolution: '0.25 deg (~28km)',
+          });
+        }
+
+        // Index using the grid cell's own local hour, NOT the server's local hour (UTC on Render)
+        const currentHourIndex = findCurrentLocalHourIndex(json.hourly.time, utcOffsetSec);
+        if (currentHourIndex < 0) {
+          return createUnavailablePayload({
+            provider: 'ECMWF IFS',
+            providerId: 'ecmwf',
+            sourceUrl: endpoint,
+            model: 'IFS-0.25 (Open-Meteo proxy)',
+            availability: 'INVALID_RESPONSE',
+            httpStatus: 200,
+            responseTimeMs,
+            dataType: 'NOT_AVAILABLE',
+            sourceRole: 'OPERATIONAL_FORECAST',
+            errorMessage: 'Current local hour not found in ECMWF hourly forecast array',
+            latitude: lat,
+            longitude: lng,
+            sourceLatitude: gridLat,
+            sourceLongitude: gridLng,
+            spatialMethod: 'BILINEAR',
+            spatialDistanceKm: distKm,
+            resolution: '0.25 deg (~28km)',
+          });
+        }
+
         const temp = json.hourly?.temperature_2m?.[currentHourIndex];
 
         // A LIVE provider must return a valid, parseable payload containing the requested variable
@@ -161,7 +210,7 @@ export async function fetchEcmwfRaw(
             provider: 'ECMWF IFS',
             providerId: 'ecmwf',
             sourceUrl: endpoint,
-            model: 'IFS-0.25',
+            model: 'IFS-0.25 (Open-Meteo proxy)',
             availability: 'INVALID_RESPONSE',
             httpStatus: 200,
             responseTimeMs,
@@ -183,7 +232,9 @@ export async function fetchEcmwfRaw(
         const sp = json.hourly?.surface_pressure?.[currentHourIndex];
         const rawWs = json.hourly?.wind_speed_10m?.[currentHourIndex];
         const ws = typeof rawWs === 'number' ? rawWs / 3.6 : null; // km/h to m/s
-        const rawSolar = json.hourly?.direct_normal_irradiance?.[currentHourIndex];
+        const rawSolar =
+          json.hourly?.shortwave_radiation?.[currentHourIndex] ??
+          json.hourly?.direct_normal_irradiance?.[currentHourIndex];
         const solar = typeof rawSolar === 'number' && !isNaN(rawSolar) ? Math.round(rawSolar) : null;
 
         const hasRh = typeof rh === 'number';
@@ -193,12 +244,13 @@ export async function fetchEcmwfRaw(
         const availability: DataAvailabilityStatus = isDegraded ? 'DEGRADED' : 'LIVE';
 
         const now = new Date();
-        // ECMWF runs are 00z and 12z
+        // Open-Meteo ECMWF proxy does not expose exact model init cycle; record best-estimate 00z/12z window only if known
         const runHour = now.getUTCHours() >= 12 ? 12 : 0;
         const runTimestamp = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), runHour, 0, 0)).toISOString();
-        const validTime = json.hourly?.time?.[currentHourIndex]
-          ? new Date(json.hourly.time[currentHourIndex]).toISOString()
-          : now.toISOString();
+        const validTime =
+          parseLocalWallTimeToUtcIso(json.hourly?.time?.[currentHourIndex], utcOffsetSec) ||
+          now.toISOString();
+        const leadHours = Math.max(0, Math.round((Date.parse(validTime) - Date.parse(runTimestamp)) / 3_600_000));
 
         const rawData: EcmwfRawData = {
           model: 'IFS',
@@ -206,15 +258,15 @@ export async function fetchEcmwfRaw(
           gridResolution: '0.25 deg (~28km)',
           latitude: gridLat,
           longitude: gridLng,
-          forecastLeadHours: currentHourIndex,
+          forecastLeadHours: leadHours,
           temperature_2m: Math.round(temp * 10) / 10,
           relative_humidity_2m: hasRh ? Math.round(rh) : (null as any),
           dew_point_2m: typeof dp === 'number' ? Math.round(dp * 10) / 10 : (null as any),
           surface_pressure_hpa: hasSp ? Math.round(sp * 10) / 10 : (null as any),
           wind_speed_10m_ms: hasWs ? Math.round(ws * 10) / 10 : (null as any),
           solar_radiation_wm2: solar,
-          ensembleMemberCount: 51,
-          openDataBucketUrl: 's3://ecmwf-open-data/',
+          // Deterministic IFS via Open-Meteo gateway — NOT direct ECMWF S3 bucket or 51-member ensemble
+          openDataBucketUrl: endpoint,
           hourlyForecast: {
             time: json.hourly?.time?.slice(0, 24) || [],
             temperature_2m: json.hourly?.temperature_2m?.slice(0, 24) || [],
@@ -227,11 +279,11 @@ export async function fetchEcmwfRaw(
           provider: 'ECMWF IFS',
           providerId: 'ecmwf',
           sourceUrl: endpoint,
-          model: 'IFS-0.25',
+          model: 'IFS-0.25 (Open-Meteo proxy)',
           run: runTimestamp,
           issuedAt: runTimestamp,
           validTime,
-          forecastLeadHours: currentHourIndex,
+          forecastLeadHours: leadHours,
           resolution: '0.25 deg (~28km)',
           latitude: lat,
           longitude: lng,

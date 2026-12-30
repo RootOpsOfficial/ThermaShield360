@@ -70,7 +70,28 @@ export interface ClimatologyBaseline {
 }
 
 const cache: Map<string, { timestamp: number; baseline: ClimatologyBaseline }> = new Map();
-const CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours — climatology changes on decade timescales
+const CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours — valid climatology changes on decade timescales
+const NEGATIVE_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes — never cache transient failures for 12h
+const MAX_CACHE_ENTRIES = 500;
+
+function lruGet(key: string): { timestamp: number; baseline: ClimatologyBaseline } | undefined {
+  const entry = cache.get(key);
+  if (!entry) return undefined;
+  // Refresh LRU order
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry;
+}
+
+function lruSet(key: string, baseline: ClimatologyBaseline): ClimatologyBaseline {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, { timestamp: Date.now(), baseline });
+  if (cache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  return baseline;
+}
 
 function round1(value: number): number {
   return Math.round(value * 10) / 10;
@@ -123,9 +144,12 @@ export async function fetchClimatologyBaseline(
   heatwaveThresholdC: number
 ): Promise<ClimatologyBaseline> {
   const cacheKey = `${lat.toFixed(2)}:${lng.toFixed(2)}:${heatwaveThresholdC}`;
-  const cached = cache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.baseline;
+  const cached = lruGet(cacheKey);
+  if (cached) {
+    const ttl = cached.baseline.available ? CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS;
+    if (Date.now() - cached.timestamp < ttl) {
+      return cached.baseline;
+    }
   }
 
   const endpoint =
@@ -133,10 +157,7 @@ export async function fetchClimatologyBaseline(
     `?parameters=T2M,T2M_MAX,RH2M&community=RE` +
     `&longitude=${lng}&latitude=${lat}&format=JSON`;
 
-  const store = (baseline: ClimatologyBaseline): ClimatologyBaseline => {
-    cache.set(cacheKey, { timestamp: Date.now(), baseline });
-    return baseline;
-  };
+  const store = (baseline: ClimatologyBaseline): ClimatologyBaseline => lruSet(cacheKey, baseline);
 
   try {
     const controller = new AbortController();

@@ -19,7 +19,6 @@ import {
   normalizeImdPayload,
 } from '../normalization/normalizerService.js';
 import { isRecordQuarantined } from '../fusion/multiSourceFusionEngine.js';
-import { clearOpenMeteoCooldown } from '../data/openMeteoLimiter.js';
 
 export interface ProvenanceAuditEntry {
   // Canonical 25-Field Traceability Contract
@@ -97,23 +96,18 @@ export async function ingestAndAuditAllSources(
     return activeLedger;
   }
 
-  // When location changes, clear any lingering rate-limit cooldown from previous location
-  // This prevents previous location's 429 from blocking new location data fetch
-  if (lastIngestKey !== locationKey) {
-    clearOpenMeteoCooldown();
-  }
-
-  // Stagger requests to api.open-meteo.com to avoid burst rate-limits
-  // All three open-meteo-domain providers run sequentially with 350ms gaps
+  // Stagger all Open-Meteo-domain providers sequentially (including ERA5 archive proxy)
+  // to avoid burst IP rate-limits. Never clear IP-wide cooldown on location changes.
   const openMeteoRaw = await fetchOpenMeteoRaw(lat, lng);
   await new Promise((r) => setTimeout(r, 350));
   const ecmwfRaw = await fetchEcmwfRaw(lat, lng);
   await new Promise((r) => setTimeout(r, 350));
   const noaaGfsRaw = await fetchNoaaGfsRaw(lat, lng);
+  await new Promise((r) => setTimeout(r, 350));
+  const era5Raw = await fetchCopernicusEra5Raw(lat, lng);
 
-  // Independent domains can execute concurrently without IP contention
-  const [era5Raw, nasaPowerRaw, imdRaw] = await Promise.all([
-    fetchCopernicusEra5Raw(lat, lng),
+  // Independent domains can execute concurrently without Open-Meteo IP contention
+  const [nasaPowerRaw, imdRaw] = await Promise.all([
     fetchNasaPowerRaw(lat, lng),
     fetchImdRaw(lat, lng),
   ]);
@@ -137,13 +131,19 @@ export async function ingestAndAuditAllSources(
     rec.validationStatus = audit.overallStatus;
   });
 
-  // Build provenance audit entries
+  // Format timestamps explicitly in Asia/Kolkata IST so UTC servers never mislabel UTC as IST
   const formatTime = (iso: string) => {
     try {
       const d = new Date(iso);
-      return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST';
+      if (isNaN(d.getTime())) return 'UNAVAILABLE';
+      return d.toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }) + ' IST';
     } catch {
-      return '12:04 IST';
+      return 'UNAVAILABLE';
     }
   };
 
@@ -202,28 +202,28 @@ export async function ingestAndAuditAllSources(
 
   const rawEntries: { rec: ThermaShieldNormalizedRecord; variable: string; val: number | null; unit: string; type: string; details: string }[] = [
     // Temperature entries
-    { rec: openMeteoRecord, variable: 'Temperature', val: openMeteoRecord.temperatureC, unit: '°C', type: 'Current Observation', details: 'High-res operational mesh' },
-    { rec: ecmwfRecord, variable: 'Temperature', val: ecmwfRecord.temperatureC, unit: '°C', type: 'Global Forecast (IFS)', details: 'ECMWF 0.25° dynamic core' },
-    { rec: noaaRecord, variable: 'Temperature', val: noaaRecord.temperatureC, unit: '°C', type: 'Global Forecast (GFS)', details: 'NOAA 0.25° NWP cycle' },
+    { rec: openMeteoRecord, variable: 'Temperature', val: openMeteoRecord.temperatureC, unit: '°C', type: 'Model Analysis / Forecast', details: 'High-res operational NWP mesh (Open-Meteo)' },
+    { rec: ecmwfRecord, variable: 'Temperature', val: ecmwfRecord.temperatureC, unit: '°C', type: 'Global Forecast (IFS)', details: 'ECMWF IFS 0.25° via Open-Meteo proxy' },
+    { rec: noaaRecord, variable: 'Temperature', val: noaaRecord.temperatureC, unit: '°C', type: 'Global Forecast (GFS)', details: 'NOAA GFS 0.25° via Open-Meteo proxy' },
     { rec: imdRecord, variable: 'Temperature', val: imdRecord.temperatureC, unit: '°C', type: 'In-Situ Station (IMD)', details: imdRecord.model || 'IMD Station' },
-    { rec: era5Record, variable: 'Temperature', val: era5Record.temperatureC, unit: '°C', type: 'Historical Reanalysis', details: 'WMO 30-year climatological normal' },
+    { rec: era5Record, variable: 'Temperature', val: era5Record.temperatureC, unit: '°C', type: 'Historical Reanalysis (T-7d)', details: 'ERA5 recent daily mean (T-7d via Open-Meteo archive proxy)' },
 
     // Relative Humidity entries
-    { rec: openMeteoRecord, variable: 'Relative Humidity', val: openMeteoRecord.relativeHumidityPercent, unit: '%', type: 'Current Observation', details: 'Near-surface hygrometer reading' },
-    { rec: ecmwfRecord, variable: 'Relative Humidity', val: ecmwfRecord.relativeHumidityPercent, unit: '%', type: 'Global Forecast (IFS)', details: 'Integrated Forecasting System 2m RH' },
-    { rec: noaaRecord, variable: 'Relative Humidity', val: noaaRecord.relativeHumidityPercent, unit: '%', type: 'Global Forecast (GFS)', details: 'GFS 2m Relative Humidity' },
+    { rec: openMeteoRecord, variable: 'Relative Humidity', val: openMeteoRecord.relativeHumidityPercent, unit: '%', type: 'Model Analysis / Forecast', details: 'Near-surface 2m model RH (Open-Meteo)' },
+    { rec: ecmwfRecord, variable: 'Relative Humidity', val: ecmwfRecord.relativeHumidityPercent, unit: '%', type: 'Global Forecast (IFS)', details: 'ECMWF IFS 2m RH via Open-Meteo proxy' },
+    { rec: noaaRecord, variable: 'Relative Humidity', val: noaaRecord.relativeHumidityPercent, unit: '%', type: 'Global Forecast (GFS)', details: 'NOAA GFS 2m RH via Open-Meteo proxy' },
     { rec: imdRecord, variable: 'Relative Humidity', val: imdRecord.relativeHumidityPercent, unit: '%', type: 'In-Situ Station (IMD)', details: imdRecord.model || 'IMD Station' },
 
     // Solar Radiation entries
     { rec: nasaRecord, variable: 'Solar Radiation', val: nasaRecord.solarRadiationWm2, unit: 'W/m²', type: 'Solar Irradiance (GHI)', details: 'NASA POWER satellite flux assimilation' },
-    { rec: openMeteoRecord, variable: 'Solar Radiation', val: openMeteoRecord.solarRadiationWm2, unit: 'W/m²', type: 'Direct Normal Irradiance', details: 'Radiative transfer calculation' },
+    { rec: openMeteoRecord, variable: 'Solar Radiation', val: openMeteoRecord.solarRadiationWm2, unit: 'W/m²', type: 'Solar Irradiance (GHI)', details: 'Open-Meteo shortwave_radiation (horizontal plane)' },
 
     // Wind Speed entries
-    { rec: openMeteoRecord, variable: 'Wind Speed', val: openMeteoRecord.windSpeedMs, unit: 'm/s', type: 'Current Observation', details: '10m anemometer speed' },
+    { rec: openMeteoRecord, variable: 'Wind Speed', val: openMeteoRecord.windSpeedMs, unit: 'm/s', type: 'Model Analysis / Forecast', details: '10m model wind speed (Open-Meteo)' },
     { rec: imdRecord, variable: 'Wind Speed', val: imdRecord.windSpeedMs, unit: 'm/s', type: 'Station Observation', details: imdRecord.model || 'IMD Station' },
 
     // Surface Pressure
-    { rec: openMeteoRecord, variable: 'Surface Pressure', val: openMeteoRecord.surfacePressureHpa, unit: 'hPa', type: 'Current Observation', details: 'Station barometric pressure' },
+    { rec: openMeteoRecord, variable: 'Surface Pressure', val: openMeteoRecord.surfacePressureHpa, unit: 'hPa', type: 'Model Analysis / Forecast', details: 'Model surface barometric pressure (Open-Meteo)' },
   ];
 
   const entries: ProvenanceAuditEntry[] = rawEntries

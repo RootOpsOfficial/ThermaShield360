@@ -14,6 +14,8 @@ import {
   isOpenMeteoInCooldown,
   setOpenMeteoCooldown,
   getStaleCache,
+  findCurrentLocalHourIndex,
+  parseLocalWallTimeToUtcIso,
 } from '../../openMeteoLimiter.js';
 
 export async function fetchNoaaGfsRaw(
@@ -28,7 +30,9 @@ export async function fetchNoaaGfsRaw(
     if (intercepted) return intercepted as RawProviderPayload<NoaaGfsRawData>;
   }
 
-  const nomadsEndpoint = `https://api.open-meteo.com/v1/gfs?latitude=${lat}&longitude=${lng}&hourly=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,dew_point_2m,direct_normal_irradiance,precipitation&forecast_days=7&timezone=auto`;
+  // NOAA GFS 0.25° proxied via Open-Meteo (Global Horizontal Irradiance: shortwave_radiation)
+  const gfsEndpoint = `https://api.open-meteo.com/v1/gfs?latitude=${lat}&longitude=${lng}&hourly=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,dew_point_2m,shortwave_radiation,precipitation&forecast_days=7&timezone=auto`;
+  const modelLabel = 'GFS-0.25 (Open-Meteo proxy)';
   const cacheKey = `noaaGfs:${lat.toFixed(3)},${lng.toFixed(3)}`;
 
   const gridLat = Math.round(lat * 4) / 4;
@@ -42,8 +46,8 @@ export async function fetchNoaaGfsRaw(
     return createUnavailablePayload({
       provider: 'NOAA GFS',
       providerId: 'noaaGfs',
-      sourceUrl: nomadsEndpoint,
-      model: 'GFS-0.25',
+      sourceUrl: gfsEndpoint,
+      model: modelLabel,
       availability: 'RATE_LIMITED',
       httpStatus: 429,
       responseTimeMs: 0,
@@ -69,7 +73,7 @@ export async function fetchNoaaGfsRaw(
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), PROVIDER_REQUEST_TIMEOUT_MS);
 
-        const response = await fetch(nomadsEndpoint, { signal: controller.signal });
+        const response = await fetch(gfsEndpoint, { signal: controller.signal });
         clearTimeout(timeout);
         const responseTimeMs = Date.now() - startTime;
 
@@ -86,8 +90,8 @@ export async function fetchNoaaGfsRaw(
           return createUnavailablePayload({
             provider: 'NOAA GFS',
             providerId: 'noaaGfs',
-            sourceUrl: nomadsEndpoint,
-            model: 'GFS-0.25',
+            sourceUrl: gfsEndpoint,
+            model: modelLabel,
             availability: avail,
             httpStatus: response.status,
             responseTimeMs,
@@ -109,8 +113,8 @@ export async function fetchNoaaGfsRaw(
           return createUnavailablePayload({
             provider: 'NOAA GFS',
             providerId: 'noaaGfs',
-            sourceUrl: nomadsEndpoint,
-            model: 'GFS-0.25',
+            sourceUrl: gfsEndpoint,
+            model: modelLabel,
             availability: 'INVALID_RESPONSE',
             httpStatus: 200,
             responseTimeMs,
@@ -132,8 +136,8 @@ export async function fetchNoaaGfsRaw(
           return createUnavailablePayload({
             provider: 'NOAA GFS',
             providerId: 'noaaGfs',
-            sourceUrl: nomadsEndpoint,
-            model: 'GFS-0.25',
+            sourceUrl: gfsEndpoint,
+            model: modelLabel,
             availability: 'INVALID_RESPONSE',
             httpStatus: 200,
             responseTimeMs,
@@ -150,7 +154,53 @@ export async function fetchNoaaGfsRaw(
           });
         }
 
-        const currentHourIndex = new Date().getHours();
+        const utcOffsetSec = typeof json.utc_offset_seconds === 'number' ? json.utc_offset_seconds : null;
+        if (utcOffsetSec === null || !Array.isArray(json.hourly?.time)) {
+          return createUnavailablePayload({
+            provider: 'NOAA GFS',
+            providerId: 'noaaGfs',
+            sourceUrl: gfsEndpoint,
+            model: modelLabel,
+            availability: 'INVALID_RESPONSE',
+            httpStatus: 200,
+            responseTimeMs,
+            dataType: 'NOT_AVAILABLE',
+            sourceRole: 'OPERATIONAL_FORECAST',
+            errorMessage: 'NOAA GFS payload missing utc_offset_seconds or hourly.time',
+            latitude: lat,
+            longitude: lng,
+            sourceLatitude: gridLat,
+            sourceLongitude: gridLng,
+            spatialMethod: 'BILINEAR',
+            spatialDistanceKm: distKm,
+            resolution: '0.25 deg (~28km)',
+          });
+        }
+
+        // Index using the grid cell's own local hour, NOT the server's local hour (UTC on Render)
+        const currentHourIndex = findCurrentLocalHourIndex(json.hourly.time, utcOffsetSec);
+        if (currentHourIndex < 0) {
+          return createUnavailablePayload({
+            provider: 'NOAA GFS',
+            providerId: 'noaaGfs',
+            sourceUrl: gfsEndpoint,
+            model: modelLabel,
+            availability: 'INVALID_RESPONSE',
+            httpStatus: 200,
+            responseTimeMs,
+            dataType: 'NOT_AVAILABLE',
+            sourceRole: 'OPERATIONAL_FORECAST',
+            errorMessage: 'Current local hour not found in NOAA GFS hourly forecast array',
+            latitude: lat,
+            longitude: lng,
+            sourceLatitude: gridLat,
+            sourceLongitude: gridLng,
+            spatialMethod: 'BILINEAR',
+            spatialDistanceKm: distKm,
+            resolution: '0.25 deg (~28km)',
+          });
+        }
+
         const temp = json.hourly?.temperature_2m?.[currentHourIndex];
 
         // A LIVE provider must return a valid, parseable payload containing the requested variable
@@ -158,8 +208,8 @@ export async function fetchNoaaGfsRaw(
           return createUnavailablePayload({
             provider: 'NOAA GFS',
             providerId: 'noaaGfs',
-            sourceUrl: nomadsEndpoint,
-            model: 'GFS-0.25',
+            sourceUrl: gfsEndpoint,
+            model: modelLabel,
             availability: 'INVALID_RESPONSE',
             httpStatus: 200,
             responseTimeMs,
@@ -181,7 +231,9 @@ export async function fetchNoaaGfsRaw(
         const sp = json.hourly?.surface_pressure?.[currentHourIndex];
         const rawWs = json.hourly?.wind_speed_10m?.[currentHourIndex];
         const ws = typeof rawWs === 'number' ? rawWs / 3.6 : null; // km/h to m/s
-        const rawSolar = json.hourly?.direct_normal_irradiance?.[currentHourIndex];
+        const rawSolar =
+          json.hourly?.shortwave_radiation?.[currentHourIndex] ??
+          json.hourly?.direct_normal_irradiance?.[currentHourIndex];
         const solar = typeof rawSolar === 'number' && !isNaN(rawSolar) ? Math.round(rawSolar) : null;
         const precip = json.hourly?.precipitation?.[currentHourIndex];
 
@@ -196,9 +248,10 @@ export async function fetchNoaaGfsRaw(
         const utcHour = now.getUTCHours();
         const cycleHour = Math.floor(utcHour / 6) * 6;
         const runTime = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), cycleHour, 0, 0)).toISOString();
-        const validTime = json.hourly?.time?.[currentHourIndex]
-          ? new Date(json.hourly.time[currentHourIndex]).toISOString()
-          : now.toISOString();
+        const validTime =
+          parseLocalWallTimeToUtcIso(json.hourly?.time?.[currentHourIndex], utcOffsetSec) ||
+          now.toISOString();
+        const leadHours = Math.max(0, Math.round((Date.parse(validTime) - Date.parse(runTime)) / 3_600_000));
 
         const rawData: NoaaGfsRawData = {
           model: 'GFS-0.25',
@@ -207,26 +260,26 @@ export async function fetchNoaaGfsRaw(
           gridResolution: '0.25 deg (~28km)',
           latitude: gridLat,
           longitude: gridLng,
-          forecastLeadHours: currentHourIndex,
+          forecastLeadHours: leadHours,
           temperature_2m_c: Math.round(temp * 10) / 10,
           relative_humidity_2m_pct: hasRh ? Math.round(rh) : (null as any),
           dew_point_2m_c: typeof dp === 'number' ? Math.round(dp * 10) / 10 : (null as any),
           surface_pressure_hpa: hasSp ? Math.round(sp * 10) / 10 : (null as any),
           wind_speed_10m_ms: hasWs ? Math.round(ws * 10) / 10 : (null as any),
           solar_radiation_wm2: solar,
-          precip_rate_mm_hr: typeof precip === 'number' ? precip : 0,
-          nomadsUrl: 'https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/',
+          precip_rate_mm_hr: typeof precip === 'number' && Number.isFinite(precip) ? precip : null,
+          nomadsUrl: gfsEndpoint,
         };
 
         return {
           provider: 'NOAA GFS',
           providerId: 'noaaGfs',
-          sourceUrl: nomadsEndpoint,
-          model: 'GFS-0.25',
+          sourceUrl: gfsEndpoint,
+          model: modelLabel,
           run: runTime,
           issuedAt: runTime,
           validTime,
-          forecastLeadHours: currentHourIndex,
+          forecastLeadHours: leadHours,
           resolution: '0.25 deg (~28km)',
           latitude: lat,
           longitude: lng,
@@ -251,8 +304,8 @@ export async function fetchNoaaGfsRaw(
         return createUnavailablePayload({
           provider: 'NOAA GFS',
           providerId: 'noaaGfs',
-          sourceUrl: nomadsEndpoint,
-          model: 'GFS-0.25',
+          sourceUrl: gfsEndpoint,
+          model: modelLabel,
           availability: avail,
           httpStatus: 0,
           responseTimeMs,

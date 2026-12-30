@@ -25,20 +25,35 @@ export async function fetchGoogleMapsGisStatus(
   }
 
   const responseTimeMs = Date.now() - startTime;
+  const hasKey = Boolean(apiKey);
   const rawData: GoogleMapsGisData = {
-    serviceStatus: apiKey ? 'OK' : 'FALLBACK',
-    apiKeyConfigured: Boolean(apiKey),
-    geocodingAvailable: true,
-    placesAvailable: true,
-    routesAvailable: true,
+    serviceStatus: hasKey && cartoStatus === 'AVAILABLE' ? 'OK' : 'FALLBACK',
+    apiKeyConfigured: hasKey,
+    geocodingAvailable: hasKey,
+    placesAvailable: hasKey,
+    routesAvailable: hasKey,
     cartoBasemapStatus: cartoStatus,
-    puneWardGeoJsonAvailable: true,
+    // Ward GeoJSON availability is not probed by this health check
+    puneWardGeoJsonAvailable: false,
   };
+
+  const availability =
+    hasKey && cartoStatus === 'AVAILABLE'
+      ? 'LIVE'
+      : hasKey || cartoStatus === 'AVAILABLE'
+      ? 'DEGRADED'
+      : 'NOT_AVAILABLE';
+  const httpStatus = hasKey || cartoStatus === 'AVAILABLE' ? 200 : 503;
+  const errorMessage = !hasKey
+    ? 'GOOGLE_MAPS_API_KEY not configured (Google Geocoding/Places/Routes unavailable; CARTO basemap status reported separately)'
+    : cartoStatus === 'OFFLINE'
+    ? 'CARTO basemap tile probe unreachable'
+    : null;
 
   return {
     provider: 'Google Maps & GIS Platform',
     providerId: 'google',
-    sourceUrl: 'https://maps.googleapis.com/',
+    sourceUrl: 'https://maps.googleapis.com/ (CARTO probe: https://basemaps.cartocdn.com/)',
     model: 'Vector Map Tiles, Geocoding & Municipal Wards',
     run: new Date().toISOString(),
     issuedAt: new Date().toISOString(),
@@ -52,13 +67,14 @@ export async function fetchGoogleMapsGisStatus(
     spatialMethod: 'BILINEAR',
     spatialDistanceKm: 0,
     retrievedAt: new Date().toISOString(),
-    httpStatus: 200,
+    httpStatus,
     responseTimeMs,
     dataType: 'LIVE',
     sourceRole: 'GIS_INFRASTRUCTURE',
-    availability: apiKey || cartoStatus === 'AVAILABLE' ? 'LIVE' : 'DEGRADED',
-    isFallback: !apiKey,
-    errorMessage: null,
+    availability,
+    isFallback: !hasKey,
+    errorMessage,
+    errorCode: !hasKey ? 'KEY_UNCONFIGURED' : cartoStatus === 'OFFLINE' ? 'CARTO_OFFLINE' : null,
     rawData,
   };
 }

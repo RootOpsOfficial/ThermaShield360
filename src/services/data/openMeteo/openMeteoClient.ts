@@ -14,6 +14,7 @@ import {
   isOpenMeteoInCooldown,
   setOpenMeteoCooldown,
   getStaleCache,
+  parseLocalWallTimeToUtcIso,
 } from '../openMeteoLimiter.js';
 
 export async function fetchOpenMeteoRaw(
@@ -28,7 +29,8 @@ export async function fetchOpenMeteoRaw(
     if (intercepted) return intercepted as RawProviderPayload<OpenMeteoRawData>;
   }
 
-  const endpoint = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,direct_normal_irradiance,weather_code&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,surface_pressure,wind_speed_10m,direct_normal_irradiance,weather_code&forecast_days=7&timezone=auto`;
+  // Request Global Horizontal Irradiance (shortwave_radiation, W/m²) rather than beam-only DNI
+  const endpoint = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,shortwave_radiation,weather_code&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,surface_pressure,wind_speed_10m,shortwave_radiation,weather_code&forecast_days=7&timezone=auto`;
   const cacheKey = `openMeteo:${lat.toFixed(3)},${lng.toFixed(3)}`;
 
   // If in rate-limit backoff cooldown, return stale cache if available or RATE_LIMITED without hammering upstream
@@ -154,7 +156,16 @@ export async function fetchOpenMeteoRaw(
         const sourceLat = data.latitude ?? lat;
         const sourceLng = data.longitude ?? lng;
         const distKm = calculateHaversineDistanceKm(lat, lng, sourceLat, sourceLng);
-        const validTime = data.current.time ? new Date(data.current.time).toISOString() : new Date().toISOString();
+        // Convert Open-Meteo local wall-clock time using utc_offset_seconds so UTC servers do not shift IST by +05:30
+        const validTime =
+          parseLocalWallTimeToUtcIso(data.current.time, data.utc_offset_seconds) ||
+          new Date().toISOString();
+
+        // Populate alias on current so legacy readers expecting direct_normal_irradiance remain compatible with GHI
+        const currentAny = data.current as Record<string, unknown>;
+        if (typeof currentAny.shortwave_radiation === 'number' && typeof currentAny.direct_normal_irradiance !== 'number') {
+          currentAny.direct_normal_irradiance = currentAny.shortwave_radiation;
+        }
 
         // Check if secondary fields are present or incomplete (DEGRADED)
         const hasRelativeHumidity = typeof data.current.relative_humidity_2m === 'number';

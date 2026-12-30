@@ -14,6 +14,7 @@ import {
   NormalizationValidationStatus,
 } from './thermaShieldRecord.js';
 import { kmhToMs, calculateDewPoint } from './unitConverter.js';
+import { parseLocalWallTimeToUtcIso } from '../data/openMeteoLimiter.js';
 
 // Helper to determine if a payload represents accessible, non-failed data
 function isPayloadOperational(availability: string): boolean {
@@ -42,13 +43,17 @@ export function normalizeOpenMeteoPayload(
   const sp = isOperational && typeof current?.surface_pressure === 'number' && !isNaN(current.surface_pressure)
     ? Math.round(current.surface_pressure * 10) / 10
     : null;
-  // If solar radiation is not in payload, strictly null (never substitute 0)
-  const solar = isOperational && typeof current?.direct_normal_irradiance === 'number' && !isNaN(current.direct_normal_irradiance)
-    ? Math.round(current.direct_normal_irradiance)
+  // Prefer Global Horizontal Irradiance (shortwave_radiation, W/m²); fall back to DNI only if legacy mock omits GHI
+  const rawSolar = (current as Record<string, unknown> | undefined)?.shortwave_radiation ?? current?.direct_normal_irradiance;
+  const solar = isOperational && typeof rawSolar === 'number' && !isNaN(rawSolar)
+    ? Math.round(rawSolar)
     : null;
   const dp = (temp !== null && rh !== null) ? calculateDewPoint(temp, rh) : null;
 
-  const timestamp = current?.time ? new Date(current.time).toISOString() : payload.retrievedAt;
+  const timestamp =
+    parseLocalWallTimeToUtcIso(current?.time, payload.rawData?.utc_offset_seconds) ||
+    payload.validTime ||
+    payload.retrievedAt;
   const qualityStatus: NormalizationQualityStatus = isOperational ? (temp !== null ? 'VALID' : 'UNAVAILABLE') : 'UNAVAILABLE';
   const validationStatus: NormalizationValidationStatus = isOperational
     ? (payload.availability === 'DEGRADED' ? 'PARTIAL' : 'VERIFIED')
@@ -120,7 +125,7 @@ export function normalizeEcmwfPayload(
     ? Math.round(data.solar_radiation_wm2)
     : null;
 
-  const timestamp = payload.run || payload.retrievedAt;
+  const timestamp = payload.validTime || payload.run || payload.retrievedAt;
   const qualityStatus: NormalizationQualityStatus = isOperational ? (temp !== null ? 'VALID' : 'UNAVAILABLE') : 'UNAVAILABLE';
   const validationStatus: NormalizationValidationStatus = isOperational
     ? (payload.availability === 'DEGRADED' ? 'PARTIAL' : 'VERIFIED')
@@ -194,7 +199,7 @@ export function normalizeNoaaGfsPayload(
     ? data.precip_rate_mm_hr
     : null;
 
-  const timestamp = data?.runTime || payload.retrievedAt;
+  const timestamp = payload.validTime || data?.runTime || payload.retrievedAt;
   const qualityStatus: NormalizationQualityStatus = isOperational ? (temp !== null ? 'VALID' : 'UNAVAILABLE') : 'UNAVAILABLE';
   const validationStatus: NormalizationValidationStatus = isOperational
     ? (payload.availability === 'DEGRADED' ? 'PARTIAL' : 'VERIFIED')
@@ -398,7 +403,8 @@ export function normalizeNasaPowerPayload(
     ? Math.round(sample.solarIrradianceWm2)
     : null;
 
-  const timestamp = payload.retrievedAt;
+  // Preserve actual valid/observation period timestamp — never mask staleness with retrievedAt
+  const timestamp = payload.validTime || payload.run || '';
   const qualityStatus: NormalizationQualityStatus = isOperational ? (temp !== null ? 'VALID' : 'UNAVAILABLE') : 'UNAVAILABLE';
   const validationStatus: NormalizationValidationStatus = isOperational
     ? (payload.availability === 'DEGRADED' ? 'PARTIAL' : 'VERIFIED')
@@ -467,12 +473,13 @@ export function normalizeImdPayload(
     ? station.rainfallPast24hMm
     : null;
 
-  const timestamp = station?.observedAt || payload.retrievedAt;
+  // Never substitute retrievedAt, requested coords, or 0 distance for missing IMD station metadata
+  const timestamp = station?.observedAt || payload.validTime || '';
   const qualityStatus: NormalizationQualityStatus = isOperational ? (temp !== null ? 'VALID' : 'UNAVAILABLE') : 'UNAVAILABLE';
   const validationStatus: NormalizationValidationStatus = isOperational
     ? (payload.availability === 'DEGRADED' ? 'PARTIAL' : 'VERIFIED')
     : (payload.availability as NormalizationValidationStatus);
-  const recordId = generateNormalizedRecordId('IMD', 'IMD-AWS-Mesh', payload.latitude, payload.longitude, timestamp);
+  const recordId = generateNormalizedRecordId('IMD', 'IMD-AWS-Mesh', payload.latitude, payload.longitude, timestamp || 'unavailable');
 
   return {
     recordId,
@@ -490,14 +497,14 @@ export function normalizeImdPayload(
     provider: 'India Meteorological Department (Mausam)',
     dataset: 'AWS-Surface-Observatory',
     model: payload.model || 'IMD In-Situ Station',
-    run: timestamp,
-    issuedAt: payload.issuedAt || timestamp,
-    validTime: payload.validTime || timestamp,
+    run: payload.run ?? null,
+    issuedAt: payload.issuedAt ?? null,
+    validTime: station?.observedAt || payload.validTime || null,
     forecastLeadHours: 0,
-    sourceLatitude: payload.sourceLatitude ?? payload.latitude,
-    sourceLongitude: payload.sourceLongitude ?? payload.longitude,
+    sourceLatitude: payload.sourceLatitude ?? null,
+    sourceLongitude: payload.sourceLongitude ?? null,
     spatialMethod: payload.spatialMethod ?? 'STATION',
-    spatialDistanceKm: payload.spatialDistanceKm ?? 0,
+    spatialDistanceKm: payload.spatialDistanceKm ?? null,
     resolution: payload.resolution || 'Station point (~1km radius)',
     dataType: payload.dataType,
     sourceRole: payload.sourceRole,

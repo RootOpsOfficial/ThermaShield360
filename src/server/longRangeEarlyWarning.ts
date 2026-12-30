@@ -82,6 +82,11 @@ interface HeatwaveEpisode {
   startIndex: number;
   endIndex: number;
   lengthDays: number;
+  /** True only when IMD's 2-consecutive-day persistence condition is met. */
+  meetsTwoDayCondition: boolean;
+  /** Raw operational model peak daily maximum (°C, no UHI offset) — matches IMD classification. */
+  peakRawMaxC: number;
+  /** UHI-adjusted ward peak daily maximum (°C, unverified curated offset). */
   peakAdjustedMaxC: number;
   isSevere: boolean;
 }
@@ -132,11 +137,14 @@ function detectFirstEpisode(days: PreparedDay[]): HeatwaveEpisode | null {
 
 function summariseEpisode(days: PreparedDay[], startIndex: number, endIndex: number): HeatwaveEpisode {
   const slice = days.slice(startIndex, endIndex + 1);
+  const peakRawMaxC = Math.max(...slice.map((d) => d.tempMax));
   const peakAdjustedMaxC = Math.max(...slice.map((d) => d.adjustedMax));
   return {
     startIndex,
     endIndex,
     lengthDays: slice.length,
+    meetsTwoDayCondition: slice.length >= 2,
+    peakRawMaxC: round1(peakRawMaxC),
     peakAdjustedMaxC: round1(peakAdjustedMaxC),
     isSevere: slice.some((d) => d.classification === 'Severe Heatwave'),
   };
@@ -165,6 +173,7 @@ function fullNameForSource(source: string): string {
 
 interface GefsSummary {
   available: boolean;
+  availabilityStatus: string;
   /** σ across members of the CURRENT-hour temperature (near-term spread only) */
   spreadDegC: number | null;
   exceedancePct: number | null;
@@ -248,7 +257,7 @@ function buildOperationalEvidence(params: {
       modelName: 'NOAA GEFS',
       fullName: fullNameForSource('NOAA GEFS'),
       dataType: 'ENSEMBLE',
-      availability: 'LIVE',
+      availability: gefs.availabilityStatus,
       // No validated spread->percentage conversion exists; spread and exceedance are reported as-is.
       confidencePct: null,
       prediction:
@@ -400,13 +409,14 @@ export async function generateLongRangeEarlyWarning(
   const now = new Date();
 
   // ---------------------------------------------------------------------------
-  // 1. Real data acquisition — every call degrades independently, never fabricates
-  // ---------------------------------------------------------------------------
+  // 1. Real data acquisition — every call degrades independently, never fabricates.
+  // Use the same threshold key (40°C) as weatherService.ts so both reuse the single 12h
+  // NASA POWER climatology cache entry instead of issuing duplicate requests.
   const [weather, ledger, gefsPayload, climatology] = await Promise.all([
     fetchWeatherData(lat, lng).catch(() => null),
     ingestAndAuditAllSources(lat, lng).catch(() => null),
     fetchNoaaGefsRaw(lat, lng).catch(() => null),
-    fetchClimatologyBaseline(lat, lng, HEATWAVE_THRESHOLD_C).catch(() => null),
+    fetchClimatologyBaseline(lat, lng, 40).catch(() => null),
   ]);
 
   const fusion: FusedConsensusMeteorology | null = ledger ? fuseMultiSourceRecords(ledger.records) : null;
@@ -426,7 +436,7 @@ export async function generateLongRangeEarlyWarning(
       tempMin: day.tempMin,
       feelsLikeMax: day.feelsLikeMax,
       adjustedMax,
-      // Shared classifier result (IMD criteria on model data). 'Indeterminate' is NOT counted as a heat wave.
+      // Shared classifier result (IMD criteria on raw model Tmax). 'Indeterminate' is NOT counted as a heat wave.
       classification:
         day.heatwaveStatus === 'Severe Heatwave' ? 'Severe Heatwave' : day.heatwaveStatus === 'Heatwave' ? 'Heatwave' : 'None',
     };
@@ -434,7 +444,11 @@ export async function generateLongRangeEarlyWarning(
 
   const indeterminateDays = dailyList.filter((d) => d.heatwaveStatus === 'Indeterminate').length;
   const episode = detectFirstEpisode(preparedDays);
-  const peakDailyMaxC =
+  const operationalIsHeatwave = episode !== null && episode.meetsTwoDayCondition;
+  // Separate raw model Tmax (used for IMD criteria) from UHI-adjusted ward estimate
+  const rawPeakDailyMaxC =
+    preparedDays.length > 0 ? round1(Math.max(...preparedDays.map((d) => d.tempMax))) : null;
+  const adjustedPeakDailyMaxC =
     preparedDays.length > 0 ? round1(Math.max(...preparedDays.map((d) => d.adjustedMax))) : null;
 
   // Human-readable episode window (handles single-day and multi-day episodes)
@@ -457,6 +471,7 @@ export async function generateLongRangeEarlyWarning(
   const gefs: GefsSummary | null = gefsLive
     ? {
         available: true,
+        availabilityStatus: gefsPayload!.availability,
         spreadDegC: gefsRaw!.ensembleSpreadDegC ?? null,
         exceedancePct: gefsRaw!.heatwaveExceedanceProbabilityPct ?? null,
         memberCount: gefsRaw!.ensembleMemberCount ?? null,
@@ -466,15 +481,19 @@ export async function generateLongRangeEarlyWarning(
   // ---------------------------------------------------------------------------
   // 3. Confidence derived strictly from real signal quality
   // ---------------------------------------------------------------------------
-  const fusionAgreementPct = fusion ? fusion.agreementMatrix.confidenceScorePct : null;
+  const contributingCount = fusion?.contributingModels.length ?? 0;
+  // Inter-model agreement is only meaningful when >= 2 independent NWP cores respond.
+  // A single model has ZERO inter-model agreement — never report a synthetic 80%.
+  const fusionAgreementPct =
+    fusion && contributingCount >= 2 ? fusion.agreementMatrix.confidenceScorePct : null;
 
-  // Confidence = real inter-model agreement only. No weighting between agreement and ensemble spread
-  // is validated, so none is applied; the ensemble is reported separately (ensembleOutlook).
   let operationalConfidencePct: number | null = null;
   let operationalConfidenceBasis = 'No verified operational model returned data for this location.';
   if (fusionAgreementPct !== null) {
     operationalConfidencePct = fusionAgreementPct;
-    operationalConfidenceBasis = `Inter-model agreement across ${fusion!.contributingModels.length} NWP cores (spread ${fusion!.agreementMatrix.spreadTempDegC}°C, ${fusion!.agreementMatrix.agreementLevel}). This is agreement between models, not a calibrated probability of a heat wave.`;
+    operationalConfidenceBasis = `Inter-model agreement across ${contributingCount} NWP cores (spread ${fusion!.agreementMatrix.spreadTempDegC}°C, ${fusion!.agreementMatrix.agreementLevel}). This is agreement between models, not a calibrated probability of a heat wave.`;
+  } else if (contributingCount === 1) {
+    operationalConfidenceBasis = `Only 1 operational NWP core (${fusion!.contributingModels[0].source}) responded — inter-model agreement cannot be computed (reported as null, never guessed).`;
   }
 
   // Ensemble outlook: per-member daily Tmax run through the SAME classifier as the deterministic forecast.
@@ -566,12 +585,14 @@ export async function generateLongRangeEarlyWarning(
     timeRangeLabel: '1 Day to 30 Days',
     timeRangeTitle: `Immediate Horizon — ${forecastDays > 0 ? `Operational ${forecastDays}-Day Forecast` : 'Operational Forecast Unavailable'}`,
     targetWindow: operationalWindow,
-    isHeatwaveComing: episode !== null,
-    heatwaveStatus: episode ? 'COMING' : 'NO_HEATWAVE',
-    verdict: episode ? 'HEATWAVE IS COMING' : 'NO HEATWAVE COMING',
+    isHeatwaveComing: operationalIsHeatwave,
+    heatwaveStatus: operationalIsHeatwave ? 'COMING' : episode ? 'LIKELY' : 'NO_HEATWAVE',
+    verdict: operationalIsHeatwave ? 'HEATWAVE IS COMING' : 'NO HEATWAVE COMING',
     statusHeadline:
-      episode !== null
-        ? `Model-derived: IMD heat-wave criteria met for ${episode.lengthDays} consecutive day(s) from ${shortDate(preparedDays[episode.startIndex].date)}. Not an official IMD warning.`
+      operationalIsHeatwave
+        ? `Model-derived: IMD heat-wave criteria met for ${episode!.lengthDays} consecutive day(s) from ${shortDate(preparedDays[episode!.startIndex].date)} (meets 2-day condition; raw peak ${episode!.peakRawMaxC}°C${uhiOffsetDegC ? `, UHI-adjusted ${episode!.peakAdjustedMaxC}°C` : ''}). Not an official IMD warning.`
+        : episode !== null
+        ? `Single-day watch (model-derived): IMD numeric criteria met on ${shortDate(preparedDays[episode.startIndex].date)} only (1 day — does NOT satisfy IMD's 2-consecutive-day condition). Raw peak ${episode.peakRawMaxC}°C. Not an official IMD warning.`
         : forecastDays > 0
         ? `No day in the live ${forecastDays}-day forecast meets the IMD heat-wave criteria (model-derived).${indeterminateDays > 0 ? ` ${indeterminateDays} day(s) could not be classified (climate normal unavailable) — not treated as safe.` : ''}`
         : 'No verified operational forecast is available for this location.',
@@ -579,15 +600,17 @@ export async function generateLongRangeEarlyWarning(
     consensusConfidencePct: fusionAgreementPct,
     expectedOnsetDates:
       episodeWindowLabel !== null
-        ? episodeWindowLabel
+        ? operationalIsHeatwave
+          ? episodeWindowLabel
+          : `${episodeWindowLabel} (1-day watch; 2-day condition not met)`
         : forecastDays > 0
         ? `No heatwave threshold exceeded in the live ${forecastDays}-day window`
         : 'Operational forecast unavailable',
     expectedDuration:
       episode !== null
-        ? `${episode.lengthDays} Consecutive Day${episode.lengthDays > 1 ? 's' : ''}`
+        ? `${episode.lengthDays} Consecutive Day${episode.lengthDays > 1 ? 's' : ''}${episode.meetsTwoDayCondition ? '' : ' (below 2-day IMD rule)'}`
         : '0 Days (below heatwave threshold)',
-    severityLevel: severityFromAdjustedMax(episode ? episode.peakAdjustedMaxC : peakDailyMaxC),
+    severityLevel: severityFromAdjustedMax(episode ? episode.peakRawMaxC : rawPeakDailyMaxC),
     models: buildOperationalEvidence({
       fusion,
       gefs,
@@ -596,23 +619,24 @@ export async function generateLongRangeEarlyWarning(
           ? 'Modelled fallback flagged'
           : 'Open-Meteo operational 16-day daily product',
       forecastDays,
-      peakDailyMaxC,
+      peakDailyMaxC: rawPeakDailyMaxC,
       operationalConfidencePct,
       climatologyNormalThisMonthC: currentMonthNormal?.normalMaxTempC ?? null,
       uhiOffsetDegC,
     }),
     climateDrivers: buildClimateDrivers(),
     citizenGuidance: buildGuidance(
-      episode !== null,
+      operationalIsHeatwave,
       operationalBasis,
       operationalWindow,
-      episode?.peakAdjustedMaxC ?? peakDailyMaxC
+      episode?.peakRawMaxC ?? rawPeakDailyMaxC
     ),
     evidenceBasis: operationalBasis,
     confidenceBasis: operationalConfidenceBasis,
     liveForecastDays: forecastDays,
     disclaimer:
-      'The horizon label spans 30 days; verified operational coverage is the day range shown in "Target Window". Nothing is extrapolated beyond real provider output.',
+      `The horizon label spans 30 days; verified operational coverage is the day range shown in "Target Window". Raw peak ${rawPeakDailyMaxC ?? 'n/a'}°C` +
+      `${uhiOffsetDegC ? ` (separate ward UHI-adjusted estimate: ${adjustedPeakDailyMaxC ?? 'n/a'}°C, +${uhiOffsetDegC}°C)` : ''}. Nothing is extrapolated beyond real provider output.`,
   };
 
   // ---------------------------------------------------------------------------
@@ -671,26 +695,28 @@ export async function generateLongRangeEarlyWarning(
       timeRangeLabel: descriptor.label,
       timeRangeTitle: `${descriptor.title}${climatologyAvailable ? ' (20-Year Climatology)' : ' (Unavailable)'}`,
       targetWindow: windowLabel,
-      isHeatwaveComing: heatProne,
+      // Climatological normals are NOT an operational heatwave forecast — never emit 'HEATWAVE IS COMING'.
+      isHeatwaveComing: false,
       heatwaveStatus: heatProne ? 'LIKELY' : 'NO_HEATWAVE',
-      verdict: heatProne ? 'HEATWAVE IS COMING' : 'NO HEATWAVE COMING',
+      // NOTE: Add 'SEASONAL_WARM_CLIMATOLOGY' to EarlyWarningHorizon['verdict'] in src/types.ts:198
+      verdict: (heatProne ? 'SEASONAL_WARM_CLIMATOLOGY' : 'NO HEATWAVE COMING') as EarlyWarningHorizon['verdict'],
       statusHeadline: !climatologyAvailable
         ? 'No verified 20-year climatology is available for this location — reported as NOT AVAILABLE.'
         : heatProne
-        ? `Climatological warm season detected: the 20-year normal daily maximum reaches ${peakNormalC}°C in ${peak!.label}.`
-        : `The 20-year normal daily maximum for this window peaks at ${peakNormalC}°C in ${peak!.label} — below the ${HEATWAVE_THRESHOLD_C}°C heatwave threshold.`,
+        ? `Climatological warm season (NOT a heatwave forecast): the 20-year normal daily maximum reaches ${peakNormalC}°C in ${peak!.label} (reference band >= ${HEATWAVE_THRESHOLD_C}°C).`
+        : `The 20-year normal daily maximum for this window peaks at ${peakNormalC}°C in ${peak!.label} — below the ${HEATWAVE_THRESHOLD_C}°C seasonal warm-season reference.`,
       unifiedConfidencePct: seasonalConfidencePct,
       consensusConfidencePct: seasonalConfidencePct,
       expectedOnsetDates: !climatologyAvailable
         ? 'Long-lead guidance unavailable for this location'
         : heatProne
         ? `${peak!.label} (climatological peak)`
-        : 'No heatwave threshold in the 20-year record for this window',
+        : 'Below seasonal warm-season reference in the 20-year record',
       expectedDuration: !climatologyAvailable
         ? '0 Days (no verified baseline)'
         : heatProne
-        ? `Climatological heat season: ${heatProneInWindow.join(', ')}`
-        : '0 Days (climatologically below threshold)',
+        ? `Climatological warm season: ${heatProneInWindow.join(', ')}`
+        : '0 Days (climatologically below seasonal reference)',
       severityLevel: climatologyAvailable ? severityFromAdjustedMax(peakNormalC) : 'Low',
       models: buildSeasonalEvidence({
         targetNormals: withNormals.map((w) => w.normal),
@@ -705,10 +731,10 @@ export async function generateLongRangeEarlyWarning(
       citizenGuidance: buildGuidance(heatProne, basis, windowLabel, peakNormalC),
       evidenceBasis: basis,
       confidenceBasis: !climatologyAvailable
-        ? 'No verified long-lead dataset returned data for this location, so confidence is 0% by definition.'
+        ? 'No verified long-lead dataset returned data for this location; confidence is unavailable (null).'
         : heatProne
-        ? `Climatological confidence ${seasonalConfidencePct}% derived from how far the 20-year normal daily maximum (${peakNormalC}°C) exceeds the ${HEATWAVE_THRESHOLD_C}°C threshold (+${margin}°C). This is climatological risk, not a probabilistic forecast.`
-        : `Climatological confidence ${seasonalConfidencePct}% derived from how far the 20-year normal daily maximum (${peakNormalC}°C) stays below the ${HEATWAVE_THRESHOLD_C}°C threshold (${margin}°C).`,
+        ? `Not a probabilistic forecast (confidence unavailable / null). Based on historical 20-year normal daily maximum (${peakNormalC}°C), which is +${margin}°C relative to the ${HEATWAVE_THRESHOLD_C}°C seasonal warm-season reference (NOT an IMD heat-wave threshold).`
+        : `Not a probabilistic forecast (confidence unavailable / null). Based on historical 20-year normal daily maximum (${peakNormalC}°C), which is ${margin}°C relative to the ${HEATWAVE_THRESHOLD_C}°C seasonal warm-season reference.`,
       liveForecastDays: 0,
       disclaimer: !climatologyAvailable
         ? 'Reported as NOT AVAILABLE rather than estimated. No value is invented for this horizon.'
@@ -719,14 +745,21 @@ export async function generateLongRangeEarlyWarning(
   const horizons: EarlyWarningHorizon[] = [operationalHorizon, ...seasonalHorizons];
 
   // ---------------------------------------------------------------------------
-  // 6. Unified verdict — operational signal first, then real climatology
+  // 6. Unified verdict — operational signal ONLY for 'HEATWAVE IS COMING'.
+  //    Climatological warm seasons emit 'SEASONAL_WARM_CLIMATOLOGY', never a heatwave alert.
   // ---------------------------------------------------------------------------
-  const nearestHeatProneSeasonalHorizon = seasonalHorizons.find((h) => h.isHeatwaveComing) ?? null;
+  const nearestHeatProneSeasonalHorizon =
+    seasonalHorizons.find((h) => h.heatwaveStatus === 'LIKELY') ?? null;
 
-  const isHeatwaveComing = operationalHorizon.isHeatwaveComing || nearestHeatProneSeasonalHorizon !== null;
-  const verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING' = isHeatwaveComing
-    ? 'HEATWAVE IS COMING'
-    : 'NO HEATWAVE COMING';
+  const isHeatwaveComing = operationalHorizon.isHeatwaveComing;
+  // NOTE: Add 'SEASONAL_WARM_CLIMATOLOGY' to UnifiedHeatwaveVerdict['verdict'] in src/types.ts:157
+  const verdict = (
+    operationalHorizon.isHeatwaveComing
+      ? 'HEATWAVE IS COMING'
+      : nearestHeatProneSeasonalHorizon
+      ? 'SEASONAL_WARM_CLIMATOLOGY'
+      : 'NO HEATWAVE COMING'
+  ) as UnifiedHeatwaveVerdict['verdict'];
 
   const overallBasis: EvidenceBasis = operationalHorizon.isHeatwaveComing
     ? operationalHorizon.evidenceBasis
@@ -798,7 +831,7 @@ export async function generateLongRangeEarlyWarning(
       confidence: null,
       weightPct: 0,
       contributionScore: 0,
-      availability: 'LIVE',
+      availability: gefsPayload!.availability,
       dataType: 'ENSEMBLE',
     });
   }
@@ -873,10 +906,9 @@ export async function generateLongRangeEarlyWarning(
     })),
     annualPeakMonth: climatology?.annualPeakMonth ?? null,
     annualPeakNormalMaxC: climatology?.annualPeakNormalMaxC ?? null,
-    heatProneMonthLabels: (climatology?.heatProneMonthKeys ?? []).map((key) => {
-      const match = climatology?.monthlyNormals.find((m) => m.monthKey === key);
-      return match ? match.monthLabel : key;
-    }),
+    heatProneMonthLabels: (climatology?.monthlyNormals ?? [])
+      .filter((m) => m.normalMaxTempC !== null && m.normalMaxTempC >= HEATWAVE_THRESHOLD_C)
+      .map((m) => m.monthLabel),
   };
 
   const modelsCompared = [

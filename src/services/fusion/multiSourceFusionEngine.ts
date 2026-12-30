@@ -1,6 +1,12 @@
 import { ThermaShieldNormalizedRecord } from '../normalization/thermaShieldRecord.js';
+import { calculateDewPoint } from '../normalization/unitConverter.js';
 
-export type AgreementLevel = 'STRONG_AGREEMENT' | 'MODERATE_AGREEMENT' | 'DIVERGENCE_DETECTED';
+export type AgreementLevel =
+  | 'STRONG_AGREEMENT'
+  | 'MODERATE_AGREEMENT'
+  | 'DIVERGENCE_DETECTED'
+  | 'SINGLE_SOURCE'
+  | 'NO_DATA';
 
 export interface ModelContribution {
   source: string;
@@ -43,7 +49,7 @@ export interface InterModelAgreementMatrix {
   medianTempC: number | null;
   spreadRhPct: number;
   agreementLevel: AgreementLevel;
-  confidenceScorePct: number;
+  confidenceScorePct: number | null;
   divergenceAlert?: {
     isDivergent: boolean;
     headline: string;
@@ -179,23 +185,23 @@ export function fuseMultiSourceRecords(
 
   // If no live operational records available, return safe NULL state with 0% confidence
   if (activeRecords.length === 0) {
-    return {
-      fusedTemperatureC: null,
-      fusedHumidityPct: null,
-      fusedWindSpeedMs: null,
-      fusedSolarRadiationWm2: null,
-      fusedPressureHpa: null,
-      fusedDewPointC: null,
-      climatologicalAnomalyDegC: null,
-      groundObservation: null,
-      agreementMatrix: {
-        spreadTempDegC: 0,
-        stdDevTempDegC: 0,
-        meanTempC: null,
-        medianTempC: null,
-        spreadRhPct: 0,
-        agreementLevel: 'MODERATE_AGREEMENT',
-        confidenceScorePct: 0,
+  return {
+    fusedTemperatureC: null,
+    fusedHumidityPct: null,
+    fusedWindSpeedMs: null,
+    fusedSolarRadiationWm2: null,
+    fusedPressureHpa: null,
+    fusedDewPointC: null,
+    climatologicalAnomalyDegC: null,
+    groundObservation: null,
+    agreementMatrix: {
+      spreadTempDegC: 0,
+      stdDevTempDegC: 0,
+      meanTempC: null,
+      medianTempC: null,
+      spreadRhPct: 0,
+      agreementLevel: 'NO_DATA',
+      confidenceScorePct: 0,
         divergenceAlert: {
           isDivergent: false,
           headline: 'No Live Operational Sources Available',
@@ -236,27 +242,37 @@ export function fuseMultiSourceRecords(
   const spreadRh = rhs.length > 0 ? Math.max(...rhs) - Math.min(...rhs) : 0;
 
   // Agreement Classification & Dynamically Calculated Confidence
-  let agreementLevel: AgreementLevel = 'STRONG_AGREEMENT';
-  let confidenceScorePct = Math.min(95, Math.max(50, 75 + activeRecords.length * 5));
+  // Single active model has NO inter-model spread — report SINGLE_SOURCE with null confidence (never fake 80% agreement).
+  let agreementLevel: AgreementLevel = 'SINGLE_SOURCE';
+  let confidenceScorePct: number | null = null;
   let divergenceAlert: InterModelAgreementMatrix['divergenceAlert'];
 
-  if (spreadTemp > 3.0) {
-    agreementLevel = 'DIVERGENCE_DETECTED';
-    confidenceScorePct = Math.max(30, Math.round(85 - spreadTemp * 8));
-    divergenceAlert = {
-      isDivergent: true,
-      headline: 'Model Divergence Detected Across Operational Streams',
-      details: `Disagreement detected: Models exhibit a ${spreadTemp}°C spread (Min: ${minTemp}°C, Max: ${maxTemp}°C). Confidence reduced to ${confidenceScorePct}%. Compare cycle run and valid times before civic escalation.`,
-      affectedModels: activeRecords.map((r) => `${r.source}: ${(r.temperatureC as number).toFixed(1)}°C (Run: ${r.run || 'N/A'}, Valid: ${r.validTime || 'N/A'})`),
-      recommendedAction: 'Authorities should continue monitoring the upcoming model cycles before issuing irreversible civic escalations.',
-    };
-  } else if (spreadTemp > 1.5) {
-    agreementLevel = 'MODERATE_AGREEMENT';
-    confidenceScorePct = Math.min(85, confidenceScorePct);
+  if (activeRecords.length >= 2) {
+    agreementLevel = 'STRONG_AGREEMENT';
+    confidenceScorePct = Math.min(95, Math.max(50, 75 + activeRecords.length * 5));
+
+    if (spreadTemp > 3.0) {
+      agreementLevel = 'DIVERGENCE_DETECTED';
+      confidenceScorePct = Math.max(30, Math.round(85 - spreadTemp * 8));
+      divergenceAlert = {
+        isDivergent: true,
+        headline: 'Model Divergence Detected Across Operational Streams',
+        details: `Disagreement detected: Models exhibit a ${spreadTemp}°C spread (Min: ${minTemp}°C, Max: ${maxTemp}°C). Confidence reduced to ${confidenceScorePct}%. Compare cycle run and valid times before civic escalation.`,
+        affectedModels: activeRecords.map((r) => `${r.source}: ${(r.temperatureC as number).toFixed(1)}°C (Run: ${r.run || 'N/A'}, Valid: ${r.validTime || 'N/A'})`),
+        recommendedAction: 'Authorities should continue monitoring the upcoming model cycles before issuing irreversible civic escalations.',
+      };
+    } else if (spreadTemp > 1.5) {
+      agreementLevel = 'MODERATE_AGREEMENT';
+      confidenceScorePct = Math.min(85, confidenceScorePct);
+    }
   }
 
-  // Dynamic Re-weighting: Normalize weights across active live operational models to exactly 100%
-  const rawWeights = activeRecords.map((rec) => BASE_WEIGHTS[rec.source] || 0.15);
+  // Dynamic Re-weighting: Normalize weights across active live operational models to exactly 100%.
+  // DEGRADED records (partial coverage) are down-weighted relative to full LIVE streams.
+  const rawWeights = activeRecords.map((rec) => {
+    const base = BASE_WEIGHTS[rec.source] || 0.15;
+    return rec.availability === 'DEGRADED' ? base * 0.5 : base;
+  });
   const totalRawWeight = rawWeights.reduce((a, b) => a + b, 0);
 
   let weightedTempSum = 0;
@@ -312,25 +328,14 @@ export function fuseMultiSourceRecords(
   const fusedSolar = totalSolarWeight > 0 ? Math.round(weightedSolarSum / totalSolarWeight) : null;
   const fusedPressure = totalPressureWeight > 0 ? Math.round((weightedPressureSum / totalPressureWeight) * 10) / 10 : null;
 
-  // Magnus-Tetens Dew Point for fused consensus
-  let fusedDewPoint: number | null = null;
-  if (fusedTemp !== null && fusedRh !== null) {
-    const a = 17.625;
-    const b = 243.04;
-    const alpha = Math.log(Math.max(1, fusedRh) / 100) + (a * fusedTemp) / (b + fusedTemp);
-    fusedDewPoint = Math.min(fusedTemp, Math.round(((b * alpha) / (a - alpha)) * 10) / 10);
-  }
+  // Reuse shared Magnus-Tetens helper from unitConverter.ts
+  const fusedDewPoint: number | null =
+    fusedTemp !== null && fusedRh !== null ? calculateDewPoint(fusedTemp, fusedRh) : null;
 
-  // Climatological departure calculation: Delta T = Fused Forecast - ERA5 30-year normal
-  const era5Rec = unquarantined.find(
-    (r) =>
-      r.sourceRole === 'REANALYSIS' &&
-      (r.availability === 'LIVE' || r.availability === 'DEGRADED') &&
-      typeof r.temperatureC === 'number'
-  );
-  const climatologicalAnomalyDegC = era5Rec?.temperatureC != null
-    ? Math.round((fusedTemp - era5Rec.temperatureC) * 10) / 10
-    : null;
+  // Do NOT subtract a single T-7d ERA5 daily mean from current-hour fusedTemp as a "climatological anomaly".
+  // Climatological departure is only scientifically valid against a genuine multi-year same-period normal
+  // (e.g., NASA POWER 20-year monthly normals), which is not part of this raw operational record array.
+  const climatologicalAnomalyDegC: number | null = null;
 
   // Ground Observation Truth & Bias Offset (Obs - Fused NWP)
   const groundObservation: GroundObservationTruth | null = liveObs && typeof liveObs.temperatureC === 'number'
@@ -355,6 +360,9 @@ export function fuseMultiSourceRecords(
     divergenceAlert,
   };
 
+  const usesOpenMeteoProxy = activeRecords.some((r) => r.source === 'ECMWF IFS' || r.source === 'NOAA GFS' || r.source === 'Open-Meteo');
+  const proxyNote = usesOpenMeteoProxy ? ' [transport: Open-Meteo proxy gateway]' : '';
+
   return {
     fusedTemperatureC: fusedTemp,
     fusedHumidityPct: fusedRh,
@@ -368,6 +376,6 @@ export function fuseMultiSourceRecords(
     contributingModels,
     sourceComparison: buildSourceComparison(unquarantined, fusedTemp, activeRecords),
     consensusTimestamp: new Date().toISOString(),
-    provenanceSummary: `Fused consensus across ${activeRecords.length} live operational sources (${activeRecords.map((r) => r.source).join(', ')})`,
+    provenanceSummary: `Fused consensus across ${activeRecords.length} live operational source(s) (${activeRecords.map((r) => r.source).join(', ')})${proxyNote}`,
   };
 }
