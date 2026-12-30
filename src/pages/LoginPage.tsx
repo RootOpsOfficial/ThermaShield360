@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { useAuth, UserRole, InstitutionalRequestPayload } from '../context/AuthContext.js';
+import { useAuth, UserRole, InstitutionalRequestPayload, isDemoLoginEnabled } from '../context/AuthContext.js';
 import { useWorkspace } from '../context/WorkspaceContext.js';
 import { useCitizen } from '../context/CitizenContext.js';
 import { useMunicipal } from '../context/MunicipalContext.js';
 import { useHealthcare } from '../context/HealthcareContext.js';
 import { useDisaster } from '../context/DisasterContext.js';
 import { useNavigationHistory } from '../context/NavigationHistoryContext.js';
-import { supabase } from '../lib/supabase.js';
+import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 import {
   ShieldAlert,
   Mail,
@@ -269,6 +269,12 @@ export const LoginPage: React.FC = () => {
   const fetchPendingRequests = async () => {
     setIsLoadingRequests(true);
     setApprovalsError(null);
+    if (!supabase) {
+      setApprovalsError('Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.');
+      setPendingRequests([]);
+      setIsLoadingRequests(false);
+      return;
+    }
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
@@ -301,6 +307,10 @@ export const LoginPage: React.FC = () => {
 
   const handleReviewRequest = async (requestId: string, decision: 'approved' | 'rejected') => {
     setApprovalsError(null);
+    if (!supabase) {
+      setApprovalsError('Authentication service is not configured.');
+      return;
+    }
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
@@ -513,6 +523,16 @@ export const LoginPage: React.FC = () => {
                 Request Access
               </button>
             </div>
+
+            {/* Missing Supabase Configuration Notice */}
+            {!isSupabaseConfigured && (
+              <div className="mb-4 p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="flex-1">
+                  Authentication is not configured for this build. Set <code className="font-mono">VITE_SUPABASE_URL</code> and <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> and rebuild.
+                </div>
+              </div>
+            )}
 
             {/* Error Banner */}
             {activeError && (
@@ -1109,7 +1129,8 @@ export const LoginPage: React.FC = () => {
               </div>
             )}
 
-            {/* Quick Demo Profiles (All 5 Roles) */}
+            {/* Quick Demo Profiles (strictly gated to local dev with VITE_ENABLE_DEMO_LOGIN=true) */}
+            {isDemoLoginEnabled && (
             <div className="mt-4 pt-3 border-t border-slate-100">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1.5">
                 Instant Demo Access (All 5 Roles):
@@ -1152,6 +1173,7 @@ export const LoginPage: React.FC = () => {
                 </button>
               </div>
             </div>
+            )}
           </div>
         </div>
       </div>

@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { supabase } from '../lib/supabase.js';
+import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
+
+export const isDemoLoginEnabled = Boolean(
+  (import.meta as any).env?.DEV &&
+  (import.meta as any).env?.VITE_ENABLE_DEMO_LOGIN === 'true'
+);
 
 export type UserRole = 'citizen' | 'worker' | 'municipal' | 'healthcare' | 'disaster_management';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'disabled';
@@ -104,6 +109,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearError = useCallback(() => setError(null), []);
 
   const getAuthToken = useCallback(async (): Promise<string | null> => {
+    if (!supabase) return null;
     try {
       const { data } = await supabase.auth.getSession();
       return data?.session?.access_token || null;
@@ -146,28 +152,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     // Try direct Supabase query
-    try {
-      const { data } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
+    if (supabase) {
+      try {
+        const { data } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', userId)
+          .maybeSingle();
 
-      if (data) {
-        return {
-          id: data.id,
-          email: data.email || email,
-          name: data.full_name || 'User',
-          role: data.role || 'citizen',
-          approval_status: data.approval_status || 'approved',
-          onboarding_completed: Boolean(data.onboarding_completed),
-          organization: data.organization,
-          department: data.department,
-          city: data.city,
-        };
+        if (data) {
+          return {
+            id: data.id,
+            email: data.email || email,
+            name: data.full_name || 'User',
+            role: data.role || 'citizen',
+            approval_status: data.approval_status || 'approved',
+            onboarding_completed: Boolean(data.onboarding_completed),
+            organization: data.organization,
+            department: data.department,
+            city: data.city,
+          };
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
 
     // Safe default profile: only 'worker' if requested during public registration, otherwise 'citizen'.
@@ -243,6 +251,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     async function initAuth() {
       setIsLoading(true);
+
+      if (!isSupabaseConfigured || !supabase) {
+        if (mounted) {
+          saveLocalUser(null);
+          setError('Authentication service is not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+          setIsLoading(false);
+        }
+        return;
+      }
 
       // 1. Check for OAuth callback error parameters in URL query or hash
       try {
@@ -326,31 +343,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     initAuth();
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (!mounted) return;
+    const authListener = supabase
+      ? supabase.auth.onAuthStateChange(async (event, session) => {
+          if (!mounted) return;
 
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session?.user) {
-        setIsLoading(true);
-        const profile = await fetchProfileForUser(
-          session.user.id,
-          session.user.email || '',
-          session.user.user_metadata
-        );
-        if (mounted) {
-          saveLocalUser(profile);
-          setIsLoading(false);
-        }
-      } else if (event === 'SIGNED_OUT') {
-        if (mounted) {
-          saveLocalUser(null);
-          setIsLoading(false);
-        }
-      }
-    });
+          if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session?.user) {
+            setIsLoading(true);
+            const profile = await fetchProfileForUser(
+              session.user.id,
+              session.user.email || '',
+              session.user.user_metadata
+            );
+            if (mounted) {
+              saveLocalUser(profile);
+              setIsLoading(false);
+            }
+          } else if (event === 'SIGNED_OUT') {
+            if (mounted) {
+              saveLocalUser(null);
+              setIsLoading(false);
+            }
+          }
+        })
+      : null;
 
     return () => {
       mounted = false;
-      authListener?.subscription?.unsubscribe();
+      authListener?.data?.subscription?.unsubscribe();
     };
   }, [fetchProfileForUser, saveLocalUser]);
 
@@ -373,6 +392,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const trimmedEmail = email.trim();
       if (!trimmedEmail || !password) {
         const msg = 'Please enter both your email address and password.';
+        setError(msg);
+        setIsLoading(false);
+        return { success: false, error: msg };
+      }
+
+      if (!supabase) {
+        const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
         setError(msg);
         setIsLoading(false);
         return { success: false, error: msg };
@@ -421,6 +447,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setError(null);
     setIsLoading(true);
 
+    if (!supabase) {
+      const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+
     try {
       const { error: sbError } = await supabase.auth.signInWithOtp({
         email: email.trim(),
@@ -450,6 +483,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (email: string, token: string): Promise<{ success: boolean; error?: string }> => {
       setError(null);
       setIsLoading(true);
+
+      if (!supabase) {
+        const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
+        setError(msg);
+        setIsLoading(false);
+        return { success: false, error: msg };
+      }
 
       try {
         const { data, error: sbError } = await supabase.auth.verifyOtp({
@@ -492,6 +532,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setError(null);
     setIsLoading(true);
 
+    if (!supabase) {
+      setError('Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.');
+      setIsLoading(false);
+      return;
+    }
+
     try {
       const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
       const redirectUrl = window.location.origin;
@@ -514,7 +560,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // accounts.google.com blocks iframe rendering via X-Frame-Options: SAMEORIGIN.
       // Opening data.url in a top-level tab bypasses this restriction cleanly.
       if (isInIframe && data?.url) {
-        window.open(data.url, '_blank');
+        window.open(data.url, '_blank', 'noopener,noreferrer');
         setIsLoading(false);
       }
     } catch (err: any) {
@@ -539,6 +585,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (!trimmedEmail || !password || !trimmedName) {
         const msg = 'Please fill in all required fields (Name, Email, Password).';
+        setError(msg);
+        setIsLoading(false);
+        return { success: false, error: msg };
+      }
+
+      if (!supabase) {
+        const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
         setError(msg);
         setIsLoading(false);
         return { success: false, error: msg };
@@ -637,65 +690,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoading(true);
 
       const token = await getAuthToken();
+      if (!token) {
+        const msg = 'Your session token is unavailable. Please sign in again to complete onboarding.';
+        setError(msg);
+        setIsLoading(false);
+        return { success: false, error: msg };
+      }
 
       try {
-        let savedSuccessfully = false;
+        const res = await fetch('/api/auth/onboarding', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            ...payload,
+            city: payload.city || user.city || 'Pune',
+            organization: payload.organization || user.organization,
+            department: payload.department || user.department,
+          }),
+        });
 
-        if (token) {
-          const res = await fetch('/api/auth/onboarding', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              ...payload,
-              city: payload.city || user.city || 'Pune',
-              organization: payload.organization || user.organization,
-              department: payload.department || user.department,
-            }),
-          });
-
-          if (res.ok) {
-            savedSuccessfully = true;
-          } else {
-            const data = await res.json().catch(() => null);
-            console.warn('[AuthContext] Backend onboarding error:', data?.error);
-          }
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          const msg = data?.error || `Failed to save onboarding data (HTTP ${res.status}).`;
+          setError(msg);
+          setIsLoading(false);
+          return { success: false, error: msg };
         }
 
-        // Direct Supabase fallback if backend fails or table not synced
-        if (!savedSuccessfully) {
-          try {
-            const now = new Date().toISOString();
-            const { error: sbErr } = await supabase
-              .from('user_onboarding')
-              .upsert(
-                {
-                  user_id: user.id,
-                  ...payload,
-                  city: payload.city || user.city || 'Pune',
-                  organization: payload.organization || user.organization,
-                  department: payload.department || user.department,
-                  onboarding_completed: true,
-                  updated_at: now,
-                },
-                { onConflict: 'user_id' }
-              );
-
-            if (!sbErr) {
-              await supabase
-                .from('profiles')
-                .update({ onboarding_completed: true, updated_at: now })
-                .eq('id', user.id);
-              savedSuccessfully = true;
-            }
-          } catch (sbEx) {
-            console.warn('[AuthContext] Direct onboarding fallback error:', sbEx);
-          }
-        }
-
-        // Update local user state
+        // Update local user state only after backend confirms persistence
         const updatedUser: UserProfile = {
           ...user,
           onboarding_completed: true,
@@ -717,9 +742,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [user, getAuthToken, saveLocalUser]
   );
 
-  // Instant Demo Switcher for fast verification of all 5 roles
+  // Instant Demo Switcher (strictly gated to local dev with VITE_ENABLE_DEMO_LOGIN=true)
   const demoLogin = useCallback(
     async (role: UserRole): Promise<boolean> => {
+      if (!isDemoLoginEnabled) {
+        setError('Demo login is disabled in this environment.');
+        return false;
+      }
+
       setIsLoading(true);
       setError(null);
 
@@ -779,24 +809,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         city: 'Pune',
       };
 
-      // Persist in backend
-      try {
-        await fetch('/api/auth/profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: demoUser.id,
-            email: demoUser.email,
-            full_name: demoUser.name,
-            role: demoUser.role,
-            approval_status: demoUser.approval_status,
-            onboarding_completed: demoUser.onboarding_completed,
-          }),
-        });
-      } catch {
-        // ignore
-      }
-
       saveLocalUser(demoUser);
       setIsLoading(false);
       return true;
@@ -806,10 +818,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = useCallback(async () => {
     setIsLoading(true);
-    try {
-      await supabase.auth.signOut();
-    } catch {
-      // ignore
+    if (supabase) {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // ignore
+      }
     }
     saveLocalUser(null);
     setError(null);

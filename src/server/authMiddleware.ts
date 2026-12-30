@@ -1,6 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import { supabase } from './supabase.js';
-import { isAuthorizedApprover, hasAnyConfiguredApprovers } from './authProfileService.js';
+import {
+  isAuthorizedApprover,
+  hasAnyConfiguredApprovers,
+  getProfile,
+  ProfileRecord,
+} from './authProfileService.js';
+
+export type UserRole = ProfileRecord['role'];
 
 export interface AuthenticatedUser {
   id: string;
@@ -9,6 +16,7 @@ export interface AuthenticatedUser {
 
 export interface AuthenticatedRequest extends Request {
   user?: AuthenticatedUser;
+  profile?: ProfileRecord;
 }
 
 /**
@@ -85,4 +93,44 @@ export async function requireApprover(req: AuthenticatedRequest, res: Response, 
     console.error('[authMiddleware] Approver check error:', err?.message || err);
     return res.status(500).json({ error: 'Failed to verify approver authorization.' });
   }
+}
+
+/**
+ * Express middleware factory that ensures the authenticated user holds one of the
+ * specified roles with approval_status === 'approved'. Must be preceded by requireAuth.
+ */
+export function requireApprovedRole(allowedRoles: UserRole[]) {
+  const allowedSet = new Set<UserRole>(allowedRoles);
+  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (!req.user || !req.user.id || !req.user.email) {
+      return res.status(401).json({ error: 'Unauthorized: Session not verified.' });
+    }
+
+    try {
+      const profile = await getProfile(req.user.id, req.user.email);
+      if (!profile) {
+        return res.status(403).json({
+          error: 'Forbidden: User profile not found or not yet provisioned.',
+        });
+      }
+
+      if (profile.approval_status !== 'approved') {
+        return res.status(403).json({
+          error: 'Forbidden: Account approval is required for this action.',
+        });
+      }
+
+      if (!allowedSet.has(profile.role)) {
+        return res.status(403).json({
+          error: `Forbidden: Requires an approved role in [${allowedRoles.join(', ')}].`,
+        });
+      }
+
+      req.profile = profile;
+      next();
+    } catch (err: any) {
+      console.error('[authMiddleware] Role check error:', err?.message || err);
+      return res.status(500).json({ error: 'Failed to verify role authorization.' });
+    }
+  };
 }

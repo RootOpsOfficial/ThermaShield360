@@ -134,29 +134,37 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
   const clickedPinLayerRef = useRef<L.LayerGroup | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const debounceTimerRef = useRef<any>(null);
+  const viewportAbortRef = useRef<AbortController | null>(null);
 
   // Default coordinate center (Pan-India center Lat 22.0, Lng 78.5, or user location if requested)
   const defaultLat = initialLat !== undefined ? initialLat : (location.isGps && location.lat ? location.lat : 21.5);
   const defaultLng = initialLng !== undefined ? initialLng : (location.isGps && location.lng ? location.lng : 78.5);
 
-  // CARTO Basemaps API key
-  const cartoApiKey =
-    (import.meta as any).env?.VITE_CARTO_API_KEY ||
-    'cb1_401u_1_82b76b95e0b97bfabce32af7';
+  // CARTO Basemaps API key (optional; falls back to OpenStreetMap when unset)
+  const rawCartoKey = (import.meta as any).env?.VITE_CARTO_API_KEY as string | undefined;
+  const cartoApiKey = typeof rawCartoKey === 'string' ? rawCartoKey.trim() : '';
 
   const getTileUrl = (type: 'street' | 'satellite' | 'dark') => {
     if (type === 'satellite') {
       return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
     }
-    const keyParam = cartoApiKey ? `?key=${cartoApiKey}` : '';
-    if (type === 'dark') {
-      return `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png${keyParam}`;
+    if (!cartoApiKey) {
+      return 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
     }
-    return `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png${keyParam}`;
+    if (type === 'dark') {
+      return `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=${cartoApiKey}`;
+    }
+    return `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${cartoApiKey}`;
   };
 
-  // 1. Fetch Spatial Heatmap for current viewport bounds
+  // 1. Fetch Spatial Heatmap for current viewport bounds (cancels stale pan/zoom requests)
   const fetchViewportHeatmap = useCallback(async (map: L.Map) => {
+    if (viewportAbortRef.current) {
+      viewportAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    viewportAbortRef.current = controller;
+
     const bounds = map.getBounds();
     const zoom = map.getZoom();
 
@@ -168,8 +176,10 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
     setIsLoading(true);
     try {
       const res = await fetch(
-        `/api/weather/spatial-heatmap?north=${north.toFixed(4)}&south=${south.toFixed(4)}&east=${east.toFixed(4)}&west=${west.toFixed(4)}&zoom=${zoom}`
+        `/api/weather/spatial-heatmap?north=${north.toFixed(4)}&south=${south.toFixed(4)}&east=${east.toFixed(4)}&west=${west.toFixed(4)}&zoom=${zoom}`,
+        { signal: controller.signal }
       );
+      if (controller.signal.aborted) return;
       if (res.ok) {
         // Verify Content-Type is JSON before parsing
         const contentType = res.headers.get('content-type') || '';
@@ -178,14 +188,19 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
           return;
         }
         const data: SpatialHeatmapData = await res.json();
-        setHeatmapData(data);
+        if (!controller.signal.aborted) {
+          setHeatmapData(data);
+        }
       } else {
         console.warn(`Spatial heatmap endpoint returned HTTP ${res.status}`);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       console.warn('Failed to fetch spatial heatmap:', err);
     } finally {
-      setIsLoading(false);
+      if (viewportAbortRef.current === controller) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -466,7 +481,9 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
 
     const tileLayer = L.tileLayer(getTileUrl(basemapType), {
       maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+      attribution: cartoApiKey
+        ? '&copy; OpenStreetMap contributors &copy; CARTO'
+        : '&copy; OpenStreetMap contributors',
     }).addTo(map);
     tileLayerRef.current = tileLayer;
 
@@ -496,6 +513,7 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
     fetchViewportHeatmap(map);
 
     return () => {
+      if (viewportAbortRef.current) viewportAbortRef.current.abort();
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       map.off('click', handleMapClick);
       map.remove();

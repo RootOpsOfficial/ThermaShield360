@@ -1,4 +1,84 @@
+import { randomUUID } from 'node:crypto';
 import { supabase } from './supabase.js';
+
+const ALLOWED_ONBOARDING_STRING_FIELDS = [
+  'city',
+  'state',
+  'country',
+  'area_type',
+  'work_environment',
+  'occupation',
+  'outdoor_exposure',
+  'age_group',
+  'cooling_access',
+  'organization',
+  'department',
+  'operational_area',
+  'facility_type',
+  'facility_capacity',
+  'responsibilities',
+  'work_hours',
+  'water_access',
+  'rest_area_access',
+  'physical_demand',
+  'peak_sun_exposure',
+  'clinical_catchment',
+  'eoc_location',
+  'early_warning_lead',
+] as const;
+
+const ALLOWED_ONBOARDING_ARRAY_FIELDS = [
+  'monitoring_preferences',
+  'alert_preferences',
+] as const;
+
+type OnboardingInput = Omit<OnboardingRecord, 'id' | 'user_id' | 'created_at' | 'updated_at'>;
+
+/**
+ * Checks whether a Supabase Auth user's email has been confirmed.
+ * Fails closed (returns false) on lookup error or missing timestamp.
+ */
+async function isAuthUserEmailConfirmed(userId: string): Promise<boolean> {
+  if (!userId) return false;
+  try {
+    const { data, error } = await supabase.auth.admin.getUserById(userId);
+    if (error) {
+      console.warn('[authProfileService] getUserById verification check failed:', error.message);
+      return false;
+    }
+    return Boolean(data?.user?.email_confirmed_at);
+  } catch (err: any) {
+    console.warn('[authProfileService] getUserById verification check error:', err?.message || err);
+    return false;
+  }
+}
+
+/**
+ * Whitelists only columns belonging to public.user_onboarding so untrusted
+ * request payloads cannot mass-assign role, approval_status, user_id, or IDs.
+ */
+function sanitizeOnboardingPayload(raw: OnboardingInput): Partial<OnboardingRecord> {
+  const source = raw as unknown as Record<string, unknown>;
+  const clean: Record<string, unknown> = {};
+
+  for (const key of ALLOWED_ONBOARDING_STRING_FIELDS) {
+    const value = source[key];
+    if (typeof value === 'string') {
+      clean[key] = value.trim();
+    } else if (value === null) {
+      clean[key] = null;
+    }
+  }
+
+  for (const key of ALLOWED_ONBOARDING_ARRAY_FIELDS) {
+    const value = source[key];
+    if (Array.isArray(value)) {
+      clean[key] = value.filter((item): item is string => typeof item === 'string');
+    }
+  }
+
+  return clean as Partial<OnboardingRecord>;
+}
 
 export interface ProfileRecord {
   id: string;
@@ -131,13 +211,7 @@ export async function getProfile(userId: string, email?: string): Promise<Profil
         const approvedReq = await getApprovedInstitutionalRequestForEmail(userEmail);
         if (approvedReq) {
           // Check that the user's Supabase Auth email is verified
-          let isVerified = false;
-          try {
-            const { data: authUser } = await supabase.auth.admin.getUserById(userId);
-            isVerified = Boolean(authUser?.user?.email_confirmed_at);
-          } catch {
-            // ignore admin check failure
-          }
+          const isVerified = await isAuthUserEmailConfirmed(userId);
 
           if (isVerified) {
             // Promote profile in database to approved institutional role
@@ -196,8 +270,9 @@ export async function upsertProfile(
 
     // Check if user has an approved institutional request
     const approvedReq = await getApprovedInstitutionalRequestForEmail(authenticatedUserEmail);
+    const isVerified = approvedReq ? await isAuthUserEmailConfirmed(authenticatedUserId) : false;
 
-    if (approvedReq) {
+    if (approvedReq && isVerified) {
       authorizedRole = approvedReq.requested_role;
       authorizedApproval = 'approved';
     } else if (existing && (existing.role === 'municipal' || existing.role === 'healthcare' || existing.role === 'disaster_management')) {
@@ -223,9 +298,9 @@ export async function upsertProfile(
       onboarding_completed: profileData.onboarding_completed !== undefined
         ? profileData.onboarding_completed
         : (existing?.onboarding_completed ?? false),
-      organization: profileData.organization || existing?.organization || (approvedReq ? approvedReq.organization : undefined),
-      department: profileData.department || existing?.department || (approvedReq ? approvedReq.department : undefined),
-      city: profileData.city || existing?.city || (approvedReq ? approvedReq.city_district : 'Pune'),
+      organization: profileData.organization || existing?.organization || (approvedReq && isVerified ? approvedReq.organization : undefined),
+      department: profileData.department || existing?.department || (approvedReq && isVerified ? approvedReq.department : undefined),
+      city: profileData.city || existing?.city || (approvedReq && isVerified ? approvedReq.city_district : 'Pune'),
       created_at: existing?.created_at || now,
       updated_at: now,
     };
@@ -254,12 +329,13 @@ export async function upsertProfile(
  */
 export async function saveOnboarding(
   authenticatedUserId: string,
-  onboarding: Omit<OnboardingRecord, 'id' | 'user_id' | 'created_at' | 'updated_at'>
+  onboarding: OnboardingInput
 ): Promise<{ success: boolean; data?: OnboardingRecord; error?: string }> {
   try {
     const now = new Date().toISOString();
+    const sanitized = sanitizeOnboardingPayload(onboarding);
     const record: OnboardingRecord = {
-      ...onboarding,
+      ...sanitized,
       user_id: authenticatedUserId,
       onboarding_completed: true,
       updated_at: now,
@@ -278,10 +354,15 @@ export async function saveOnboarding(
     }
 
     // Update profile onboarding_completed flag in profiles table
-    await supabase
+    const { error: profileError } = await supabase
       .from('profiles')
       .update({ onboarding_completed: true, updated_at: now })
       .eq('id', authenticatedUserId);
+
+    if (profileError) {
+      console.error('[authProfileService] saveOnboarding profile update error:', profileError.message);
+      return { success: false, error: profileError.message };
+    }
 
     return { success: true, data: data as OnboardingRecord };
   } catch (err: any) {
@@ -347,7 +428,7 @@ export async function submitInstitutionalRequest(
     console.warn('[authProfileService] check duplicate request warning:', err?.message || err);
   }
 
-  const id = 'req_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+  const id = 'req_' + randomUUID().replace(/-/g, '');
   const now = new Date().toISOString();
 
   const record: InstitutionalRequestRecord = {
@@ -456,13 +537,13 @@ export async function getInstitutionalRequests(options?: {
     const { data, error } = await query;
     if (error) {
       console.error('[authProfileService] getInstitutionalRequests error:', error.message);
-      return [];
+      throw new Error(`Database error fetching institutional requests: ${error.message}`);
     }
 
     return (data as InstitutionalRequestRecord[]) || [];
   } catch (err: any) {
     console.error('[authProfileService] getInstitutionalRequests error:', err?.message || err);
-    return [];
+    throw err instanceof Error ? err : new Error(err?.message || 'Database error fetching institutional requests');
   }
 }
 
@@ -495,6 +576,14 @@ export async function reviewInstitutionalRequest(
     return { success: false, error: 'Self-approval is forbidden: You cannot review or approve your own access request.' };
   }
 
+  // Only pending requests can transition via review
+  if (targetReq.status !== 'pending') {
+    return {
+      success: false,
+      error: `Conflict: Request ${requestId} has already been reviewed (status: ${targetReq.status}).`,
+    };
+  }
+
   const updates = {
     status: decision,
     reviewed_by: approverEmail.trim().toLowerCase(),
@@ -508,12 +597,20 @@ export async function reviewInstitutionalRequest(
       .from('institutional_access_requests')
       .update(updates)
       .eq('id', requestId)
+      .eq('status', 'pending')
       .select()
       .maybeSingle();
 
     if (error) {
       console.error('[authProfileService] reviewInstitutionalRequest error:', error.message);
       return { success: false, error: error.message };
+    }
+
+    if (!data) {
+      return {
+        success: false,
+        error: `Conflict: Request ${requestId} was concurrently reviewed and is no longer pending.`,
+      };
     }
 
     // If approved, update existing profile if the user has already registered and their email is confirmed
@@ -525,13 +622,7 @@ export async function reviewInstitutionalRequest(
         .maybeSingle();
 
       if (existingProfile) {
-        let isEmailVerified = false;
-        try {
-          const { data: authUserData } = await supabase.auth.admin.getUserById(existingProfile.id);
-          isEmailVerified = Boolean(authUserData?.user?.email_confirmed_at);
-        } catch {
-          // ignore
-        }
+        const isEmailVerified = await isAuthUserEmailConfirmed(existingProfile.id);
 
         if (isEmailVerified) {
           await supabase

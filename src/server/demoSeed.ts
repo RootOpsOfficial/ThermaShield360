@@ -9,11 +9,30 @@
  */
 export const DEMO_SEED_ALERT_IDS: ReadonlySet<string> = new Set(['al-1', 'al-2', 'al-3']);
 export const DEMO_SEED_ACTION_IDS: ReadonlySet<string> = new Set(['act-1', 'act-2', 'act-3', 'act-4']);
-const DEMO_SEED_ASSET_LEGACY_IDS = /^cw-0[1-8]$/;
+const DEMO_SEED_ASSET_LEGACY_IDS = /^(cw|demo)-\d+$/i;
 
-export const isDemoAlertRow = (r: { id?: string | null }): boolean => !!r.id && DEMO_SEED_ALERT_IDS.has(r.id);
-export const isDemoActionRow = (r: { id?: string | null }): boolean => !!r.id && DEMO_SEED_ACTION_IDS.has(r.id);
-export const isDemoAssetRow = (r: { legacy_id?: string | null }): boolean =>
-  !!r.legacy_id && DEMO_SEED_ASSET_LEGACY_IDS.test(r.legacy_id);
-export const isDemoDemographicsRow = (r: { source_type?: string | null; verified_status?: boolean | null }): boolean =>
-  r.source_type === 'DEMO_IMPORT' || r.verified_status === false;
+interface ProvenanceLike {
+  source_type?: string | null;
+  provenance_type?: string | null;
+  verified_status?: boolean | null;
+}
+
+const isDemoOrUnverifiedRow = (r: ProvenanceLike): boolean =>
+  r.source_type === 'DEMO_IMPORT' ||
+  r.provenance_type === 'DEMO_IMPORT' ||
+  r.verified_status === false;
+
+export const isDemoAlertRow = (r: { id?: string | null } & ProvenanceLike): boolean =>
+  (!!r.id && DEMO_SEED_ALERT_IDS.has(r.id)) || isDemoOrUnverifiedRow(r);
+
+export const isDemoActionRow = (r: { id?: string | null } & ProvenanceLike): boolean =>
+  (!!r.id && DEMO_SEED_ACTION_IDS.has(r.id)) || isDemoOrUnverifiedRow(r);
+
+export const isDemoAssetRow = (r: { legacy_id?: string | null } & ProvenanceLike): boolean =>
+  (!!r.legacy_id && DEMO_SEED_ASSET_LEGACY_IDS.test(r.legacy_id)) || isDemoOrUnverifiedRow(r);
+
+export const isDemoDemographicsRow = (r: ProvenanceLike): boolean =>
+  isDemoOrUnverifiedRow(r);
+
+export const isDemoWardRow = (r: ProvenanceLike): boolean =>
+  isDemoOrUnverifiedRow(r);

@@ -119,92 +119,29 @@ const RoutePolylines: React.FC<{
   return null;
 };
 
-// Heat risk polygon overlay renderer
-const HeatRiskPolygons: React.FC<{
-  centerLat: number;
-  centerLng: number;
-  riskScore: number;
-  activeLayer: GisLayerType;
-}> = ({ centerLat, centerLng, riskScore, activeLayer }) => {
-  const map = useMap();
+export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = (props) => {
+  const heightClass = props.heightClass ?? 'h-[500px]';
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 
-  useEffect(() => {
-    if (!map) return;
+  if (!apiKey) {
+    return (
+      <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden shadow-sm border border-slate-200 bg-slate-100 flex flex-col items-center justify-center p-6 text-center`}>
+        <div className="w-12 h-12 rounded-full bg-slate-200 flex items-center justify-center mb-3">
+          <MapPin className="w-6 h-6 text-slate-400" />
+        </div>
+        <h3 className="text-sm font-bold text-slate-800 mb-1">Interactive Map Unavailable</h3>
+        <p className="text-xs text-slate-500 max-w-sm">
+          This feature requires a valid Maps API Key. Please configure <code>VITE_GOOGLE_MAPS_API_KEY</code> in your environment settings before deploying.
+        </p>
+      </div>
+    );
+  }
 
-    // Create 4 surrounding microclimate sectors around the center
-    const delta = 0.016;
-    const sectors = [
-      {
-        id: 'core',
-        coords: [
-          { lat: centerLat - delta * 0.7, lng: centerLng - delta * 0.7 },
-          { lat: centerLat + delta * 0.7, lng: centerLng - delta * 0.7 },
-          { lat: centerLat + delta * 0.7, lng: centerLng + delta * 0.7 },
-          { lat: centerLat - delta * 0.7, lng: centerLng + delta * 0.7 },
-        ],
-        score: riskScore,
-      },
-      {
-        id: 'north-park',
-        coords: [
-          { lat: centerLat + delta * 0.7, lng: centerLng - delta * 1.2 },
-          { lat: centerLat + delta * 1.6, lng: centerLng - delta * 1.2 },
-          { lat: centerLat + delta * 1.6, lng: centerLng + delta * 0.4 },
-          { lat: centerLat + delta * 0.7, lng: centerLng + delta * 0.4 },
-        ],
-        score: Math.max(25, riskScore - 26), // Shaded green buffer
-      },
-      {
-        id: 'east-transit',
-        coords: [
-          { lat: centerLat - delta * 0.6, lng: centerLng + delta * 0.7 },
-          { lat: centerLat + delta * 0.8, lng: centerLng + delta * 0.7 },
-          { lat: centerLat + delta * 0.8, lng: centerLng + delta * 1.8 },
-          { lat: centerLat - delta * 0.6, lng: centerLng + delta * 1.8 },
-        ],
-        score: Math.min(95, riskScore + 14), // High asphalt built density
-      },
-      {
-        id: 'south-water',
-        coords: [
-          { lat: centerLat - delta * 1.6, lng: centerLng - delta * 0.8 },
-          { lat: centerLat - delta * 0.7, lng: centerLng - delta * 0.8 },
-          { lat: centerLat - delta * 0.7, lng: centerLng + delta * 0.8 },
-          { lat: centerLat - delta * 1.6, lng: centerLng + delta * 0.8 },
-        ],
-        score: Math.max(30, riskScore - 18),
-      },
-    ];
-
-    const getColor = (score: number) => {
-      if (score >= 75) return { fill: '#EF4444', stroke: '#DC2626' }; // Red / Extreme
-      if (score >= 55) return { fill: '#F97316', stroke: '#EA580C' }; // Orange / High
-      if (score >= 40) return { fill: '#EAB308', stroke: '#CA8A04' }; // Yellow / Moderate
-      return { fill: '#10B981', stroke: '#059669' }; // Green / Low
-    };
-
-    const polygons = sectors.map((s) => {
-      const colors = getColor(s.score);
-      return new google.maps.Polygon({
-        paths: s.coords,
-        strokeColor: colors.stroke,
-        strokeOpacity: 0.75,
-        strokeWeight: 2,
-        fillColor: colors.fill,
-        fillOpacity: activeLayer === 'Heat Risk Composite' || activeLayer === 'Thermal Stress (WBGT)' ? 0.28 : 0.12,
-        map,
-      });
-    });
-
-    return () => {
-      polygons.forEach((p) => p.setMap(null));
-    };
-  }, [map, centerLat, centerLng, riskScore, activeLayer]);
-
-  return null;
+  return <GoogleThermalGisMapInner {...props} apiKey={apiKey} />;
 };
 
-export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
+const GoogleThermalGisMapInner: React.FC<GoogleThermalGisMapProps & { apiKey: string }> = ({
+  apiKey,
   heightClass = 'h-[500px]',
   showLayerSelector = true,
   centerLat,
@@ -223,23 +160,6 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
     requestGpsLocation,
     formatTemp,
   } = useCitizen();
-
-  const apiKey =
-    import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
-
-  if (!apiKey) {
-    return (
-      <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden shadow-sm border border-slate-200 bg-slate-100 flex flex-col items-center justify-center p-6 text-center`}>
-        <div className="w-12 h-12 rounded-full bg-slate-200 flex items-center justify-center mb-3">
-          <MapPin className="w-6 h-6 text-slate-400" />
-        </div>
-        <h3 className="text-sm font-bold text-slate-800 mb-1">Interactive Map Unavailable</h3>
-        <p className="text-xs text-slate-500 max-w-sm">
-          This feature requires a valid Maps API Key. Please configure <code>VITE_GOOGLE_MAPS_API_KEY</code> in your environment settings before deploying.
-        </p>
-      </div>
-    );
-  }
 
   const mapCenter = useMemo(() => {
     return {
@@ -320,8 +240,9 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
     return combinedPlaces;
   }, [combinedPlaces, activeLayer]);
 
-  const currentWbgt = thermalCurrent?.wbgt ?? 30.5;
-  const currentRiskScore = riskCurrent?.riskScore ?? 72;
+  const currentWbgt = typeof thermalCurrent?.wbgt === 'number' && Number.isFinite(thermalCurrent.wbgt)
+    ? thermalCurrent.wbgt
+    : null;
 
   return (
     <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden shadow-sm border border-slate-200 bg-slate-100`}>
@@ -338,14 +259,6 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
         >
           {/* Map Pan / View Controller */}
           <MapPanController center={mapCenter} zoom={zoom} />
-
-          {/* Microclimate Heat Risk Polygons */}
-          <HeatRiskPolygons
-            centerLat={mapCenter.lat}
-            centerLng={mapCenter.lng}
-            riskScore={currentRiskScore}
-            activeLayer={activeLayer}
-          />
 
           {/* Real Routes Polylines */}
           <RoutePolylines
@@ -549,16 +462,20 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
           <MapControl position={ControlPosition.BOTTOM_LEFT}>
             <div className="m-3 p-2.5 bg-slate-900/90 backdrop-blur-md text-white rounded-xl shadow-lg border border-white/10 flex items-center gap-4 text-xs font-medium">
               <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                <span className="text-slate-300">Live Google Weather:</span>
+                <span className={`w-2 h-2 rounded-full ${weatherCurrent ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'}`}></span>
+                <span className="text-slate-300">Open-Meteo (model analysis):</span>
                 <span className="font-bold text-white">
-                  {weatherCurrent ? formatTemp(weatherCurrent.temp) : '32°C'}
+                  {weatherCurrent && typeof weatherCurrent.temp === 'number'
+                    ? formatTemp(weatherCurrent.temp)
+                    : 'N/A'}
                 </span>
               </div>
               <div className="h-3 w-px bg-white/20"></div>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-300">WBGT:</span>
-                <span className="font-bold text-amber-400">{currentWbgt.toFixed(1)}°C</span>
+                <span className="font-bold text-amber-400">
+                  {currentWbgt !== null ? `${currentWbgt.toFixed(1)}°C` : 'N/A'}
+                </span>
               </div>
               <div className="h-3 w-px bg-white/20"></div>
               <div className="flex items-center gap-1.5">

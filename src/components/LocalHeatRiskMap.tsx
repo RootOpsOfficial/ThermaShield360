@@ -30,11 +30,16 @@ export const LocalHeatRiskMap: React.FC<LocalHeatRiskMapProps> = ({
   const geoJsonLayerRef = useRef<L.GeoJSON | null>(null);
   const userMarkerRef = useRef<L.Marker | null>(null);
 
-  // Coordinates state (starts with provided location)
-  const [coords, setCoords] = useState<{ lat: number; lon: number }>({
-    lat: initialLat ?? 0,
-    lon: initialLon ?? 0,
-  });
+  // Coordinates state (null until valid props, GPS, or manual selection — avoids Null Island 0,0)
+  const hasInitialCoords =
+    typeof initialLat === 'number' &&
+    typeof initialLon === 'number' &&
+    Number.isFinite(initialLat) &&
+    Number.isFinite(initialLon) &&
+    (initialLat !== 0 || initialLon !== 0);
+  const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(
+    hasInitialCoords ? { lat: initialLat as number, lon: initialLon as number } : null
+  );
 
   const [mapData, setMapData] = useState<LocalRiskMapResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -142,10 +147,14 @@ export const LocalHeatRiskMap: React.FC<LocalHeatRiskMapProps> = ({
         if (err.code === err.PERMISSION_DENIED) {
           setGpsErrorMsg('Location permission was denied. You can select an area manually.');
         } else {
-          setGpsErrorMsg('Could not detect GPS position. Using calibrated local baseline.');
+          setGpsErrorMsg('Could not detect GPS position. Please select an area manually.');
         }
-        // Fallback to current coords
-        fetchMapData(coords.lat, coords.lon);
+        // Only fetch if we already have valid coordinates (never fetch Null Island 0,0)
+        if (coords) {
+          fetchMapData(coords.lat, coords.lon);
+        } else {
+          setIsLoading(false);
+        }
       },
       {
         enableHighAccuracy: true,
@@ -153,7 +162,7 @@ export const LocalHeatRiskMap: React.FC<LocalHeatRiskMapProps> = ({
         maximumAge: 30000,
       }
     );
-  }, [coords.lat, coords.lon, fetchMapData]);
+  }, [coords, fetchMapData]);
 
   // Initial load
   useEffect(() => {
@@ -165,29 +174,34 @@ export const LocalHeatRiskMap: React.FC<LocalHeatRiskMapProps> = ({
     if (!mapContainerRef.current) return;
 
     if (!mapInstanceRef.current) {
+      const initialCenter: [number, number] = coords ? [coords.lat, coords.lon] : [21.5, 78.5];
       const map = L.map(mapContainerRef.current, {
-        center: [coords.lat, coords.lon],
-        zoom: 13,
+        center: initialCenter,
+        zoom: coords ? 13 : 5,
         zoomControl: false,
         attributionControl: false,
       });
 
-      // CartoDB Voyager tiles with CARTO Basemaps API key
-      const cartoKey =
-        (import.meta as any).env?.VITE_CARTO_API_KEY ||
-        'cb1_401u_1_82b76b95e0b97bfabce32af7';
-      const keyQuery = cartoKey ? `?key=${cartoKey}` : '';
+      // Use CARTO Voyager only when VITE_CARTO_API_KEY is configured; otherwise fall back to OSM
+      const cartoKey = (import.meta as any).env?.VITE_CARTO_API_KEY as string | undefined;
+      const trimmedCartoKey = typeof cartoKey === 'string' ? cartoKey.trim() : '';
 
-      L.tileLayer(`https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png${keyQuery}`, {
-        maxZoom: 19,
-        subdomains: 'abcd',
-      }).addTo(map);
+      if (trimmedCartoKey) {
+        L.tileLayer(`https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${trimmedCartoKey}`, {
+          maxZoom: 19,
+          subdomains: 'abcd',
+        }).addTo(map);
+      } else {
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+        }).addTo(map);
+      }
 
       // Attribution banner in small text
       L.control
         .attribution({
           position: 'bottomright',
-          prefix: '© OpenStreetMap, © CARTO',
+          prefix: trimmedCartoKey ? '© OpenStreetMap, © CARTO' : '© OpenStreetMap contributors',
         })
         .addTo(map);
 
@@ -230,13 +244,18 @@ export const LocalHeatRiskMap: React.FC<LocalHeatRiskMapProps> = ({
       iconAnchor: [20, 20],
     });
 
-    if (!userMarkerRef.current) {
-      userMarkerRef.current = L.marker([coords.lat, coords.lon], {
-        icon: pulsingGpsIcon,
-        zIndexOffset: 1000,
-      }).addTo(map);
-    } else {
-      userMarkerRef.current.setLatLng([coords.lat, coords.lon]);
+    if (coords) {
+      if (!userMarkerRef.current) {
+        userMarkerRef.current = L.marker([coords.lat, coords.lon], {
+          icon: pulsingGpsIcon,
+          zIndexOffset: 1000,
+        }).addTo(map);
+      } else {
+        userMarkerRef.current.setLatLng([coords.lat, coords.lon]);
+      }
+    } else if (userMarkerRef.current) {
+      userMarkerRef.current.remove();
+      userMarkerRef.current = null;
     }
 
     // B. Render GeoJSON Risk Polygons
@@ -333,10 +352,12 @@ export const LocalHeatRiskMap: React.FC<LocalHeatRiskMapProps> = ({
 
   // Recenter map on user location
   const handleRecenter = () => {
-    if (mapInstanceRef.current) {
+    if (mapInstanceRef.current && coords) {
       mapInstanceRef.current.flyTo([coords.lat, coords.lon], 13.5, {
         duration: 0.8,
       });
+    } else {
+      requestBrowserGps();
     }
   };
 
@@ -409,7 +430,7 @@ export const LocalHeatRiskMap: React.FC<LocalHeatRiskMapProps> = ({
             <ZoomOut className="w-4 h-4" />
           </button>
           <button
-            onClick={() => fetchMapData(coords.lat, coords.lon)}
+            onClick={() => (coords ? fetchMapData(coords.lat, coords.lon) : requestBrowserGps())}
             disabled={isLoading}
             className="p-2.5 rounded-2xl bg-white/95 backdrop-blur-md border border-black/10 shadow-md text-slate-700 hover:bg-white transition disabled:opacity-50"
             title="Refresh Heat-Risk Map"
@@ -440,7 +461,7 @@ export const LocalHeatRiskMap: React.FC<LocalHeatRiskMapProps> = ({
             <span>{error}</span>
           </div>
           <button
-            onClick={() => fetchMapData(coords.lat, coords.lon)}
+            onClick={() => (coords ? fetchMapData(coords.lat, coords.lon) : requestBrowserGps())}
             className="px-3 py-1 bg-red-600 text-white rounded-lg font-bold hover:bg-red-700 transition"
           >
             Retry
