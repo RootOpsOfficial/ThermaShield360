@@ -262,11 +262,11 @@ await test('calculateCompositeRiskScore does not downgrade extreme humid heat wh
   assert.equal(missing.available, false);
 });
 
-await test('updateHealthcareSettings blocks isDemoMode mass assignment', async () => {
-  const { getHealthcareSettings, updateHealthcareSettings } = await import('../server/healthcareWorkspaceService.js');
-  const before = getHealthcareSettings().isDemoMode;
-  updateHealthcareSettings({ isDemoMode: !before } as any);
-  assert.equal(getHealthcareSettings().isDemoMode, before);
+await test('updateFacilityProfile blocks isDemoMode mass assignment', async () => {
+  const { getFacilityProfile, updateFacilityProfile } = await import('../server/healthcareWorkspaceService.js');
+  const before = getFacilityProfile().isDemoMode;
+  updateFacilityProfile({ isDemoMode: !before });
+  assert.equal(getFacilityProfile().isDemoMode, before);
 });
 
 await test('findNearestImdStation flags hyperlocal vs distant stations honestly', () => {

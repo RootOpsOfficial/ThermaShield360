@@ -1047,14 +1047,15 @@ export function updateFacilityProfile(
 ): FacilityProfileData {
   const timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST';
 
-  // Strict field allowlist prevents mass assignment (e.g. overwriting audit fields or internal state).
+  // Strict field allowlist prevents mass assignment (e.g. overwriting isDemoMode, audit fields, or internal flags).
   const allowed: Partial<FacilityProfileData> = {};
   if (typeof updates.facilityName === 'string') allowed.facilityName = updates.facilityName.slice(0, 160);
-  if (typeof updates.wardOrLocation === 'string') allowed.wardOrLocation = updates.wardOrLocation.slice(0, 160);
-  if (typeof updates.districtOrCity === 'string') allowed.districtOrCity = updates.districtOrCity.slice(0, 120);
-  if (typeof updates.state === 'string') allowed.state = updates.state.slice(0, 120);
   if (typeof updates.facilityType === 'string') allowed.facilityType = updates.facilityType.slice(0, 80);
-  if (typeof updates.emergencyContact === 'string') allowed.emergencyContact = updates.emergencyContact.slice(0, 80);
+  if (typeof updates.address === 'string') allowed.address = updates.address.slice(0, 240);
+  if (typeof updates.contactPhone === 'string') allowed.contactPhone = updates.contactPhone.slice(0, 40);
+  if (typeof updates.contactEmail === 'string') allowed.contactEmail = updates.contactEmail.slice(0, 120);
+  if (typeof updates.medicalSuperintendent === 'string') allowed.medicalSuperintendent = updates.medicalSuperintendent.slice(0, 120);
+  if (typeof updates.staffNotes === 'string') allowed.staffNotes = updates.staffNotes.slice(0, 500);
   const nextProfile = { ...facilityProfile, ...allowed };
 
   const wrapIfChanged = <T>(val: any, existingField: FacilityEnteredField<T>): FacilityEnteredField<T> => {
@@ -1222,14 +1223,21 @@ export function getHealthcareSettings(): HealthcareSettings {
 }
 
 export function updateHealthcareSettings(updates: Partial<HealthcareSettings>): HealthcareSettings {
-  // Explicitly disallow overriding isDemoMode via general settings update (use toggleDemoMode gated by ALLOW_DEMO_DATA).
   const safe: Partial<HealthcareSettings> = {};
-  if (typeof updates.defaultCity === 'string') safe.defaultCity = updates.defaultCity.slice(0, 120);
-  if (typeof updates.alertThresholdLevel === 'string') safe.alertThresholdLevel = updates.alertThresholdLevel as HealthcareSettings['alertThresholdLevel'];
-  if (typeof updates.autoSyncWeather === 'boolean') safe.autoSyncWeather = updates.autoSyncWeather;
-  if (typeof updates.notifyMedicalOfficer === 'boolean') safe.notifyMedicalOfficer = updates.notifyMedicalOfficer;
-  if (typeof updates.dataRefreshMinutes === 'number' && Number.isFinite(updates.dataRefreshMinutes)) {
-    safe.dataRefreshMinutes = Math.min(120, Math.max(5, Math.round(updates.dataRefreshMinutes)));
+  if (typeof updates.facilityName === 'string') safe.facilityName = updates.facilityName.slice(0, 160);
+  if (typeof updates.primaryOrganization === 'string') safe.primaryOrganization = updates.primaryOrganization.slice(0, 160);
+  if (typeof updates.primaryDistrict === 'string') safe.primaryDistrict = updates.primaryDistrict.slice(0, 120);
+  if (typeof updates.temperatureThresholdCelsius === 'number' && Number.isFinite(updates.temperatureThresholdCelsius)) {
+    safe.temperatureThresholdCelsius = Math.min(55, Math.max(25, updates.temperatureThresholdCelsius));
+  }
+  if (typeof updates.wbgtWarningThreshold === 'number' && Number.isFinite(updates.wbgtWarningThreshold)) {
+    safe.wbgtWarningThreshold = Math.min(40, Math.max(20, updates.wbgtWarningThreshold));
+  }
+  if (typeof updates.alertDispatchPhone === 'string') safe.alertDispatchPhone = updates.alertDispatchPhone.slice(0, 40);
+  if (typeof updates.autoNotifyERStaff === 'boolean') safe.autoNotifyERStaff = updates.autoNotifyERStaff;
+  if (typeof updates.preferredWeatherSource === 'string') safe.preferredWeatherSource = updates.preferredWeatherSource.slice(0, 80);
+  if (typeof updates.dataFreshnessMinutes === 'number' && Number.isFinite(updates.dataFreshnessMinutes)) {
+    safe.dataFreshnessMinutes = Math.min(120, Math.max(5, Math.round(updates.dataFreshnessMinutes)));
   }
   healthcareSettings = {
     ...healthcareSettings,
