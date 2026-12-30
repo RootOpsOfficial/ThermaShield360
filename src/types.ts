@@ -58,7 +58,7 @@ export interface WeatherHourly {
   windSpeed: number;
   solarRadiation: number;
   wbgt: number;
-  utci: number;
+  utci: number | null;
   heatIndex: number;
   riskLevel: RiskLevel;
 }
@@ -89,7 +89,7 @@ export interface WeatherDailyForecast {
 export interface ThermalCurrent {
   overallLevel: RiskLevel;
   wbgt: number;
-  utci: number;
+  utci: number | null;
   heatIndex: number;
   ambientTemp: number;
   humidity: number;
@@ -154,7 +154,7 @@ export interface ModelConfidenceData {
 
 export interface UnifiedHeatwaveVerdict {
   isHeatwaveComing: boolean;
-  verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING';
+  verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING' | 'SEASONAL_WARM_CLIMATOLOGY';
   /** Inter-model agreement (%) when real; null = no validated confidence (never 0) */
   unifiedConfidencePct: number | null;
   confidenceGrade: 'Very High' | 'High' | 'Moderate' | 'Low' | null;
@@ -195,7 +195,7 @@ export interface EarlyWarningHorizon {
   targetWindow: string;
   isHeatwaveComing: boolean;
   heatwaveStatus: HeatwavePredictionStatus;
-  verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING';
+  verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING' | 'SEASONAL_WARM_CLIMATOLOGY';
   statusHeadline: string;
   unifiedConfidencePct: number | null;
   consensusConfidencePct: number | null;
@@ -771,7 +771,7 @@ export interface CitizenMyRiskData {
   solarRadiation: number;
   uvIndex: number | null;
   wbgt: number;
-  utci: number;
+  utci: number | null;
   heatIndex: number;
   thermalStress: {
     level: RiskLevel;
