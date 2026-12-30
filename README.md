@@ -8,240 +8,173 @@
 
 ## 1. System Architecture
 
-ThermaShield 360 is engineered as a **Unified High-Performance Single-Service Application** (Option A) that builds both the interactive Vite React SPA and bundles the Express biometeorological intelligence server into a standalone production artifact.
+ThermaShield 360 supports **split production hosting** (**Cloudflare Pages** frontend + **Render** Express API backend) as well as **single-service local/Docker execution** serving `dist/` from `server.js`.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                      CLIENT LAYER (Browser / Mobile)                    │
-│  - React 19 + TypeScript + Tailwind CSS                                 │
+│             FRONTEND (Cloudflare Pages — Vite React 19 SPA)             │
+│  - React 19 + TypeScript + Tailwind CSS v4                              │
 │  - 5 Operational Workspaces: Citizen, Worker, Municipal, Health, EOC    │
-│  - Real-Time GIS (Google Maps & CARTO Vector Layers)                    │
+│  - Maps: Leaflet (OSM / optional CARTO) + optional Google Maps JS API   │
+│  - Security headers & CSP via public/_headers                           │
 └────────────────────────────────────┬────────────────────────────────────┘
-                                     │ Same-Origin /api/* (Zero CORS issues)
+                                     │ HTTPS + CORS (VITE_API_BASE_URL)
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                    THERMASHIELD 360 UNIFIED SERVER                      │
-│  - Express.js Engine (server.js - bundled via esbuild)                  │
-│  - Static Asset Provider (serves dist/ with full SPA route fallback)    │
-│  - Biometeorological Calculation Engine (WBGT, UTCI, Heat Index)        │
-│  - 7-Point Provenance & Validation Ledger                               │
-│  - Multi-Horizon Early Warning Ladder (0d to 12m)                       │
+│              BACKEND API (Render Web Service — Express 4)               │
+│  - server.js (bundled via esbuild, Node 22.x)                           │
+│  - Biometeorological Engine (empirical WBGT, Bröde UTCI, NWS Heat Index)│
+│  - Provenance & Validation Ledger + Multi-Horizon Early Warning Ladder  │
+│  - Rate limiting, fail-closed CORS, role-gated write endpoints          │
 │  - Health Probes (/health, /api/health, /api/health/diagnostics)        │
 └───────────────────┬─────────────────────────────────┬───────────────────┘
                     │                                 │
                     ▼                                 ▼
 ┌──────────────────────────────────┐   ┌──────────────────────────────────┐
-│        SUPABASE CLOUD            │   │      LIVE DATA PROVIDERS         │
-│  - PostgreSQL RLS Database       │   │  - Open-Meteo (Live NWP)         │
-│  - Auth (Email, OTP, PKCE OAuth) │   │  - ECMWF IFS (0.25° NWP)         │
-│  - Role Profiles & Onboarding    │   │  - NOAA GFS & GEFS Ensembles     │
-│  - Institutional Review Desk     │   │  - Copernicus CDS / ERA5 Baseline│
-│  - Municipal Actions & Alerts    │   │  - NASA FIRMS (Thermal Anomaly)  │
-└──────────────────────────────────┘   │  - OpenAQ v3 (In-situ Stations)  │
-                                       │  - Google Geocoding & Places     │
+│        SUPABASE CLOUD            │   │       EXTERNAL DATA FEEDS        │
+│  - PostgreSQL + RLS              │   │  - Open-Meteo (model analysis)   │
+│  - Auth (Email, OTP, PKCE OAuth) │   │  - ECMWF IFS / NOAA GFS (proxy)  │
+│  - Role Profiles & Onboarding    │   │  - NOAA GEFS 14-day ensemble     │
+│  - Institutional Review Desk     │   │  - ERA5 T-7d (Open-Meteo archive)│
+│  - Municipal Actions & Alerts    │   │  - NASA POWER (2001–2020 normal) │
+└──────────────────────────────────┘   │  - NDMA SACHET CAP v1.2 bulletins│
+                                       │  - OpenAQ v3, NASA FIRMS         │
+                                       │  - Optional Google Maps/Routes/  │
+                                       │    Places/Geocoding APIs         │
+                                       │  - IMD API v1: NOT CONNECTED*    │
                                        └──────────────────────────────────┘
 ```
+
+\* Official **IMD API v1** (`https://api.imd.gov.in/public/index.php`) requires IMD API key + JWT + a single **static IPv4** whitelist (not available on Render Free tier). Official public heat bulletins are polled separately via **NDMA SACHET CAP v1.2** (`GET /api/alerts/official-sachet`).
 
 ---
 
 ## 2. Prerequisites
 
-- **Node.js:** v20.x, v22.x, or v24.x
-- **Package Manager:** npm (v10+ or v11+)
-- **Supabase Account:** Free tier PostgreSQL + Authentication project
+- **Node.js:** `22.x` (pinned in `.node-version` and `package.json` `engines`)
+- **Package Manager:** npm v10+
+- **Supabase Account:** PostgreSQL + Authentication project (apply `thermashield_360_final.sql` and `supabase-profiles-migration.sql`; treat `supabase-schema.sql` as legacy/frozen)
 
 ---
 
 ## 3. Environment Variables Reference
 
-Copy `.env.example` to `.env` for local development or input into your cloud hosting dashboard (e.g., Render, Railway, Cloud Run).
+Copy `.env.example` to `.env` for local development. **Never** place secrets or service-role keys in any `VITE_*` variable — all `VITE_*` variables are compiled into the public browser bundle.
 
-### A. Public Safe Configuration (Bundled to Frontend)
+### A. Public Frontend Configuration (Cloudflare Pages — build time)
 
-| Variable Name | Purpose | Required | Example / Default |
+| Variable Name | Purpose | Required | Notes |
 |---|---|---|---|
-| `VITE_SUPABASE_URL` | Supabase project URL | Yes | `https://your-project.supabase.co` |
-| `VITE_SUPABASE_ANON_KEY` | Supabase anonymous public key | Yes | `eyJhbGciOi...` |
-| `VITE_GOOGLE_MAPS_API_KEY` | Browser Maps JavaScript key | Optional | Restricted browser key |
-| `VITE_CARTO_API_KEY` | CARTO Vector Basemap key | Optional | |
-| `VITE_OPEN_METEO_BASE_URL` | Open-Meteo public API base | Optional | `https://api.open-meteo.com/v1` |
-| `VITE_API_BASE_URL` | Custom backend API URL (leave empty for same-origin) | Optional | `""` (same origin) |
+| `VITE_API_BASE_URL` | Deployed Render backend origin (e.g. `https://thermashield360.onrender.com`) | Yes (split deploy) | Leave empty only for same-origin local/Docker |
+| `VITE_SUPABASE_URL` | Supabase project URL | Yes (for auth) | Public project URL |
+| `VITE_SUPABASE_ANON_KEY` | Supabase anon public key | Yes (for auth) | Protected by RLS |
+| `VITE_GOOGLE_MAPS_API_KEY` | Browser Maps JavaScript key | Optional | Restrict by HTTP referrer in Google Cloud |
+| `VITE_CARTO_API_KEY` | Optional CARTO basemap key | Optional | Falls back to OSM tiles if unset |
+| `VITE_ENABLE_DEMO_LOGIN` | Enables Instant Demo buttons in **dev only** | Keep unset in prod | Ignored when `import.meta.env.DEV` is false |
 
-### B. Server Secret Configuration (Backend Only — Never Visible to Browser)
+### B. Server Configuration (Render — runtime secrets)
 
 | Variable Name | Purpose | Required | Sensitivity |
 |---|---|---|---|
-| `PORT` | HTTP port to bind (injected automatically by cloud host) | Optional | Public (Default `3000`) |
-| `NODE_ENV` | Runtime environment (`production` or `development`) | Recommended | Public (`production`) |
-| `ALLOWED_ORIGINS` | Comma-separated CORS allowed domains (e.g. `https://myapp.onrender.com`) | Optional | Server Config |
-| `SUPABASE_URL` | Supabase project URL for server backend | Yes | Server Config |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key for backend DB operations | Yes | **CRITICAL SECRET** |
-| `GOOGLE_MAPS_API_KEY` | Server-side Google Geocoding and Routes API key | Optional | **SECRET** |
-| `COPERNICUS_CDS_API_KEY` | Copernicus Climate Data Store ERA5 reanalysis key | Optional | **SECRET** |
-| `COPERNICUS_CDS_URL` | Copernicus CDS endpoint | Optional | `https://cds.climate.copernicus.eu/api` |
-| `NASA_FIRMS_MAP_KEY` | NASA VIIRS 375m active thermal anomaly key | Optional | **SECRET** |
-| `OPENAQ_API_KEY` | OpenAQ v3 air quality sensor network key | Optional | **SECRET** |
-| `NOAA_NCEI_TOKEN` | NOAA NCEI CDO token for historical climate observations | Optional | **SECRET** |
-| `DATA_MODE` | Enforcement mode (`live` quarantines synthetic models) | Yes | Default: `live` |
+| `PORT` | HTTP port to bind | Auto-injected | Public (default `3000`) |
+| `NODE_ENV` | `production` or `development` | Yes in prod | Public |
+| `ALLOWED_ORIGINS` | Comma-separated exact HTTPS frontend origins (e.g. your Cloudflare Pages URL) | **Yes in prod** | Server Config (CORS fails closed in prod if unset) |
+| `FRONTEND_URL` | Optional single frontend origin for CORS | Optional | Server Config |
+| `ALLOWED_ORIGIN_PATTERNS` | Optional comma-separated exact preview hostnames (HTTPS only) | Optional | Server Config |
+| `SUPABASE_URL` | Supabase project URL for backend | Yes | Server Config |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key | Yes | **CRITICAL SECRET** |
+| `GOOGLE_MAPS_API_KEY` | Server-side Google Routes, Places, Geocoding key | Optional | **SECRET** |
+| `GOOGLE_PLACES_API_KEY` | Dedicated Places key (falls back to `GOOGLE_MAPS_API_KEY`) | Optional | **SECRET** |
+| `NASA_FIRMS_MAP_KEY` | NASA VIIRS thermal anomaly key | Optional | **SECRET** |
+| `OPENAQ_API_KEY` | OpenAQ v3 sensor key | Optional | **SECRET** |
+| `NOAA_NCEI_TOKEN` | NOAA NCEI historical token | Optional | **SECRET** |
+| `PROVIDER_REQUEST_TIMEOUT_MS` | Outbound provider request timeout | Optional | Default in client code |
+| `COPERNICUS_CDS_API_KEY` | Reserved (CDS direct API is **not wired**; ERA5 uses Open-Meteo archive proxy) | Unused | **SECRET** |
+| `DATA_MODE` | Keep `live` (never serve synthetic weather) | Yes | Default: `live` |
+| `ALLOW_DEMO_DATA` | Test-only flag — keep unset in production | Keep unset | Server Config |
 
 ---
 
 ## 4. Local Development
 
 ```bash
-# 1. Install dependencies
-npm install
+# 1. Install dependencies (Node 22.x)
+npm ci
 
-# 2. Run TypeScript lint check (0 errors guaranteed)
+# 2. Type-check
 npm run lint
 
-# 3. Run full real-data pipeline verification suite
-npm run test:pipeline
+# 3. Run offline unit tests (requires Node 22 / tsx)
+npm run test:unit
 
-# 4. Run 5-city location isolation & resilience test
+# 4. Optional live-network provider checks
+npm run test:pipeline
 npm run test:locations
 
-# 5. Start unified development server
+# 5. Start unified dev server (http://localhost:3000)
 npm run dev
-# Server listening at http://localhost:3000
 ```
 
 ---
 
 ## 5. Production Build & Start
 
-The repository features a single-command build pipeline:
-1. `vite build` builds the client application into `dist/`.
-2. `esbuild server.ts` bundles the backend into a lean, self-contained `server.js`.
+1. `vite build` outputs the static SPA to `dist/`.
+2. `esbuild server.ts` bundles the Express API to `server.js`.
 
 ```bash
-# 1. Build production client & bundled server
 npm run build
-
-# 2. Run standalone production server
 npm start
-# Output:
-# [ThermaShield 360] Starting in PRODUCTION mode (serving ./dist)
-# ThermaShield 360 Server running at http://0.0.0.0:3000
 # Health check: http://0.0.0.0:3000/health
 ```
 
 ---
 
-## 6. Cloud Deployment Guide (Free Tier Compatible)
+## 6. Cloud Deployment Guide (Split Hosting)
 
-### Option A: Render.com (Recommended — 100% Free Web Service)
+### A. Frontend — Cloudflare Pages
+- **Build command:** `npm run build:client`
+- **Build output directory:** `dist`
+- **SPA fallback & security headers:** `public/_redirects` and `public/_headers` (CSP, HSTS, `Permissions-Policy`)
+- **Build-time env vars:** `VITE_API_BASE_URL` (pointing to your Render HTTPS URL), `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, optional `VITE_GOOGLE_MAPS_API_KEY`, optional `VITE_CARTO_API_KEY` (leave `VITE_ENABLE_DEMO_LOGIN` unset).
 
-Render provides a free web service tier running Node.js with automated SSL, continuous Git deployment, and dynamic port binding.
+### B. Backend — Render Web Service
+- **Blueprint:** `render.yaml` (`buildCommand: npm ci && npm run build`, `startCommand: npm start`, `healthCheckPath: /health`)
+- **Important:** `render.yaml` currently specifies `region: oregon` and `plan: free`. Verify your dashboard region matches your intended deployment region (e.g. Singapore). Free tier has cold starts (~50 s), ephemeral RAM, and no static egress IPv4 (required for official IMD API v1 whitelisting).
+- **Required env vars on Render:** `NODE_ENV=production`, `ALLOWED_ORIGINS` (exact Cloudflare Pages origin), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, plus any optional provider keys.
 
-1. Push your repository to GitHub.
-2. Sign in to [Render](https://render.com).
-3. Click **New +** → **Blueprint** and select your repository (it automatically detects `render.yaml`), OR select **New Web Service**:
-   - **Environment:** `Node`
-   - **Build Command:** `npm install && npm run build`
-   - **Start Command:** `npm start`
-   - **Health Check Path:** `/health`
-4. In the **Environment Variables** tab, add your secrets:
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_ANON_KEY`
-   - `SUPABASE_URL`
-   - `SUPABASE_SERVICE_ROLE_KEY`
-   - `GOOGLE_MAPS_API_KEY` / `VITE_GOOGLE_MAPS_API_KEY`
-   - `COPERNICUS_CDS_API_KEY`
-   - `NASA_FIRMS_MAP_KEY`
-   - `OPENAQ_API_KEY`
-   - `DATA_MODE`: `live`
-5. Click **Create Web Service**. Within 2 minutes, your service is live with a public HTTPS URL (e.g. `https://thermashield-360.onrender.com`).
-
-### Option B: Docker Container (Portable to Any Cloud)
-
-A production-grade multi-stage `Dockerfile` is included:
+### C. Docker (Single-Service Alternative)
 
 ```bash
-# Build Docker image
 docker build -t thermashield-360 .
-
-# Run Docker container
 docker run -p 3000:3000 --env-file .env thermashield-360
 ```
-Compatible with:
-- Google Cloud Run
-- Railway.app
-- AWS App Runner / ECS
-- Fly.io
-- Any Linux VPS (Ubuntu/Debian)
 
 ---
 
 ## 7. Google OAuth & Supabase Authentication Configuration
 
-For Google Sign-In and email authentication to work across both local testing and your deployed production domain:
-
-### Step 1: Google Cloud Console Setup
-1. Go to [Google Cloud Console](https://console.cloud.google.com/) → **APIs & Services** → **Credentials**.
-2. Select your OAuth 2.0 Client ID (Web Application).
-3. Under **Authorized JavaScript origins**, add:
-   - `https://pdrcrtlihvscwzzmrbqn.supabase.co` (Your Supabase project URL)
-   - `http://localhost:3000` (Local testing)
-   - `https://<YOUR-DEPLOYED-DOMAIN>.onrender.com` (Your deployed production domain)
-4. Under **Authorized redirect URIs**, add:
-   - `https://pdrcrtlihvscwzzmrbqn.supabase.co/auth/v1/callback`  
-     *(Note: Google redirects to Supabase; Supabase then redirects to your application).*
-5. Click **Save**.
-
-### Step 2: Supabase Dashboard Configuration
-1. Go to [Supabase Dashboard](https://supabase.com/dashboard) → Project `pdrcrtlihvscwzzmrbqn`.
-2. Navigate to **Authentication** → **URL Configuration**.
-3. Set **Site URL** to:
-   - `https://<YOUR-DEPLOYED-DOMAIN>.onrender.com` (or `http://localhost:3000` for local dev)
-4. Under **Redirect URLs**, add the following whitelist entries:
-   - `http://localhost:3000/**`
-   - `http://localhost:3000`
-   - `http://127.0.0.1:3000/**`
-   - `https://<YOUR-DEPLOYED-DOMAIN>.onrender.com/**`
-   - `https://<YOUR-DEPLOYED-DOMAIN>.onrender.com`
-5. Navigate to **Authentication** → **Providers** → **Google**:
-   - Ensure Google provider is **Enabled**.
-   - Input your Google Client ID and Google Client Secret from Google Cloud Console.
-6. Click **Save**.
+1. In **Google Cloud Console → Credentials → OAuth 2.0 Client ID**:
+   - **Authorized JavaScript origins:** your Supabase URL (`https://<YOUR-PROJECT-REF>.supabase.co`), `http://localhost:3000`, and your Cloudflare Pages domain (`https://<YOUR-PAGES-DOMAIN>`).
+   - **Authorized redirect URI:** `https://<YOUR-PROJECT-REF>.supabase.co/auth/v1/callback`.
+2. In **Supabase Dashboard → Authentication → URL Configuration**:
+   - **Site URL:** `https://<YOUR-PAGES-DOMAIN>` (or `http://localhost:3000` locally).
+   - **Redirect URLs:** include `http://localhost:3000/**`, `http://127.0.0.1:3000/**`, and `https://<YOUR-PAGES-DOMAIN>/**`.
+   - Ensure email confirmation is enabled (institutional role promotion requires a confirmed email).
 
 ---
 
-## 8. Health Checks & Diagnostics
+## 8. Official Warning Feeds: NDMA SACHET vs IMD API v1
 
-The production server includes dedicated diagnostic endpoints:
-
-- **Liveness Health Check:** `GET /health`  
-  Returns `{ "status": "ok", "uptime": 120, "service": "ThermaShield-360-Engine" }` in < 2ms (ideal for Render/AWS/k8s probes).
-- **API Health Check:** `GET /api/health`
-- **System Diagnostics:** `GET /api/health/diagnostics`  
-  Checks live database connectivity and provider readiness non-destructively without leaking secrets.
+- **NDMA SACHET CAP v1.2 (`GET /api/alerts/official-sachet`):** Live public bulletin feed parsed with strict XML/HTML guards, `ETag`/`If-None-Match` support, and bounded TTL caching. Returns honest statuses (`LIVE`, `NOT_MODIFIED_CACHED`, `BLOCKED`, `UNAVAILABLE`, `ERROR`) and never fabricates alerts.
+- **IMD API v1 (`api.imd.gov.in`):** Currently **NOT CONNECTED**. Enabling it requires institutional registration, API key + JWT authentication, and a static outbound IPv4 address (e.g. NAT gateway / paid tier / VPS egress proxy).
 
 ---
 
-## 9. SIH Judge Evaluation & Smoke-Test Walkthrough
+## 9. Health Checks & Data Transparency
 
-Follow these steps to demonstrate the full capabilities of ThermaShield 360:
-
-1. **Open Public URL:** Navigate to `https://<YOUR-DEPLOYED-DOMAIN>.onrender.com`.
-2. **Access Control & Multi-Role Demo:**
-   - On the Login page, use **Instant Demo Access** to immediately enter any of the 5 authorized roles:
-     - **Citizen:** Hyperlocal personal thermal stress, WBGT, shaded routes, healthcare triage.
-     - **Outdoor Worker:** Construction / farm worker heat load, rest-water break scheduler.
-     - **Healthcare:** Hospital surge forecast, cooling bath & emergency bed capacity.
-     - **Municipal Corporation:** 15-ward vulnerability index, misting canopy action queue.
-     - **Disaster EOC:** District-level heatwave escalation ladder, multi-agency directives.
-   - Alternatively, sign in using **Google Sign-In** or **Email + Password**.
-3. **Multi-Location Verification:**
-   - In the Citizen or Municipal dashboard, switch locations between:
-     - **Pune, Maharashtra**
-     - **Mumbai, Maharashtra**
-     - **Delhi, NCT**
-     - **Nagpur, Maharashtra**
-     - **London, UK / Dubai, UAE**
-   - Verify that temperatures, humidity, WBGT, and forecasts reflect real, independent atmospheric data.
-4. **Data Transparency & Provenance:**
-   - Click the **Data Source & Provenance Ledger** badge.
-   - Inspect the 7-point audit status (`VERIFIED`, `LIVE`, `MODELLED`) and model consensus breakdown (ECMWF, GFS, ERA5, OpenAQ, FIRMS).
-5. **Deep Route Navigation:**
-   - Refresh the browser on `/municipal`, `/healthcare`, or `/citizen` to verify that SPA routing preserves state without 404 errors.
+- `GET /health` — liveness probe (`{ "status": "ok", ... }`)
+- `GET /api/health` — API health check
+- `GET /api/health/diagnostics` — non-secret boolean env/DB status
+- `GET /api/db/status` — Supabase configuration & connectivity check
+- **Data honesty:** Weather values are **model analysis** (Open-Meteo / ECMWF / GFS proxy), not direct station observations. WBGT and UTCI are **model-derived approximations**. Hospitalization surge, mortality risk, demand, and protection-gap figures are reported as **`NOT AVAILABLE`** until validated datasets/models are connected.

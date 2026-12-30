@@ -311,7 +311,7 @@ export const INITIAL_DISASTER_SUMMARY: DisasterRegionalSummary = {
     month: 'short',
     year: 'numeric',
   }) + ' • ' + new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-  lastUpdated: '10 mins ago via IMD Doppler & MesoNet Network',
+  lastUpdated: 'Awaiting live data',
   dataStatus: 'MODELLED',
 
   regionalHeatStatus: {
@@ -353,7 +353,7 @@ export const INITIAL_DISASTER_SUMMARY: DisasterRegionalSummary = {
 
   forecastConfidence: {
     level: 'High',
-    modelConsensus: 'IMD GFS & ECMWF 94% Spatial Convergence',
+    modelConsensus: 'No validated multi-model consensus feed connected',
     reliabilityWindow: 'High Reliability for next 48 Hours',
   },
 
@@ -550,8 +550,8 @@ const RAW_REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = [
     center: { lat: 18.5204, lng: 73.8567 },
     zoom: 12,
     gisBoundaryConnected: true,
-    gisProvenance: 'Survey of India & Maharashtra Geoportal (Connected)',
-    weatherSource: 'India Meteorological Department (IMD) Radar & MesoNet',
+    gisProvenance: 'Approximate zone centroids (official municipal boundary not connected)',
+    weatherSource: 'Open-Meteo model analysis (live); official IMD API not connected',
     assignedGeography: 'Pune, Pimpri-Chinchwad & Suburban Talukas • 4.28M Monitored Population',
     summary: INITIAL_DISASTER_SUMMARY,
     areas: PUNE_AFFECTED_AREAS,
@@ -569,7 +569,7 @@ const RAW_REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = [
     zoom: 11,
     gisBoundaryConnected: true,
     gisProvenance: 'MCGM GIS & State Remote Sensing Center',
-    weatherSource: 'IMD Colaba & Santacruz Radar Observations',
+    weatherSource: 'Open-Meteo model analysis (live); official IMD API not connected',
     assignedGeography: 'Mumbai City, Suburban, Thane & Navi Mumbai • 12.8M Population',
     summary: {
       ...INITIAL_DISASTER_SUMMARY,
@@ -606,7 +606,7 @@ const RAW_REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = [
       },
       forecastConfidence: {
         level: 'High',
-        modelConsensus: 'IMD Coastal Heatwave Protocol Active',
+        modelConsensus: 'No official coastal warning feed connected',
         reliabilityWindow: 'High Reliability for next 24 Hours',
       },
       currentEscalation: {
@@ -786,7 +786,7 @@ const RAW_REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = [
     zoom: 11,
     gisBoundaryConnected: false,
     gisProvenance: 'GIS BOUNDARY DATA NOT CONNECTED — Awaiting State Spatial Geoportal Sync',
-    weatherSource: 'IMD Nagpur Regional Meteorological Centre',
+    weatherSource: 'Open-Meteo model analysis (live); official IMD API not connected',
     assignedGeography: 'Nagpur Urban, Chandrapur & Wardha Corridor • 3.4M Monitored Population',
     summary: {
       ...INITIAL_DISASTER_SUMMARY,
@@ -823,7 +823,7 @@ const RAW_REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = [
       },
       forecastConfidence: {
         level: 'High',
-        modelConsensus: 'IMD Red Alert Active for 5 Consecutive Days',
+        modelConsensus: 'No official warning feed connected',
         reliabilityWindow: 'High Reliability for next 72 Hours',
       },
       currentEscalation: {
@@ -967,7 +967,7 @@ const RAW_REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = [
     zoom: 11,
     gisBoundaryConnected: true,
     gisProvenance: 'Delhi State Spatial Data Infrastructure (DSSDI)',
-    weatherSource: 'IMD Safdarjung & Palam Observatories',
+    weatherSource: 'Open-Meteo model analysis (live); official IMD API not connected',
     assignedGeography: 'Central Delhi, Outer North, East Delhi & Trans-Yamuna • 19.5M Population',
     summary: {
       ...INITIAL_DISASTER_SUMMARY,
@@ -1004,7 +1004,7 @@ const RAW_REGIONAL_JURISDICTIONS: RegionalJurisdiction[] = [
       },
       forecastConfidence: {
         level: 'High',
-        modelConsensus: 'IMD & NCMRWF Multi-Model Spatial Agreement',
+        modelConsensus: 'No validated multi-model consensus feed connected',
         reliabilityWindow: 'High Reliability for next 48 Hours',
       },
       currentEscalation: {

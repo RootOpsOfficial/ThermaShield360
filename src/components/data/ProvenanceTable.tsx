@@ -1,3 +1,7 @@
+/**
+ * Backward-compatibility re-export for `SourceDataTable`.
+ * Retained because `DataValidationCenter.tsx` and `ThermalStressPage.tsx` still import it.
+ */
 import { SourceDataTable, SourceDataTableProps } from './SourceDataTable.js';
 
 export { SourceDataTable };

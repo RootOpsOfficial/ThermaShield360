@@ -10,6 +10,7 @@ import {
 } from '../types/disaster.js';
 import { REGIONAL_JURISDICTIONS } from './disasterData.js';
 import { sanitizeJurisdiction } from './disasterSanitizer.js';
+import { calculateDistanceKm } from '../lib/geoUtils.js';
 
 /** Sanitized: identity/geography only. See disasterSanitizer.ts. */
 export function createJurisdictionForLocation(loc: LocationItem): RegionalJurisdiction {
@@ -341,7 +342,7 @@ function createRawJurisdictionForLocation(loc: LocationItem): RegionalJurisdicti
     regionName: `${loc.city} Division, ${loc.state}`,
     assignedGeography: `${loc.name} • ${loc.city} District, ${loc.state}`,
     currentDateTime: nowStr,
-    lastUpdated: `Live via IMD ${loc.city} Doppler Radar & AWS`,
+    lastUpdated: 'Awaiting live data',
     dataStatus: 'LIVE',
     regionalHeatStatus: {
       currentPeakTempC: profile.peakTemp,
@@ -377,7 +378,7 @@ function createRawJurisdictionForLocation(loc: LocationItem): RegionalJurisdicti
     },
     forecastConfidence: {
       level: 'High',
-      modelConsensus: `IMD NWP Model & ${loc.state} SDMA Early Warning Protocol Active`,
+      modelConsensus: 'No validated multi-model consensus feed connected',
       reliabilityWindow: 'High Reliability for next 48 Hours',
     },
     currentEscalation: {
@@ -407,7 +408,7 @@ function createRawJurisdictionForLocation(loc: LocationItem): RegionalJurisdicti
       riskState: profile.severity === 'Critical' ? 'Critical' : 'High',
       forecastConfidence: 'High',
       issuedAt: '06:00 AM Today',
-      leadAuthority: `District Disaster Management Authority (${loc.city}) & IMD`,
+      leadAuthority: `District Disaster Management Authority (${loc.city}) — unverified template`,
       acknowledged: true,
     },
     {
@@ -490,8 +491,8 @@ function createRawJurisdictionForLocation(loc: LocationItem): RegionalJurisdicti
     center: { lat: loc.lat, lng: loc.lng },
     zoom: 12,
     gisBoundaryConnected: true,
-    gisProvenance: `Survey of India & ${loc.state} Remote Sensing Centre (SDMA)`,
-    weatherSource: `India Meteorological Department (IMD) MesoNet (${loc.city})`,
+    gisProvenance: 'Approximate city/zone centroids (official municipal boundary not connected)',
+    weatherSource: 'Open-Meteo model analysis (live); official IMD API not connected',
     assignedGeography: `${loc.name} • ${loc.city} District, ${loc.state} • Operational EOC`,
     summary,
     areas,
@@ -510,7 +511,7 @@ export function findClosestIndiaLocation(lat: number, lng: number): LocationItem
   let minD = Infinity;
 
   for (const loc of ALL_LOCATIONS) {
-    const d = Math.hypot(loc.lat - lat, loc.lng - lng);
+    const d = calculateDistanceKm(lat, lng, loc.lat, loc.lng);
     if (d < minD) {
       minD = d;
       closest = loc;

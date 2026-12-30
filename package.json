@@ -3,6 +3,9 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "tsx server.ts",
     "build:client": "vite build",
@@ -16,7 +19,8 @@
     "test": "tsx src/testPipeline.ts",
     "test:pipeline": "tsx src/testPipeline.ts",
     "test:locations": "tsx src/testLocationVerification.ts",
-    "test:unit": "tsx src/tests/heatwaveAndWeather.test.ts && tsx src/tests/deploymentReadiness.test.ts"
+    "test:unit": "tsx src/tests/heatwaveAndWeather.test.ts && tsx src/tests/deploymentReadiness.test.ts && tsx src/tests/scientificVectors.test.ts",
+    "test:providers": "tsx src/tests/providerAvailabilityAndRecovery.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
