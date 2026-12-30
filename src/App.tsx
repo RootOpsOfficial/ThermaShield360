@@ -259,9 +259,14 @@ const RouteCoordinator: React.FC = () => {
         return;
       }
 
-      // Route Protection & Role Security Verification
-      if (!isAuth && !isLoadingRef.current) {
-        setWorkspace('login');
+      // Route Protection & Role Security Verification — never briefly enter a dashboard workspace while unauthenticated/loading
+      if (!isAuth) {
+        if (!isLoadingRef.current) {
+          setWorkspace('login');
+          if (typeof window !== 'undefined' && window.location.hash !== '#login') {
+            window.history.replaceState(null, '', '#login');
+          }
+        }
         return;
       }
 
@@ -471,11 +476,11 @@ const MainContent: React.FC = () => {
     workspace === 'healthcare' ||
     workspace === 'disaster';
 
-  if (isDashboardWorkspace && !isIntelligenceBooted) {
+  if (isAuthenticated && !isLoading && isDashboardWorkspace && !isIntelligenceBooted) {
     return (
       <IntelligenceBootScreen
-        lat={location.lat}
-        lng={location.lng}
+        lat={location.lat !== 0 ? location.lat : undefined}
+        lng={location.lng !== 0 ? location.lng : undefined}
         onReady={() => {
           try {
             sessionStorage.setItem('thermashield_booted', 'true');

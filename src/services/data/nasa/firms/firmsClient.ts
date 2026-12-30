@@ -108,7 +108,7 @@ export async function fetchNasaFirmsRaw(
   const east = lng + FIRMS_BBOX_HALF_DEG;
   // FIRMS area API expects: west,south,east,north
   const bboxParam = `${west.toFixed(4)},${south.toFixed(4)},${east.toFixed(4)},${north.toFixed(4)}`;
-  const endpoint = `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${mapKey || 'MAP_KEY'}/${FIRMS_SOURCE}/${bboxParam}/${FIRMS_DAY_RANGE}`;
+  const endpoint = `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${encodeURIComponent(mapKey || 'MAP_KEY')}/${FIRMS_SOURCE}/${bboxParam}/${FIRMS_DAY_RANGE}`;
   const publicSourceUrl = `https://firms.modaps.eosdis.nasa.gov/api/area/csv/[REDACTED]/${FIRMS_SOURCE}/${bboxParam}/${FIRMS_DAY_RANGE}`;
   const startTime = Date.now();
 
@@ -255,7 +255,7 @@ export async function fetchNasaFirmsRaw(
       responseTimeMs,
       dataType: 'NOT_AVAILABLE',
       sourceRole: 'DERIVED_ENVIRONMENTAL',
-      errorMessage: err.message || 'FIRMS connection failure',
+      errorMessage: (err?.message || 'FIRMS connection failure').replaceAll(mapKey, '[REDACTED]'),
       latitude: lat,
       longitude: lng,
       sourceLatitude: lat,

@@ -116,8 +116,8 @@ export const HeatSituationPage: React.FC = () => {
           <span className="text-3xl sm:text-4xl font-black text-slate-900">
             {summary.regionalHeatStatus.severity ?? 'No live data'}
           </span>
-          <p className="text-xs text-red-600 font-bold mt-1">
-            Official warning: not connected (no IMD feed)
+          <p className="text-xs text-slate-500 font-medium mt-1">
+            Official warnings: check NDMA SACHET CAP &amp; IMD district nowcast (`/api/imd/nowcast`)
           </p>
         </div>
 

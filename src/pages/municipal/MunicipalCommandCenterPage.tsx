@@ -522,7 +522,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                     WHERE:
                   </span>
                   <p className="font-bold text-slate-900 mt-0.5">
-                    Ward 21 (Kasba Peth) — Mandai & Transit Hubs
+                    {displayedWard ? `${displayedWard.name}` : 'No ward selected'}
                   </p>
                 </div>
 
@@ -531,7 +531,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                     WHEN:
                   </span>
                   <p className="font-bold text-slate-900 mt-0.5">
-                    Peak-risk hours (11:30 AM – 4:30 PM)
+                    Peak-risk window from live forecast (check Actions queue)
                   </p>
                 </div>
               </div>
@@ -541,7 +541,9 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                   WHY:
                 </span>
                 <p className="font-semibold text-amber-950 mt-0.5">
-                  High thermal stress (WBGT 31.8°C) + acute protection shortfall for vulnerable market vendors
+                  {displayedWard?.wbgt !== null && displayedWard?.wbgt !== undefined
+                    ? `Calculated WBGT ${displayedWard.wbgt}°C (${displayedWard.riskLevel}) — review verified action queue before deploying.`
+                    : 'Live ward WBGT unavailable — check Data Validation Center before deploying.'}
                 </p>
               </div>
             </div>
@@ -571,19 +573,20 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                   Active Municipal Alert
                 </h3>
               </div>
-              <span className="flex items-center gap-1.5 text-[10px] font-black text-rose-700 bg-rose-100 px-2.5 py-0.5 rounded-full border border-rose-200">
-                <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse"></span>
-                ACTIVE
+              <span className="flex items-center gap-1.5 text-[10px] font-black text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200">
+                {displayedWard?.riskLevel === 'Critical' || displayedWard?.riskLevel === 'High' ? 'REVIEW NEEDED' : 'CHECK ALERTS'}
               </span>
             </div>
 
             <div className="space-y-3">
               <div>
                 <h4 className="text-base font-black text-slate-900 tracking-tight">
-                  WARD 21 (KASBA PETH) — HIGH HUMAN HEAT RISK
+                  {displayedWard
+                    ? `${displayedWard.name.toUpperCase()} — ${displayedWard.riskLevel.toUpperCase()} HEAT RISK`
+                    : 'SELECT A WARD TO VIEW ALERT STATUS'}
                 </h4>
                 <p className="text-xs text-slate-600 font-medium mt-1 leading-relaxed">
-                  High thermal stress + vulnerable exposure + protection shortfall in central pedestrian corridor.
+                  Review live municipal alerts, NDMA SACHET CAP bulletins, and IMD district nowcasts before issuing public directives.
                 </p>
               </div>
 
