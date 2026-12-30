@@ -86,7 +86,7 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
   // Use personalImpact from context or from heatRiskData fallback
   const impact = personalImpact || heatRiskData?.personalImpact;
 
-  const riskLevel = impact?.riskLevel || 'High';
+  const riskLevel = impact?.riskLevel || 'Unavailable';
 
   const getRiskTheme = (lvl: string) => {
     switch (lvl) {
@@ -124,7 +124,7 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
           iconColor: 'text-amber-600',
           glow: 'shadow-amber-500/10 ring-1 ring-amber-500/20',
         };
-      default:
+      case 'Low':
         return {
           bg: 'bg-emerald-500',
           lightBg: 'bg-emerald-50',
@@ -134,6 +134,17 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
           dot: '🟢',
           iconColor: 'text-emerald-600',
           glow: 'shadow-emerald-500/10 ring-1 ring-emerald-500/20',
+        };
+      default:
+        return {
+          bg: 'bg-slate-400',
+          lightBg: 'bg-slate-50',
+          border: 'border-slate-200',
+          text: 'text-slate-700',
+          badge: 'bg-slate-500 text-white',
+          dot: '⚪',
+          iconColor: 'text-slate-500',
+          glow: '',
         };
     }
   };
@@ -158,16 +169,9 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
 
   const handleSelectDestination = (dest: { name: string; lat: number; lng: number } | null) => {
     setDestination(dest);
+    // Let backend fetch real weather for destination coordinates (never send zeroed weather stubs)
     if (dest) {
-      evaluateImpact({
-        destinationContext: {
-          name: dest.name,
-          temp: 0,
-          humidity: 0,
-          windSpeedKmH: 0,
-          solarRadiation: 0,
-        },
-      });
+      evaluateImpact({ destinationContext: undefined });
     } else {
       evaluateImpact({ destinationContext: undefined });
     }
@@ -211,12 +215,12 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
           <div className="flex items-center gap-2">
             <Flame className={`w-5 h-5 ${theme.iconColor} shrink-0`} />
             <h3 className={`text-base sm:text-lg font-black tracking-tight ${theme.text}`}>
-              {impact?.headline || 'HIGH HEAT STRESS'}
+              {impact?.headline || 'Heat impact data unavailable'}
             </h3>
           </div>
           <p className="text-sm sm:text-base font-medium text-slate-800 leading-relaxed">
             {impact?.meaningForUser ||
-              'Because of the combination of heat, humidity, sunlight, and limited cooling conditions, prolonged outdoor activity may cause rapid fatigue, dehydration, and elevated heat discomfort.'}
+              'Awaiting validated live weather and thermal stress telemetry for your selected location.'}
           </p>
         </div>
 
@@ -328,17 +332,16 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
               </h4>
             </div>
             <ul className="space-y-2 text-xs text-slate-700">
-              {(impact?.effects || [
-                'Accelerated fluid loss and faster dehydration under daytime heat load',
-                'Elevated fatigue and reduced continuous exertion stamina',
-                'Reduced safe continuous physical work tolerance',
-                'Higher thermal strain risk during prolonged outdoor exposure',
-              ]).map((eff, i) => (
-                <li key={i} className="flex items-start gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0 mt-1.5" />
-                  <span className="leading-snug">{eff}</span>
-                </li>
-              ))}
+              {impact?.effects && impact.effects.length > 0 ? (
+                impact.effects.map((eff, i) => (
+                  <li key={i} className="flex items-start gap-2">
+                    <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0 mt-1.5" />
+                    <span className="leading-snug">{eff}</span>
+                  </li>
+                ))
+              ) : (
+                <li className="text-slate-500 italic">Not available — awaiting live heat-impact evaluation.</li>
+              )}
             </ul>
           </div>
 
@@ -351,17 +354,16 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
               </h4>
             </div>
             <ul className="space-y-2 text-xs text-emerald-900">
-              {(impact?.recommendations || [
-                'Drink 300–400 ml of water or electrolytes every 30 minutes, even without thirst',
-                'Take mandatory cooling/rest breaks in deep shade or public cooling centres',
-                'Select shaded or canopied pedestrian routes away from open asphalt',
-                'Avoid strenuous unshaded exertion during peak heat period (12 PM – 4 PM)',
-              ]).map((rec, i) => (
-                <li key={i} className="flex items-start gap-2">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                  <span className="leading-snug">{rec}</span>
-                </li>
-              ))}
+              {impact?.recommendations && impact.recommendations.length > 0 ? (
+                impact.recommendations.map((rec, i) => (
+                  <li key={i} className="flex items-start gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <span className="leading-snug">{rec}</span>
+                  </li>
+                ))
+              ) : (
+                <li className="text-slate-500 italic">Not available — awaiting live heat-impact evaluation.</li>
+              )}
             </ul>
           </div>
         </div>
@@ -374,7 +376,7 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
               Location & Protection Factors Evaluated
             </span>
             <span className="text-[11px] text-slate-400 font-semibold">
-              Peak Danger Window: <strong className="text-slate-700">{impact?.peakRiskPeriod || '12:00 PM – 04:30 PM'}</strong>
+              Peak Danger Window: <strong className="text-slate-700">{impact?.peakRiskPeriod || 'Not available'}</strong>
             </span>
           </div>
 
@@ -382,7 +384,9 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
             <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
               <span className="text-[10px] text-slate-400 block font-semibold">SOLAR LOAD</span>
               <span className="font-bold text-slate-900 mt-0.5 block">
-                {impact?.environmentalFactors.solarRadiation ?? 680} W/m²
+                {impact?.environmentalFactors.solarRadiation !== null && impact?.environmentalFactors.solarRadiation !== undefined
+                  ? `${impact.environmentalFactors.solarRadiation} W/m²`
+                  : 'N/A'}
               </span>
               <span className="text-[10px] text-orange-600">Radiant surface heating</span>
             </div>
@@ -390,7 +394,9 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
             <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
               <span className="text-[10px] text-slate-400 block font-semibold">HUMIDITY</span>
               <span className="font-bold text-slate-900 mt-0.5 block">
-                {impact?.environmentalFactors.humidity ?? 62}% RH
+                {impact?.environmentalFactors.humidity !== null && impact?.environmentalFactors.humidity !== undefined
+                  ? `${impact.environmentalFactors.humidity}% RH`
+                  : 'N/A'}
               </span>
               <span className="text-[10px] text-amber-600">Sweat evaporation rate</span>
             </div>
@@ -398,7 +404,9 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
             <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
               <span className="text-[10px] text-slate-400 block font-semibold">COOLING CENTRES</span>
               <span className="font-bold text-slate-900 mt-0.5 block">
-                {impact?.environmentalFactors.coolingAvailability ?? 2} Nearby
+                {impact?.environmentalFactors.coolingAvailability !== null && impact?.environmentalFactors.coolingAvailability !== undefined
+                  ? `${impact.environmentalFactors.coolingAvailability} Nearby`
+                  : 'N/A'}
               </span>
               <span className="text-[10px] text-emerald-600">Public sanctuaries</span>
             </div>
@@ -406,7 +414,9 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
             <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
               <span className="text-[10px] text-slate-400 block font-semibold">TREE CANOPY</span>
               <span className="font-bold text-slate-900 mt-0.5 block">
-                {impact?.environmentalFactors.shadeAvailability ?? 28}% Ward
+                {impact?.environmentalFactors.shadeAvailability !== null && impact?.environmentalFactors.shadeAvailability !== undefined
+                  ? `${impact.environmentalFactors.shadeAvailability}% Ward`
+                  : 'N/A'}
               </span>
               <span className="text-[10px] text-teal-600">Natural shade shield</span>
             </div>
@@ -576,28 +586,34 @@ export const PersonalHeatImpactCard: React.FC<{ compact?: boolean }> = ({ compac
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
                   <span className="text-[10px] text-slate-400 uppercase font-black block">WBGT</span>
                   <span className="text-base font-black text-slate-900 mt-0.5 block">
-                    {impact?.thermalStress.wbgt ?? 29.4}°C
+                    {impact?.thermalStress.wbgt !== null && impact?.thermalStress.wbgt !== undefined
+                      ? `${impact.thermalStress.wbgt}°C`
+                      : 'N/A'}
                   </span>
                   <span className="text-[9px] text-slate-400">Wet Bulb Globe</span>
                 </div>
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
                   <span className="text-[10px] text-slate-400 uppercase font-black block">UTCI</span>
                   <span className="text-base font-black text-slate-900 mt-0.5 block">
-                    {impact?.thermalStress.utci ?? 34.2}°C
+                    {impact?.thermalStress.utci !== null && impact?.thermalStress.utci !== undefined
+                      ? `${impact.thermalStress.utci}°C`
+                      : 'N/A'}
                   </span>
                   <span className="text-[9px] text-slate-400">Universal Thermal</span>
                 </div>
                 <div className="p-2.5 rounded-lg bg-white border border-slate-200">
                   <span className="text-[10px] text-slate-400 uppercase font-black block">HEAT INDEX</span>
                   <span className="text-base font-black text-slate-900 mt-0.5 block">
-                    {impact?.thermalStress.heatIndex ?? 32.8}°C
+                    {impact?.thermalStress.heatIndex !== null && impact?.thermalStress.heatIndex !== undefined
+                      ? `${impact.thermalStress.heatIndex}°C`
+                      : 'N/A'}
                   </span>
                   <span className="text-[9px] text-slate-400">NOAA Steadman</span>
                 </div>
               </div>
               <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1">
-                <span>Thermal Stress Category: <strong className="text-slate-700">{impact?.thermalStress.category || 'High'}</strong></span>
-                <span>Calculated via Open-Meteo & verified thermal physics equations</span>
+                <span>Thermal Stress Category: <strong className="text-slate-700">{impact?.thermalStress.category || 'Not available'}</strong></span>
+                <span>Calculated via Open-Meteo model analysis &amp; thermal physics approximations</span>
               </div>
             </div>
           )}

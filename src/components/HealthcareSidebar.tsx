@@ -27,8 +27,10 @@ interface SidebarItem {
 export const HealthcareSidebar: React.FC = () => {
   const { activeHealthcarePage, setActiveHealthcarePage, summary } = useHealthcare();
 
-  const readinessStatus = summary?.facilityReadiness.overallStatus || 'NEEDS ATTENTION';
-  const capacityGap = summary?.demandCapacity.capacityGapPatients || 0;
+  const readinessStatus = summary?.facilityReadiness?.overallStatus || 'UNKNOWN';
+  const capacityGap = typeof summary?.demandCapacity?.capacityGapPatients === 'number'
+    ? summary.demandCapacity.capacityGapPatients
+    : null;
 
   const items: SidebarItem[] = [
     // HOME
@@ -59,7 +61,7 @@ export const HealthcareSidebar: React.FC = () => {
       label: 'High-Risk Areas',
       category: 'RISK AREAS',
       icon: MapPin,
-      badge: `${summary?.highRiskAreas.length || 6} Wards`,
+      badge: summary?.highRiskAreas ? `${summary.highRiskAreas.length} Wards` : '—',
       badgeColor: 'bg-orange-500/10 text-orange-700 border border-orange-200',
     },
     {
@@ -90,8 +92,8 @@ export const HealthcareSidebar: React.FC = () => {
       label: 'Demand & Capacity',
       category: 'PREPAREDNESS',
       icon: Scale,
-      badge: capacityGap > 0 ? `-${capacityGap} Beds` : 'Balanced',
-      badgeColor: capacityGap > 0 ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-700',
+      badge: capacityGap === null ? 'N/A' : capacityGap > 0 ? `-${capacityGap} Beds` : 'Balanced',
+      badgeColor: capacityGap !== null && capacityGap > 0 ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-700',
     },
     // ALERTS
     {

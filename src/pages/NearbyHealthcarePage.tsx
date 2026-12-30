@@ -1037,7 +1037,7 @@ export const NearbyHealthcarePage: React.FC = () => {
               </div>
 
               {/* Website */}
-              {selectedFacility.website && (
+              {selectedFacility.website && /^https?:\/\//i.test(selectedFacility.website.trim()) && (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between">
                   <div>
                     <span className="font-extrabold text-slate-400 text-[10px] uppercase block">Website</span>
@@ -1046,9 +1046,9 @@ export const NearbyHealthcarePage: React.FC = () => {
                     </span>
                   </div>
                   <a
-                    href={selectedFacility.website}
+                    href={selectedFacility.website.trim()}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="p-1.5 rounded-lg bg-slate-100 text-slate-600 hover:text-slate-900"
                   >
                     <ExternalLink className="w-4 h-4" />

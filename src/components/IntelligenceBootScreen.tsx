@@ -40,6 +40,17 @@ export const IntelligenceBootScreen: React.FC<IntelligenceBootScreenProps> = ({
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const attemptsRef = useRef(0);
   const isMountedRef = useRef(true);
+  const reportRef = useRef<IntelligenceReadinessReport | null>(null);
+  const elapsedRef = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    reportRef.current = report;
+  }, [report]);
+
+  useEffect(() => {
+    elapsedRef.current = elapsedSeconds;
+  }, [elapsedSeconds]);
 
   // Track elapsed seconds
   useEffect(() => {
@@ -48,7 +59,8 @@ export const IntelligenceBootScreen: React.FC<IntelligenceBootScreenProps> = ({
       if (isMountedRef.current) {
         setElapsedSeconds((prev) => {
           const next = prev + 1;
-          if (next >= 65 && !report) {
+          elapsedRef.current = next;
+          if (next >= 65 && !reportRef.current) {
             setIsTimedOut(true);
           }
           return next;
@@ -59,12 +71,20 @@ export const IntelligenceBootScreen: React.FC<IntelligenceBootScreenProps> = ({
     return () => {
       isMountedRef.current = false;
       clearInterval(interval);
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
     };
-  }, [report]);
+  }, []);
 
   // Main polling routine
   const runProbe = async () => {
     if (!isMountedRef.current) return;
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     setIsProbing(true);
     setIsTimedOut(false);
     setErrorDetails(null);
@@ -73,19 +93,20 @@ export const IntelligenceBootScreen: React.FC<IntelligenceBootScreenProps> = ({
     try {
       const data = await probeIntelligenceReadiness(lat, lng, 12000);
       if (!isMountedRef.current) return;
+      reportRef.current = data;
       setReport(data);
 
       if (data.status === 'ready') {
         // Auto-transition when validated
-        setTimeout(() => {
+        retryTimerRef.current = setTimeout(() => {
           if (isMountedRef.current) {
             onReady();
           }
         }, 800);
       } else if (data.status === 'warming') {
-        // Keep polling if warming
-        setTimeout(() => {
-          if (isMountedRef.current && !report) {
+        // Keep polling while server reports warming
+        retryTimerRef.current = setTimeout(() => {
+          if (isMountedRef.current && reportRef.current?.status === 'warming') {
             runProbe();
           }
         }, 3000);
@@ -93,10 +114,10 @@ export const IntelligenceBootScreen: React.FC<IntelligenceBootScreenProps> = ({
     } catch (err: any) {
       if (!isMountedRef.current) return;
       console.warn('[IntelligenceBoot] Probe notice:', err?.message);
-      // If we haven't timed out, retry with backoff
-      if (elapsedSeconds < 55) {
-        setTimeout(() => {
-          if (isMountedRef.current && !report) {
+      // If we haven't timed out, retry with backoff using live ref value
+      if (elapsedRef.current < 55) {
+        retryTimerRef.current = setTimeout(() => {
+          if (isMountedRef.current && !reportRef.current) {
             runProbe();
           }
         }, 4000);

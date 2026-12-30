@@ -17,13 +17,56 @@ import {
   Table as TableIcon,
   RotateCcw,
 } from 'lucide-react';
-import {
-  ProvenanceAuditEntry,
-  ProvenanceLedgerState,
-  ingestAndAuditAllSources,
-} from '../../services/validation/provenanceLedger.js';
-import { ValidationAuditResult } from '../../services/validation/validationEngine.js';
 import { getApiUrl } from '../../lib/api.js';
+
+// Local API response interfaces — keeps browser bundle free of server/provider ingestion clients.
+interface ValidationAuditCheck {
+  id: string;
+  name: string;
+  passed: boolean;
+  message: string;
+}
+
+interface ValidationAuditResult {
+  passedCount: number;
+  totalChecks: number;
+  checks: ValidationAuditCheck[];
+  warnings: string[];
+}
+
+interface ProvenanceAuditEntry {
+  source: string;
+  provider: string;
+  dataset: string;
+  model: string;
+  variable: string;
+  value: string | number;
+  unit?: string | null;
+  dataType: string;
+  run?: string | null;
+  issuedAt?: string | null;
+  validTime?: string | null;
+  forecastLead?: string | null;
+  latitude: number;
+  longitude: number;
+  sourceLatitude?: number | null;
+  sourceLongitude?: number | null;
+  spatialMethod?: string | null;
+  spatialDistanceKm?: number | null;
+  resolution?: string | null;
+  spatialResolution?: string | null;
+  retrievedAt: string;
+  availability: string;
+  validationStatus: string;
+  qualityStatus: string;
+  errorCode?: string | null;
+  recordId: string;
+}
+
+interface ProvenanceLedgerState {
+  entries: ProvenanceAuditEntry[];
+  auditResults?: Record<string, ValidationAuditResult>;
+}
 
 export interface SourceDataTableProps {
   lat?: number;
@@ -71,12 +114,10 @@ export const SourceDataTable: React.FC<SourceDataTableProps> = ({
         const data = await res.json();
         setLedger(data);
       } else {
-        const localData = await ingestAndAuditAllSources(lat, lng, force);
-        setLedger(localData);
+        setLedger(null);
       }
     } catch {
-      const localData = await ingestAndAuditAllSources(lat, lng, force);
-      setLedger(localData);
+      setLedger(null);
     } finally {
       setIsLoading(false);
     }

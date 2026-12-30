@@ -60,6 +60,7 @@ export const TopHeader: React.FC = () => {
 
   const {
     summary: healthcareSummary,
+    currentLocation: healthcareLocation,
     refreshHealthcareData,
     isRefreshing: isHealthcareRefreshing,
     setActiveHealthcarePage,
@@ -67,6 +68,8 @@ export const TopHeader: React.FC = () => {
 
   const {
     summary: disasterSummary,
+    selectedArea: disasterSelectedArea,
+    selectedRegion: disasterSelectedRegion,
     refreshDisasterData,
     isLoading: isDisasterLoading,
     alerts: disasterAlerts,
@@ -574,9 +577,34 @@ export const TopHeader: React.FC = () => {
         </div>
       </div>
 
-      {showValidationCenter && (
-        <DataValidationCenter isModal onClose={() => setShowValidationCenter(false)} lat={location.lat} lng={location.lng} locationName={location.ward?.name} />
-      )}
+      {showValidationCenter && (() => {
+        const valLat = isHealthcare
+          ? healthcareLocation.lat
+          : isDisaster
+          ? disasterSelectedArea?.geoCenter?.lat ?? disasterSelectedRegion?.center?.lat ?? 0
+          : location.lat;
+        const valLng = isHealthcare
+          ? healthcareLocation.lng
+          : isDisaster
+          ? disasterSelectedArea?.geoCenter?.lng ?? disasterSelectedRegion?.center?.lng ?? 0
+          : location.lng;
+        const valName = isHealthcare
+          ? healthcareLocation.name
+          : isDisaster
+          ? disasterSelectedArea?.name ?? disasterSelectedRegion?.name
+          : isMunicipal
+          ? selectedMunicipalCorp
+          : location.ward?.name;
+        return (
+          <DataValidationCenter
+            isModal
+            onClose={() => setShowValidationCenter(false)}
+            lat={valLat}
+            lng={valLng}
+            locationName={valName}
+          />
+        );
+      })()}
     </header>
   );
 };

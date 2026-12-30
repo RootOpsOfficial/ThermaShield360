@@ -23,7 +23,8 @@ interface SidebarItem {
 export const MunicipalSidebar: React.FC = () => {
   const { activeMunicipalPage, setActiveMunicipalPage, summary, actions, alerts } = useMunicipal();
 
-  const highRiskCount = summary?.highRiskWardsCount ?? 3;
+  const highRiskCount = summary?.highRiskWardsCount ?? null;
+  const totalGap = summary?.totalProtectionGap ?? null;
   const pendingActionsCount = actions.filter((a) => a.status === 'Approved' || a.status === 'Review' || a.status === 'In Progress').length;
   const activeAlertsCount = alerts.filter((a) => a.status === 'Active').length;
 
@@ -39,7 +40,7 @@ export const MunicipalSidebar: React.FC = () => {
       label: 'Ward Risk Map',
       category: 'RISK',
       icon: Map,
-      badge: `${highRiskCount} High`,
+      badge: highRiskCount !== null ? `${highRiskCount} High` : '—',
       badgeColor: 'bg-rose-500/10 text-rose-600 border border-rose-200',
     },
     {
@@ -47,7 +48,7 @@ export const MunicipalSidebar: React.FC = () => {
       label: 'Protection Gap',
       category: 'PROTECTION',
       icon: ShieldAlert,
-      badge: 'Deficit',
+      badge: totalGap !== null ? (totalGap > 0 ? 'Deficit' : 'None') : 'N/A',
       badgeColor: 'bg-amber-500/10 text-amber-700 border border-amber-200',
     },
     {
@@ -144,10 +145,12 @@ export const MunicipalSidebar: React.FC = () => {
         <div className="mt-4 pt-3 border-t border-slate-100 text-[11px] bg-slate-50 rounded-xl p-2.5 border border-black/5">
           <div className="flex items-center gap-1.5 text-slate-700 font-bold mb-1">
             <Flame className="w-3.5 h-3.5 text-orange-600" />
-            <span>Heat Action Plan • Stage 2</span>
+            <span>{summary?.currentHeatRisk ? `Heat Risk • ${summary.currentHeatRisk}` : 'Heat Risk • N/A'}</span>
           </div>
           <p className="text-[10px] text-slate-500 leading-snug">
-            Operational focus: 3 high-risk wards requiring priority cooling & hydration deployment.
+            {highRiskCount !== null
+              ? `Operational focus: ${highRiskCount} high-risk ward${highRiskCount === 1 ? '' : 's'} monitored.`
+              : 'Awaiting validated ward-level risk summary.'}
           </p>
         </div>
       </aside>

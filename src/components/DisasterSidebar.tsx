@@ -25,10 +25,10 @@ interface SidebarItem {
 export const DisasterSidebar: React.FC = () => {
   const { activeDisasterPage, setActiveDisasterPage, summary, alerts, responseTasks } = useDisaster();
 
-  const criticalCount = summary?.highRiskAreas?.criticalCount ?? 3;
+  const criticalCount = summary?.highRiskAreas?.criticalCount ?? null;
   const activeAlertsCount = alerts?.length ?? 0;
-  const activeTasksCount = responseTasks?.filter((t) => t.status === 'Active Response').length ?? 3;
-  const shortfallPct = summary?.protectionShortfall?.overallShortfallPct ?? 53;
+  const activeTasksCount = responseTasks?.filter((t) => t.status === 'Active Response').length ?? 0;
+  const shortfallPct = summary?.protectionShortfall?.overallShortfallPct ?? null;
 
   const items: SidebarItem[] = [
     {
@@ -42,7 +42,7 @@ export const DisasterSidebar: React.FC = () => {
       label: 'Heat Situation',
       category: 'REGIONAL RISK',
       icon: Flame,
-      badge: 'Tier 3',
+      badge: summary?.regionalHeatStatus?.tier ?? undefined,
       badgeColor: 'bg-red-500/10 text-red-700 border border-red-200',
     },
     {
@@ -50,7 +50,7 @@ export const DisasterSidebar: React.FC = () => {
       label: 'High-Risk Areas',
       category: 'REGIONAL RISK',
       icon: MapPin,
-      badge: `${criticalCount} Critical`,
+      badge: criticalCount !== null ? `${criticalCount} Critical` : 'N/A',
       badgeColor: 'bg-red-500/10 text-red-700 border border-red-200',
     },
     {
@@ -58,7 +58,7 @@ export const DisasterSidebar: React.FC = () => {
       label: 'Health Impact',
       category: 'IMPACT',
       icon: HeartPulse,
-      badge: '+42% Surge',
+      badge: summary?.healthImpact?.hospitalizationSurgeEstimate ?? undefined,
       badgeColor: 'bg-rose-500/10 text-rose-700 border border-rose-200',
     },
     {
@@ -66,7 +66,7 @@ export const DisasterSidebar: React.FC = () => {
       label: 'Protection Shortfall',
       category: 'IMPACT',
       icon: Scale,
-      badge: `${shortfallPct}% Gap`,
+      badge: shortfallPct !== null ? `${shortfallPct}% Gap` : 'N/A',
       badgeColor: 'bg-amber-500/10 text-amber-700 border border-amber-200',
     },
     {
@@ -82,7 +82,7 @@ export const DisasterSidebar: React.FC = () => {
       label: 'Response Tracking',
       category: 'COORDINATION',
       icon: Activity,
-      badge: `${activeTasksCount} Active`,
+      badge: activeTasksCount > 0 ? `${activeTasksCount} Active` : '—',
       badgeColor: 'bg-blue-500/10 text-blue-700 border border-blue-200',
     },
     {
@@ -175,16 +175,18 @@ export const DisasterSidebar: React.FC = () => {
 
         {/* Command Center Status Pill */}
         <div className="mt-auto pt-3 border-t border-slate-100">
-          <div className="p-2.5 rounded-2xl bg-gradient-to-r from-red-50 to-orange-50 border border-red-200/60">
+          <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-black uppercase tracking-wider text-red-800">
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-600">
                 POSTURE
               </span>
-              <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-red-600 text-white shadow-2xs">
-                RED ALERT
+              <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 shadow-2xs">
+                {summary?.currentEscalation?.level ?? 'N/A'}
               </span>
             </div>
-            <p className="text-[11px] font-bold text-slate-800 mt-1">Inter-Agency Mobilization</p>
+            <p className="text-[11px] font-bold text-slate-800 mt-1">
+              {summary?.responseStatusCompact?.overallPosture ?? 'No validated escalation feed'}
+            </p>
             <p className="text-[9px] text-slate-500 font-medium">Heat • Health • Civil Defense</p>
           </div>
         </div>

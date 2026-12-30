@@ -1,4 +1,7 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { useAuth } from './AuthContext.js';
+import { useWorkspace } from './WorkspaceContext.js';
+import { supabase } from '../lib/supabase.js';
 import {
   MunicipalNavPage,
   MunicipalSummary,
@@ -23,12 +26,15 @@ interface MunicipalContextType {
   isDetailModalOpen: boolean;
   setIsDetailModalOpen: (open: boolean) => void;
   isRefreshing: boolean;
+  apiError?: string | null;
   refreshMunicipalData: () => Promise<void>;
 }
 
 const MunicipalContext = createContext<MunicipalContextType | undefined>(undefined);
 
 export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthenticated } = useAuth();
+  const { workspace } = useWorkspace();
   const [activeMunicipalPage, setActiveMunicipalPage] = useState<MunicipalNavPage>('command-center');
   const [summary, setSummary] = useState<MunicipalSummary | null>(null);
   const [wards, setWards] = useState<MunicipalWardData[]>([]);
@@ -38,16 +44,37 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [alerts, setAlerts] = useState<MunicipalAlertItem[]>([]);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+
+  const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    if (!supabase) return { 'Content-Type': 'application/json' };
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      return token
+        ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+        : { 'Content-Type': 'application/json' };
+    } catch {
+      return { 'Content-Type': 'application/json' };
+    }
+  }, []);
 
   const fetchMunicipalData = useCallback(async () => {
     try {
       setIsRefreshing(true);
+      setApiError(null);
+      const parseOkJson = async (res: Response) => {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        return res.json();
+      };
       const [sumRes, wardsRes, actRes, resRes, alertRes] = await Promise.all([
-        fetch('/api/municipal/summary').then((r) => r.json()),
-        fetch('/api/municipal/wards').then((r) => r.json()),
-        fetch('/api/municipal/actions').then((r) => r.json()),
-        fetch('/api/municipal/resources').then((r) => r.json()),
-        fetch('/api/municipal/alerts').then((r) => r.json()),
+        fetch('/api/municipal/summary').then(parseOkJson),
+        fetch('/api/municipal/wards').then(parseOkJson),
+        fetch('/api/municipal/actions').then(parseOkJson),
+        fetch('/api/municipal/resources').then(parseOkJson),
+        fetch('/api/municipal/alerts').then(parseOkJson),
       ]);
 
       if (sumRes && !sumRes.error) {
@@ -67,76 +94,93 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (Array.isArray(alertRes)) {
         setAlerts(alertRes);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load municipal data:', err);
+      setApiError(err?.message || 'Failed to load municipal workspace data.');
     } finally {
       setIsRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
+    if (!isAuthenticated || workspace !== 'municipal') return;
     fetchMunicipalData();
-  }, [fetchMunicipalData]);
+  }, [isAuthenticated, workspace, fetchMunicipalData]);
 
-  const updateActionStatus = async (id: string, status: MunicipalActionItem['status']) => {
-    try {
-      const res = await fetch(`/api/municipal/actions/${id}/status`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status }),
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        setActions((prev) => prev.map((a) => (a.id === id ? updated : a)));
-      }
-    } catch (err) {
-      console.error('Failed to update action status:', err);
-      // Optimistic update fallback
-      setActions((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
+  const updateActionStatus = useCallback(async (id: string, status: MunicipalActionItem['status']) => {
+    setApiError(null);
+    const headers = await getAuthHeaders();
+    const res = await fetch(`/api/municipal/actions/${id}/status`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ status }),
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      const msg = errBody?.error || `Failed to update action status (HTTP ${res.status})`;
+      setApiError(msg);
+      throw new Error(msg);
     }
-  };
+    const updated = await res.json();
+    setActions((prev) => prev.map((a) => (a.id === id ? updated : a)));
+  }, [getAuthHeaders]);
 
-  const broadcastAlert = async (alert: Omit<MunicipalAlertItem, 'id'>) => {
-    try {
-      const res = await fetch('/api/municipal/alerts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(alert),
-      });
-      if (res.ok) {
-        const created = await res.json();
-        setAlerts((prev) => [created, ...prev]);
-      }
-    } catch (err) {
-      console.error('Failed to broadcast alert:', err);
-      const fallback: MunicipalAlertItem = {
-        ...alert,
-        id: `al-${Date.now()}`,
-      };
-      setAlerts((prev) => [fallback, ...prev]);
+  const broadcastAlert = useCallback(async (alert: Omit<MunicipalAlertItem, 'id'>) => {
+    setApiError(null);
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/municipal/alerts', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(alert),
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      const msg = errBody?.error || `Failed to broadcast alert (HTTP ${res.status})`;
+      setApiError(msg);
+      throw new Error(msg);
     }
-  };
+    const created = await res.json();
+    setAlerts((prev) => [created, ...prev]);
+  }, [getAuthHeaders]);
+
+  const contextValue = useMemo<MunicipalContextType>(
+    () => ({
+      activeMunicipalPage,
+      setActiveMunicipalPage,
+      summary,
+      wards,
+      selectedWard,
+      setSelectedWard,
+      actions,
+      updateActionStatus,
+      resources,
+      alerts,
+      broadcastAlert,
+      isDetailModalOpen,
+      setIsDetailModalOpen,
+      isRefreshing,
+      apiError,
+      refreshMunicipalData: fetchMunicipalData,
+    }),
+    [
+      activeMunicipalPage,
+      summary,
+      wards,
+      selectedWard,
+      actions,
+      updateActionStatus,
+      resources,
+      alerts,
+      broadcastAlert,
+      isDetailModalOpen,
+      isRefreshing,
+      apiError,
+      fetchMunicipalData,
+    ]
+  );
 
   return (
-    <MunicipalContext.Provider
-      value={{
-        activeMunicipalPage,
-        setActiveMunicipalPage,
-        summary,
-        wards,
-        selectedWard,
-        setSelectedWard,
-        actions,
-        updateActionStatus,
-        resources,
-        alerts,
-        broadcastAlert,
-        isDetailModalOpen,
-        setIsDetailModalOpen,
-        isRefreshing,
-        refreshMunicipalData: fetchMunicipalData,
-      }}
-    >
+    <MunicipalContext.Provider value={contextValue}>
       {children}
     </MunicipalContext.Provider>
   );

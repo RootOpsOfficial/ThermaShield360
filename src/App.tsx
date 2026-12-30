@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext.js';
 import { NavigationHistoryProvider, useNavigationHistory } from './context/NavigationHistoryContext.js';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext.js';
@@ -22,52 +22,58 @@ import { DisasterNavPage } from './types/disaster.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { OnboardingPage } from './pages/OnboardingPage.js';
 import { UserSelectionPage } from './pages/UserSelectionPage.js';
-import { WorkspacePortalPage } from './pages/WorkspacePortalPage.js';
-
-// Citizen Pages (Preserved 100%)
-import { CitizenHomePage } from './pages/CitizenHomePage.js';
-import { MyHeatRiskPage } from './pages/MyHeatRiskPage.js';
-import { HeatwaveForecastPage } from './pages/HeatwaveForecastPage.js';
-import { ThermalStressPage } from './pages/ThermalStressPage.js';
-import { HeatRiskMapPage } from './pages/HeatRiskMapPage.js';
-import { EarlyWarningHeatwavePage } from './pages/EarlyWarningHeatwavePage.js';
-import { NearbyHealthcarePage } from './pages/NearbyHealthcarePage.js';
 import { ErrorBoundary } from './components/common/ErrorBoundary.js';
-import { SafeRoutePage } from './pages/SafeRoutePage.js';
-import { ProtectionPage } from './pages/ProtectionPage.js';
-import { AdaptiveResponsePage } from './pages/AdaptiveResponsePage.js';
-import { AlertsPage } from './pages/AlertsPage.js';
-import { SettingsPage } from './pages/SettingsPage.js';
 
-// Municipal Pages (Cleaned & Decision-Focused)
-import { MunicipalCommandCenterPage } from './pages/municipal/MunicipalCommandCenterPage.js';
-import { WardRiskMapPage } from './pages/municipal/WardRiskMapPage.js';
-import { ProtectionGapPage } from './pages/municipal/ProtectionGapPage.js';
-import { RecommendedActionsPage } from './pages/municipal/RecommendedActionsPage.js';
-import { MunicipalAlertsPage } from './pages/municipal/MunicipalAlertsPage.js';
-import { MunicipalSettingsPage } from './pages/municipal/MunicipalSettingsPage.js';
+// Lazy-loaded Workspace Pages (reduces initial bundle size across 4 dashboards)
+const CitizenHomePage = lazy(() => import('./pages/CitizenHomePage.js').then((m) => ({ default: m.CitizenHomePage })));
+const MyHeatRiskPage = lazy(() => import('./pages/MyHeatRiskPage.js').then((m) => ({ default: m.MyHeatRiskPage })));
+const HeatwaveForecastPage = lazy(() => import('./pages/HeatwaveForecastPage.js').then((m) => ({ default: m.HeatwaveForecastPage })));
+const ThermalStressPage = lazy(() => import('./pages/ThermalStressPage.js').then((m) => ({ default: m.ThermalStressPage })));
+const HeatRiskMapPage = lazy(() => import('./pages/HeatRiskMapPage.js').then((m) => ({ default: m.HeatRiskMapPage })));
+const EarlyWarningHeatwavePage = lazy(() => import('./pages/EarlyWarningHeatwavePage.js').then((m) => ({ default: m.EarlyWarningHeatwavePage })));
+const NearbyHealthcarePage = lazy(() => import('./pages/NearbyHealthcarePage.js').then((m) => ({ default: m.NearbyHealthcarePage })));
+const SafeRoutePage = lazy(() => import('./pages/SafeRoutePage.js').then((m) => ({ default: m.SafeRoutePage })));
+const ProtectionPage = lazy(() => import('./pages/ProtectionPage.js').then((m) => ({ default: m.ProtectionPage })));
+const AdaptiveResponsePage = lazy(() => import('./pages/AdaptiveResponsePage.js').then((m) => ({ default: m.AdaptiveResponsePage })));
+const AlertsPage = lazy(() => import('./pages/AlertsPage.js').then((m) => ({ default: m.AlertsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage.js').then((m) => ({ default: m.SettingsPage })));
 
-// Healthcare Workspace Pages (Decision-Focused Heat-Health Architecture)
-import { HealthCommandCenterPage } from './pages/healthcare/HealthCommandCenterPage.js';
-import { HealthForecastPage } from './pages/healthcare/HealthForecastPage.js';
-import { RiskTrendPage } from './pages/healthcare/RiskTrendPage.js';
-import { HighRiskAreasPage } from './pages/healthcare/HighRiskAreasPage.js';
-import { VulnerablePopulationPage } from './pages/healthcare/VulnerablePopulationPage.js';
-import { FacilityReadinessPage } from './pages/healthcare/FacilityReadinessPage.js';
-import { FacilityProfilePage } from './pages/healthcare/FacilityProfilePage.js';
-import { DemandCapacityPage } from './pages/healthcare/DemandCapacityPage.js';
-import { HealthAlertsPage } from './pages/healthcare/HealthAlertsPage.js';
-import { HealthcareSettingsPage } from './pages/healthcare/HealthcareSettingsPage.js';
+// Municipal Pages
+const MunicipalCommandCenterPage = lazy(() => import('./pages/municipal/MunicipalCommandCenterPage.js').then((m) => ({ default: m.MunicipalCommandCenterPage })));
+const WardRiskMapPage = lazy(() => import('./pages/municipal/WardRiskMapPage.js').then((m) => ({ default: m.WardRiskMapPage })));
+const ProtectionGapPage = lazy(() => import('./pages/municipal/ProtectionGapPage.js').then((m) => ({ default: m.ProtectionGapPage })));
+const RecommendedActionsPage = lazy(() => import('./pages/municipal/RecommendedActionsPage.js').then((m) => ({ default: m.RecommendedActionsPage })));
+const MunicipalAlertsPage = lazy(() => import('./pages/municipal/MunicipalAlertsPage.js').then((m) => ({ default: m.MunicipalAlertsPage })));
+const MunicipalSettingsPage = lazy(() => import('./pages/municipal/MunicipalSettingsPage.js').then((m) => ({ default: m.MunicipalSettingsPage })));
 
-// Disaster Management Authority Pages (Emergency Command Edition)
-import { EmergencyCommandPage } from './pages/disaster/EmergencyCommandPage.js';
-import { HeatSituationPage } from './pages/disaster/HeatSituationPage.js';
-import { DisasterHighRiskAreasPage } from './pages/disaster/DisasterHighRiskAreasPage.js';
-import { DisasterHealthImpactPage } from './pages/disaster/DisasterHealthImpactPage.js';
-import { DisasterProtectionShortfallPage } from './pages/disaster/DisasterProtectionShortfallPage.js';
-import { AlertsEscalationPage } from './pages/disaster/AlertsEscalationPage.js';
-import { ResponseTrackingPage } from './pages/disaster/ResponseTrackingPage.js';
-import { DisasterSettingsPage } from './pages/disaster/DisasterSettingsPage.js';
+// Healthcare Workspace Pages
+const HealthCommandCenterPage = lazy(() => import('./pages/healthcare/HealthCommandCenterPage.js').then((m) => ({ default: m.HealthCommandCenterPage })));
+const HealthForecastPage = lazy(() => import('./pages/healthcare/HealthForecastPage.js').then((m) => ({ default: m.HealthForecastPage })));
+const RiskTrendPage = lazy(() => import('./pages/healthcare/RiskTrendPage.js').then((m) => ({ default: m.RiskTrendPage })));
+const HighRiskAreasPage = lazy(() => import('./pages/healthcare/HighRiskAreasPage.js').then((m) => ({ default: m.HighRiskAreasPage })));
+const VulnerablePopulationPage = lazy(() => import('./pages/healthcare/VulnerablePopulationPage.js').then((m) => ({ default: m.VulnerablePopulationPage })));
+const FacilityReadinessPage = lazy(() => import('./pages/healthcare/FacilityReadinessPage.js').then((m) => ({ default: m.FacilityReadinessPage })));
+const FacilityProfilePage = lazy(() => import('./pages/healthcare/FacilityProfilePage.js').then((m) => ({ default: m.FacilityProfilePage })));
+const DemandCapacityPage = lazy(() => import('./pages/healthcare/DemandCapacityPage.js').then((m) => ({ default: m.DemandCapacityPage })));
+const HealthAlertsPage = lazy(() => import('./pages/healthcare/HealthAlertsPage.js').then((m) => ({ default: m.HealthAlertsPage })));
+const HealthcareSettingsPage = lazy(() => import('./pages/healthcare/HealthcareSettingsPage.js').then((m) => ({ default: m.HealthcareSettingsPage })));
+
+// Disaster Management Authority Pages
+const EmergencyCommandPage = lazy(() => import('./pages/disaster/EmergencyCommandPage.js').then((m) => ({ default: m.EmergencyCommandPage })));
+const HeatSituationPage = lazy(() => import('./pages/disaster/HeatSituationPage.js').then((m) => ({ default: m.HeatSituationPage })));
+const DisasterHighRiskAreasPage = lazy(() => import('./pages/disaster/DisasterHighRiskAreasPage.js').then((m) => ({ default: m.DisasterHighRiskAreasPage })));
+const DisasterHealthImpactPage = lazy(() => import('./pages/disaster/DisasterHealthImpactPage.js').then((m) => ({ default: m.DisasterHealthImpactPage })));
+const DisasterProtectionShortfallPage = lazy(() => import('./pages/disaster/DisasterProtectionShortfallPage.js').then((m) => ({ default: m.DisasterProtectionShortfallPage })));
+const AlertsEscalationPage = lazy(() => import('./pages/disaster/AlertsEscalationPage.js').then((m) => ({ default: m.AlertsEscalationPage })));
+const ResponseTrackingPage = lazy(() => import('./pages/disaster/ResponseTrackingPage.js').then((m) => ({ default: m.ResponseTrackingPage })));
+const DisasterSettingsPage = lazy(() => import('./pages/disaster/DisasterSettingsPage.js').then((m) => ({ default: m.DisasterSettingsPage })));
+
+const PageLoader: React.FC = () => (
+  <div className="flex items-center justify-center min-h-[320px] text-slate-500 text-xs gap-2">
+    <span className="w-5 h-5 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
+    <span className="font-semibold">Loading view...</span>
+  </div>
+);
 
 // Route coordinator component mounted ONCE at App root to keep URL and state in sync without re-render loops
 const RouteCoordinator: React.FC = () => {
@@ -203,7 +209,7 @@ const RouteCoordinator: React.FC = () => {
         isUpdatingHashRef.current = false;
       }, 50);
     }
-  }, [workspace, activePage, activeMunicipalPage, activeHealthcarePage, activeDisasterPage, recordNavigation]);
+  }, [isLoading, workspace, activePage, activeMunicipalPage, activeHealthcarePage, activeDisasterPage, recordNavigation]);
 
   // Listen for browser back/forward or manual hash change
   useEffect(() => {
@@ -612,15 +618,17 @@ const MainContent: React.FC = () => {
         )}
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0 mx-auto w-full max-w-7xl">
-          {isDisaster ? (
-            renderDisasterPage()
-          ) : isMunicipal ? (
-            renderMunicipalPage()
-          ) : isHealthcare ? (
-            renderHealthcarePage()
-          ) : (
-            renderCitizenPage()
-          )}
+          <Suspense fallback={<PageLoader />}>
+            {isDisaster ? (
+              renderDisasterPage()
+            ) : isMunicipal ? (
+              renderMunicipalPage()
+            ) : isHealthcare ? (
+              renderHealthcarePage()
+            ) : (
+              renderCitizenPage()
+            )}
+          </Suspense>
         </main>
       </div>
 

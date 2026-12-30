@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { useAuth } from './AuthContext.js';
+import { useWorkspace } from './WorkspaceContext.js';
 import {
   DisasterNavPage,
   DisasterRegionalSummary,
@@ -82,6 +84,10 @@ interface DisasterContextType {
 const DisasterContext = createContext<DisasterContextType | undefined>(undefined);
 
 export const DisasterProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthenticated } = useAuth();
+  const { workspace } = useWorkspace();
+  const refreshAbortRef = useRef<AbortController | null>(null);
+  const refreshSeqRef = useRef(0);
   const [activeDisasterPage, setActiveDisasterPage] = useState<DisasterNavPage>('command');
   const [selectedRegionId, setSelectedRegionId] = useState<string>('pune-division');
   const [selectedRegion, setSelectedRegion] = useState<RegionalJurisdiction>(REGIONAL_JURISDICTIONS[0]);
@@ -320,19 +326,30 @@ export const DisasterProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Live hydration: Open-Meteo model analysis at each monitored area's real coordinates (see /api/disaster/area-weather).
   // Only weather-derived fields are filled. Health/shortfall/response metrics have no validated source and stay null.
   const refreshDisasterData = useCallback(async () => {
+    if (refreshAbortRef.current) {
+      refreshAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    refreshAbortRef.current = controller;
+    const seq = ++refreshSeqRef.current;
+
     setIsLoading(true);
     setError(null);
     const areas = selectedRegion.areas.slice(0, 16);
     try {
       if (areas.length === 0) throw new Error('No monitored areas defined for this jurisdiction');
       const points = areas.map((a) => `${a.geoCenter.lat.toFixed(4)},${a.geoCenter.lng.toFixed(4)}`).join(';');
-      const res = await fetch(`/api/disaster/area-weather?points=${encodeURIComponent(points)}`);
+      const res = await fetch(`/api/disaster/area-weather?points=${encodeURIComponent(points)}`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || seq !== refreshSeqRef.current) return;
       if (!res.ok) {
         let msg = `Live weather unavailable (HTTP ${res.status})`;
         try { const b = await res.json(); if (b?.error || b?.message) msg = b.error || b.message; } catch { /* ignore */ }
         throw new Error(msg);
       }
       const body = await res.json();
+      if (controller.signal.aborted || seq !== refreshSeqRef.current) return;
       const rank: Record<string, number> = { Normal: 0, Developing: 1, High: 2, Critical: 3 };
       const hydrated = selectedRegion.areas.map((a) => {
         const w = body.points?.[`${a.geoCenter.lat.toFixed(4)},${a.geoCenter.lng.toFixed(4)}`];
@@ -369,16 +386,25 @@ export const DisasterProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         },
       }));
     } catch (e: any) {
+      if (e?.name === 'AbortError' || controller.signal.aborted || seq !== refreshSeqRef.current) return;
       setDataStatus('UNAVAILABLE');
       setError(e?.message || 'Live weather unavailable');
     } finally {
-      setIsLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [selectedRegion]);
 
   useEffect(() => {
+    if (!isAuthenticated || workspace !== 'disaster') return;
     refreshDisasterData();
-  }, [refreshDisasterData]);
+    return () => {
+      if (refreshAbortRef.current) {
+        refreshAbortRef.current.abort();
+      }
+    };
+  }, [isAuthenticated, workspace, refreshDisasterData]);
 
   const acknowledgeAlert = useCallback((alertId: string) => {
     setAlerts((prev) =>
@@ -423,52 +449,89 @@ export const DisasterProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     ? selectedArea.temperatureC
     : summary.regionalHeatStatus.currentPeakTempC;
 
+  const contextValue = useMemo<DisasterContextType>(
+    () => ({
+      activeDisasterPage,
+      setActiveDisasterPage,
+      allIndiaLocations: ALL_LOCATIONS,
+      selectedIndiaLocation,
+      selectIndiaLocation,
+      availableRegions: ALL_INDIA_REGIONAL_JURISDICTIONS,
+      selectedRegion,
+      selectRegion,
+      selectArea,
+      selectLocationById,
+      activeLocationLabel,
+      activeLocationRisk,
+      activeLocationTemp,
+      summary,
+      affectedAreas,
+      selectedArea,
+      setSelectedArea,
+      alerts,
+      responseTasks,
+      coordinationStatus,
+      currentResponseStage,
+      setCurrentResponseStage,
+      userLocation,
+      isLocating,
+      locationError,
+      requestUserLocation,
+      dismissLocationError,
+      searchQuery,
+      setSearchQuery,
+      selectedDistrictFilter,
+      setSelectedDistrictFilter,
+      dataStatus,
+      setDataStatus,
+      isLoading,
+      error,
+      refreshDisasterData,
+      handleAlertAction,
+      acknowledgeAlert,
+      updateTaskStatus,
+      mapCenterTarget,
+      recenterMap,
+    }),
+    [
+      activeDisasterPage,
+      selectedIndiaLocation,
+      selectIndiaLocation,
+      selectedRegion,
+      selectRegion,
+      selectArea,
+      selectLocationById,
+      activeLocationLabel,
+      activeLocationRisk,
+      activeLocationTemp,
+      summary,
+      affectedAreas,
+      selectedArea,
+      alerts,
+      responseTasks,
+      coordinationStatus,
+      currentResponseStage,
+      userLocation,
+      isLocating,
+      locationError,
+      requestUserLocation,
+      dismissLocationError,
+      searchQuery,
+      selectedDistrictFilter,
+      dataStatus,
+      isLoading,
+      error,
+      refreshDisasterData,
+      handleAlertAction,
+      acknowledgeAlert,
+      updateTaskStatus,
+      mapCenterTarget,
+      recenterMap,
+    ]
+  );
+
   return (
-    <DisasterContext.Provider
-      value={{
-        activeDisasterPage,
-        setActiveDisasterPage,
-        allIndiaLocations: ALL_LOCATIONS,
-        selectedIndiaLocation,
-        selectIndiaLocation,
-        availableRegions: ALL_INDIA_REGIONAL_JURISDICTIONS,
-        selectedRegion,
-        selectRegion,
-        selectArea,
-        selectLocationById,
-        activeLocationLabel,
-        activeLocationRisk,
-        activeLocationTemp,
-        summary,
-        affectedAreas,
-        selectedArea,
-        setSelectedArea,
-        alerts,
-        responseTasks,
-        coordinationStatus,
-        currentResponseStage,
-        setCurrentResponseStage,
-        userLocation,
-        isLocating,
-        locationError,
-        requestUserLocation,
-        dismissLocationError,
-        searchQuery,
-        setSearchQuery,
-        selectedDistrictFilter,
-        setSelectedDistrictFilter,
-        dataStatus,
-        setDataStatus,
-        isLoading,
-        error,
-        refreshDisasterData,
-        handleAlertAction,
-        acknowledgeAlert,
-        updateTaskStatus,
-        mapCenterTarget,
-        recenterMap,
-      }}
-    >
+    <DisasterContext.Provider value={contextValue}>
       {children}
     </DisasterContext.Provider>
   );

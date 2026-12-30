@@ -17,22 +17,38 @@ export const ThermalStressBlock: React.FC<ThermalStressBlockProps> = () => {
     location,
   } = useCitizen();
 
-  // Core values from verified thermal engine
+  // Core values from verified thermal engine (never default to fabricated risk levels)
   const hasThermalData = thermalCurrent !== null;
-  const overallLevel: RiskLevel = thermalCurrent?.overallLevel || (hasThermalData ? 'Moderate' : 'Moderate');
-  const wbgt = thermalCurrent?.wbgt ?? (hasThermalData ? 0 : NaN);
-  const utci = thermalCurrent?.utci ?? (hasThermalData ? 0 : NaN);
-  const heatIndex = thermalCurrent?.heatIndex ?? (hasThermalData ? 0 : NaN);
+  const overallLevel: RiskLevel | 'UNKNOWN' = thermalCurrent?.overallLevel || 'UNKNOWN';
+  const wbgt = typeof thermalCurrent?.wbgt === 'number' && Number.isFinite(thermalCurrent.wbgt) ? thermalCurrent.wbgt : NaN;
+  const utci = typeof thermalCurrent?.utci === 'number' && Number.isFinite(thermalCurrent.utci) ? thermalCurrent.utci : NaN;
+  const heatIndex = typeof thermalCurrent?.heatIndex === 'number' && Number.isFinite(thermalCurrent.heatIndex) ? thermalCurrent.heatIndex : NaN;
 
-  const temp = weatherCurrent?.temp ?? thermalCurrent?.ambientTemp ?? (hasThermalData ? 0 : NaN);
-  const humidity = weatherCurrent?.humidity ?? thermalCurrent?.humidity ?? (hasThermalData ? 0 : NaN);
-  const windSpeed = weatherCurrent?.windSpeed ?? thermalCurrent?.windSpeed ?? (hasThermalData ? 0 : NaN);
-  const solarRad = weatherCurrent?.solarIrradiance ?? thermalCurrent?.solarRadiation ?? (hasThermalData ? 0 : NaN);
+  const temp = typeof weatherCurrent?.temp === 'number' && Number.isFinite(weatherCurrent.temp)
+    ? weatherCurrent.temp
+    : typeof thermalCurrent?.ambientTemp === 'number' && Number.isFinite(thermalCurrent.ambientTemp)
+    ? thermalCurrent.ambientTemp
+    : NaN;
+  const humidity = typeof weatherCurrent?.humidity === 'number' && Number.isFinite(weatherCurrent.humidity)
+    ? weatherCurrent.humidity
+    : typeof thermalCurrent?.humidity === 'number' && Number.isFinite(thermalCurrent.humidity)
+    ? thermalCurrent.humidity
+    : NaN;
+  const windSpeed = typeof weatherCurrent?.windSpeed === 'number' && Number.isFinite(weatherCurrent.windSpeed)
+    ? weatherCurrent.windSpeed
+    : typeof thermalCurrent?.windSpeed === 'number' && Number.isFinite(thermalCurrent.windSpeed)
+    ? thermalCurrent.windSpeed
+    : NaN;
+  const solarRad = typeof weatherCurrent?.solarIrradiance === 'number' && Number.isFinite(weatherCurrent.solarIrradiance)
+    ? weatherCurrent.solarIrradiance
+    : typeof thermalCurrent?.solarRadiation === 'number' && Number.isFinite(thermalCurrent.solarRadiation)
+    ? thermalCurrent.solarRadiation
+    : NaN;
 
-  const hasLiveTemp = typeof temp === 'number' && !isNaN(temp);
-  const hasLiveWbgt = typeof wbgt === 'number' && !isNaN(wbgt);
-  const hasLiveUtci = typeof utci === 'number' && !isNaN(utci);
-  const hasLiveHeatIndex = typeof heatIndex === 'number' && !isNaN(heatIndex);
+  const hasLiveTemp = !isNaN(temp);
+  const hasLiveWbgt = !isNaN(wbgt);
+  const hasLiveUtci = !isNaN(utci);
+  const hasLiveHeatIndex = !isNaN(heatIndex);
 
   // Level configuration for central status box
   const levelConfig = useMemo(() => {
@@ -61,7 +77,7 @@ export const ThermalStressBlock: React.FC<ThermalStressBlockProps> = () => {
           textClass: 'text-amber-600',
           glow: 'from-amber-500/10 to-transparent',
         };
-      default:
+      case 'Low':
         return {
           label: 'LOW',
           boxBorder: 'border-emerald-500',
@@ -69,11 +85,22 @@ export const ThermalStressBlock: React.FC<ThermalStressBlockProps> = () => {
           textClass: 'text-emerald-600',
           glow: 'from-emerald-500/10 to-transparent',
         };
+      default:
+        return {
+          label: 'UNAVAILABLE',
+          boxBorder: 'border-slate-300',
+          boxBg: 'bg-slate-50',
+          textClass: 'text-slate-500',
+          glow: 'from-slate-200/10 to-transparent',
+        };
     }
   }, [overallLevel]);
 
-  // Indicator labels and colors
+  // Indicator labels and colors (return UNKNOWN for NaN/non-finite — never LOW!)
   const getIndicatorData = (val: number, type: 'wbgt' | 'utci' | 'hi') => {
+    if (!Number.isFinite(val)) {
+      return { label: 'N/A', circleBg: 'bg-slate-300', circleBorder: 'border-slate-200', textColor: 'text-slate-400' };
+    }
     if (type === 'wbgt') {
       if (val >= 32.0) return { label: 'VERY HIGH', circleBg: 'bg-red-500', circleBorder: 'border-red-400', textColor: 'text-red-600' };
       if (val >= 29.0) return { label: 'HIGH', circleBg: 'bg-orange-500', circleBorder: 'border-orange-400', textColor: 'text-orange-600' };
@@ -98,25 +125,38 @@ export const ThermalStressBlock: React.FC<ThermalStressBlockProps> = () => {
   const hiData = getIndicatorData(heatIndex, 'hi');
 
   // Solar descriptor
-  const solarText = solarRad >= 750 ? 'HIGH' : solarRad >= 450 ? 'MODERATE' : 'LOW';
+  const solarText = !Number.isFinite(solarRad) ? '—' : solarRad >= 750 ? 'HIGH' : solarRad >= 450 ? 'MODERATE' : 'LOW';
 
-  // Hourly timeline points with exact color chain requested:
-  // green (6AM) -> light green (8AM) -> light orange (10AM) -> orange (12PM) -> red (2PM) -> light red (4PM) -> orange (6PM) -> light orange (8PM) -> green (10PM)
+  // Derive hourly timeline strictly from real weatherHourly entries (no hardcoded color chain!)
   const timelinePoints = useMemo(() => {
-    return [
-      { label: '6AM', hour: 6, nodeColor: 'bg-emerald-500', colorName: 'green' },
-      { label: '8AM', hour: 8, nodeColor: 'bg-lime-500', colorName: 'light green' },
-      { label: '10AM', hour: 10, nodeColor: 'bg-amber-400', colorName: 'light orange' },
-      { label: '12PM', hour: 12, nodeColor: 'bg-orange-500', colorName: 'orange' },
-      { label: '2PM', hour: 14, nodeColor: 'bg-red-600', colorName: 'red' },
-      { label: '4PM', hour: 16, nodeColor: 'bg-rose-400', colorName: 'light red' },
-      { label: '6PM', hour: 18, nodeColor: 'bg-orange-500', colorName: 'orange' },
-      { label: '8PM', hour: 20, nodeColor: 'bg-amber-300', colorName: 'light orange' },
-      { label: '10PM', hour: 22, nodeColor: 'bg-emerald-500', colorName: 'green' },
-    ];
-  }, []);
+    if (!Array.isArray(weatherHourly) || weatherHourly.length === 0) return [];
+    const step = Math.max(1, Math.floor(weatherHourly.length / 9));
+    return weatherHourly
+      .filter((_, idx) => idx % step === 0)
+      .slice(0, 9)
+      .map((h) => {
+        const val = typeof h.wbgt === 'number' && Number.isFinite(h.wbgt)
+          ? h.wbgt
+          : typeof h.heatIndex === 'number' && Number.isFinite(h.heatIndex)
+          ? h.heatIndex
+          : NaN;
+        const isWbgt = typeof h.wbgt === 'number' && Number.isFinite(h.wbgt);
+        let nodeColor = 'bg-slate-300';
+        if (Number.isFinite(val)) {
+          if (isWbgt) {
+            nodeColor = val >= 32 ? 'bg-red-600' : val >= 29 ? 'bg-orange-500' : val >= 26 ? 'bg-amber-400' : 'bg-emerald-500';
+          } else {
+            nodeColor = val >= 41 ? 'bg-red-600' : val >= 38 ? 'bg-orange-500' : val >= 32 ? 'bg-amber-400' : 'bg-emerald-500';
+          }
+        }
+        return {
+          label: h.time || '—',
+          nodeColor,
+        };
+      });
+  }, [weatherHourly]);
 
-  const peakPeriodText = thermalCurrent?.peakPeriod || '1 PM – 5 PM';
+  const peakPeriodText = thermalCurrent?.peakPeriod || 'Not available';
 
   return (
     <section
@@ -146,11 +186,9 @@ export const ThermalStressBlock: React.FC<ThermalStressBlockProps> = () => {
             <span>{location?.ward?.name || 'Selected Location'}</span>
             <span className="text-slate-300">•</span>
             <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">
-              {thermalCurrent?.source === 'MODELLED'
-                ? 'WBGT: Outdoor Approximation (Liljegren / ISO 7243)'
-                : hasThermalData
-                ? 'WBGT: Verified Multi-Provider Observation'
-                : 'Telemetry Synchronizing...'}
+              {hasThermalData
+                ? 'WBGT: Model-Derived Approximation (not direct observation)'
+                : 'Thermal data unavailable'}
             </span>
           </div>
         </div>
@@ -281,16 +319,11 @@ export const ThermalStressBlock: React.FC<ThermalStressBlockProps> = () => {
             </span>
           </div>
 
-          {/* Timeline Nodes & Connecting Chain Bar */}
+          {/* Timeline Nodes derived from weatherHourly */}
+          {timelinePoints.length > 0 ? (
           <div className="relative max-w-2xl mx-auto px-2 sm:px-4 py-2">
-            {/* Connecting Chain Line with Dynamic Color Gradient: Green -> Light Green -> Light Orange -> Orange -> Red -> Light Red -> Orange -> Light Orange -> Green */}
-            <div
-              className="absolute top-1/2 left-6 right-6 -translate-y-2.5 h-1.5 sm:h-2 rounded-full z-0 shadow-xs"
-              style={{
-                background:
-                  'linear-gradient(to right, #10B981 0%, #84CC16 12.5%, #FBBF24 25%, #F97316 37.5%, #EF4444 50%, #FB7185 62.5%, #F97316 75%, #FCD34D 87.5%, #10B981 100%)',
-              }}
-            />
+            {/* Neutral connecting line behind data-driven nodes */}
+            <div className="absolute top-1/2 left-6 right-6 -translate-y-2.5 h-1 rounded-full z-0 bg-slate-200" />
 
             {/* Nodes and Labels */}
             <div className="relative z-10 flex items-center justify-between">
@@ -308,6 +341,11 @@ export const ThermalStressBlock: React.FC<ThermalStressBlockProps> = () => {
               ))}
             </div>
           </div>
+          ) : (
+            <div className="text-center text-xs text-slate-400 py-3">
+              Hourly thermal timeline unavailable — awaiting live forecast series.
+            </div>
+          )}
         </div>
 
         {/* ========================================================================= */}
@@ -333,7 +371,9 @@ export const ThermalStressBlock: React.FC<ThermalStressBlockProps> = () => {
               ? 'Very high heat strain is expected during peak afternoon.'
               : overallLevel === 'Moderate'
               ? 'Moderate heat strain is expected during peak afternoon hours.'
-              : 'Low thermal load. Standard outdoor activities are comfortable.'}
+              : overallLevel === 'Low'
+              ? 'Low thermal load. Standard outdoor activities are comfortable.'
+              : 'Thermal stress interpretation is not available until live weather data loads.'}
           </p>
         </div>
 
@@ -350,7 +390,7 @@ export const ThermalStressBlock: React.FC<ThermalStressBlockProps> = () => {
         </div>
 
         {/* ========================================================================= */}
-        {/* BOTTOM: [View Adaptive Response] BUTTON & LIVE / MODELLED STATUS          */}
+        {/* BOTTOM: [View Adaptive Response] BUTTON & MODEL-DERIVED / UNAVAILABLE STATUS */}
         {/* ========================================================================= */}
         <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-slate-100">
           <div className="w-full sm:w-auto flex justify-center sm:justify-start">
@@ -364,8 +404,8 @@ export const ThermalStressBlock: React.FC<ThermalStressBlockProps> = () => {
           </div>
 
           <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 self-center sm:self-auto">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>LIVE / MODELLED</span>
+            <span className={`w-2 h-2 rounded-full ${hasThermalData ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
+            <span>{hasThermalData ? 'MODEL-DERIVED' : 'UNAVAILABLE'}</span>
           </div>
         </div>
       </div>
