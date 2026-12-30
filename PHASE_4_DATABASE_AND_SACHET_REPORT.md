@@ -98,3 +98,42 @@ From this read-only/sandbox environment we **cannot** verify:
   - Honest statuses (`LIVE`, `NOT_MODIFIED_CACHED`, `BLOCKED`, `UNAVAILABLE`, `ERROR`) — never fabricates alerts.
 - **Verification executed:** Python 3.14 parser test suite covering regexes, single-pass entity decoding, DTD guard, keyword filter, RSS 2.0 + HTML `<dd>/<dt>` parsing, CAP 1.2 XML + LGD geocodes + CDATA, polygon validation, ray-casting, and identifier validation — **7/7 groups PASSED**.
 - **Remaining:** `tsc --noEmit` + live `FetchXMLFile` wiring verification on Node 22.x (endpoint wiring in `server.ts` owned by `backend-render` in Wave 2).
+
+---
+
+## Live Supabase & Cloudflare Discovery Update (Read-Only MCP Verification)
+
+### Live Supabase Project: `ThermaShield360-Studio` (`pdrcrtlihvscwzzmrbqn`, `ap-southeast-1`, Postgres `17.6.1.166`, `ACTIVE_HEALTHY`)
+*(Note: unrelated project `dgjtakkpnwtuupptyxfq` in `ap-northeast-2` was NOT touched.)*
+
+- **Confirmed live schema:** `thermashield_360_final.sql` + `supabase-profiles-migration.sql` are applied (all 13 app tables + PostGIS system views/table).
+- **Live row counts & freshness:**
+  | Table | Total Rows | Demo / Unverified / Status |
+  |---|---:|---|
+  | `wards` | 7 | **7** `DEMO_IMPORT` / unverified |
+  | `ward_demographics` | 7 | **7** `DEMO_IMPORT` / unverified |
+  | `civic_protection_assets` | 8 | **8** `DEMO_IMPORT` / unverified |
+  | `municipal_action_queue` | 4 | **4** legacy demo (`act-1..4`) |
+  | `municipal_alerts` | 3 | **3** legacy demo (`al-1..3`) |
+  | `healthcare_facilities` | 0 | Empty |
+  | `ward_risk_snapshots` | 0 | Empty |
+  | `weather_observations` | 223 | 222 Open-Meteo + 1 `ThermaShield Diurnal Model`; **all from `2026-09-27` (94 days stale)** |
+  | `weather_forecasts` | 1,957 | 1,941 Open-Meteo + 16 `ThermaShield Diurnal Model`; **all runs from `2026-09-27`, max date `2026-10-12` (expired)** |
+  | `profiles` | 5 | Live user profiles |
+  | `user_onboarding` | 3 | Live onboarding rows |
+  | `institutional_access_requests` | 1 | 1 pending |
+  | `institutional_approval_configs` | 3 | `disaster_management`, `healthcare`, `municipal` (1 approver each) |
+- **Live security & performance advisor findings added to `20261230000001_phase4_additive_hardening.sql` (NOT yet applied):**
+  - `DB-5` **CONFIRMED LIVE:** `municipal_action_queue` and `ward_risk_snapshots` allow `TO authenticated SELECT USING (true)`.
+  - `DB-8` **CONFIRMED LIVE:** `handle_new_user` & `handle_user_email_confirmed` lack `NULLS LAST`; `idx_single_pending_request` is case-sensitive.
+  - **NEW (lint 0028/0029):** 7 `SECURITY DEFINER` functions (`handle_new_user`, `handle_user_email_confirmed`, `prevent_profile_role_escalation`, `rls_auto_enable`, `st_estimatedextent` x3) are callable via `/rest/v1/rpc/*` by `anon` and `authenticated` — added `REVOKE EXECUTE ... FROM PUBLIC, anon, authenticated` for the 4 app trigger functions.
+  - **NEW (lint 0013/0014):** `public.spatial_ref_sys` has RLS disabled (`ERROR`) and `postgis` extension lives in `public` (`WARN`) — standard Supabase PostGIS defaults; handle carefully only during dedicated maintenance.
+  - **NEW (Auth warning):** Leaked Password Protection (HaveIBeenPwned) is currently **disabled** in Supabase Auth Dashboard.
+  - **NEW (perf lint 0003):** 6 RLS policies re-evaluate `auth.uid()`/`auth.jwt()` per row — wrapped in `(select ...)` in Section 4c of the migration SQL.
+  *(No DDL or DELETE was executed against live Supabase — awaiting explicit user approval + backup confirmation.)*
+
+### Live Cloudflare Account Discovery (`cd75b70a088666f004adaefbe7b85557`)
+- **Cloudflare Pages projects:** **`0`** (`pages_projects: []`)
+- **Cloudflare Workers scripts:** **`1`** — `thermashield360` (`https://thermashield360.rootopsofficial.workers.dev`, created `2026-10-01`, last deployed `2026-10-03T19:38:38Z` via `wrangler`, `bindings: []`, `compatibility_date: 2026-10-01`, `observability.enabled: true`, no custom domain attached, no zones).
+- **Railway & Vercel connected accounts:** Both authenticated and currently have `0` projects (free-tier staging/preview deployment targets available if approved).
+- **Environment variables check:** Local sandbox shell `env` contains **0** `IMD_*`, `OPENAQ_*`, `GOOGLE_*`, `SUPABASE_*`, `CARTO_*`, or `VITE_*` variables; Cloudflare Worker `thermashield360` has `bindings: []`.

@@ -63,7 +63,7 @@ BEGIN
                 EXISTS (
                     SELECT 1
                     FROM public.profiles p
-                    WHERE p.id = auth.uid()
+                    WHERE p.id = (select auth.uid())
                       AND p.approval_status = 'approved'
                       AND p.role IN ('municipal', 'healthcare', 'disaster_management')
                 )
@@ -83,7 +83,7 @@ BEGIN
                 EXISTS (
                     SELECT 1
                     FROM public.profiles p
-                    WHERE p.id = auth.uid()
+                    WHERE p.id = (select auth.uid())
                       AND p.approval_status = 'approved'
                       AND p.role IN ('municipal', 'healthcare', 'disaster_management')
                 )
@@ -227,6 +227,87 @@ BEGIN
         RETURN NEW;
     END;
     $fn$;
+END $$;
+
+-- ------------------------------------------------------------------------------
+-- 4b. Revoke public RPC EXECUTE on SECURITY DEFINER trigger functions
+--     Confirmed via live Supabase security advisor (pdrcrtlihvscwzzmrbqn,
+--     lint 0028/0029): handle_new_user, handle_user_email_confirmed,
+--     prevent_profile_role_escalation, and rls_auto_enable are currently
+--     executable by anon/authenticated via /rest/v1/rpc/*.
+--     Trigger invocations run regardless of caller EXECUTE privilege.
+-- ------------------------------------------------------------------------------
+DO $$
+BEGIN
+    IF to_regprocedure('public.handle_new_user()') IS NOT NULL THEN
+        REVOKE EXECUTE ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
+    END IF;
+    IF to_regprocedure('public.handle_user_email_confirmed()') IS NOT NULL THEN
+        REVOKE EXECUTE ON FUNCTION public.handle_user_email_confirmed() FROM PUBLIC, anon, authenticated;
+    END IF;
+    IF to_regprocedure('public.prevent_profile_role_escalation()') IS NOT NULL THEN
+        REVOKE EXECUTE ON FUNCTION public.prevent_profile_role_escalation() FROM PUBLIC, anon, authenticated;
+    END IF;
+    IF to_regprocedure('public.rls_auto_enable()') IS NOT NULL THEN
+        REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
+    END IF;
+END $$;
+
+-- ------------------------------------------------------------------------------
+-- 4c. Wrap auth.uid()/auth.jwt() in (select ...) on existing RLS policies
+--     Confirmed via live Supabase performance advisor (lint 0003: auth_rls_initplan).
+-- ------------------------------------------------------------------------------
+DO $$
+BEGIN
+    IF to_regclass('public.profiles') IS NOT NULL THEN
+        DROP POLICY IF EXISTS "Users can read own profile" ON public.profiles;
+        CREATE POLICY "Users can read own profile"
+            ON public.profiles FOR SELECT
+            TO authenticated
+            USING ((select auth.uid()) = id);
+
+        DROP POLICY IF EXISTS "Users can update own basic profile" ON public.profiles;
+        CREATE POLICY "Users can update own basic profile"
+            ON public.profiles FOR UPDATE
+            TO authenticated
+            USING ((select auth.uid()) = id)
+            WITH CHECK (
+                (select auth.uid()) = id
+                AND NOT (role IS DISTINCT FROM (SELECT p.role FROM public.profiles p WHERE p.id = (select auth.uid())))
+                AND NOT (approval_status IS DISTINCT FROM (SELECT p.approval_status FROM public.profiles p WHERE p.id = (select auth.uid())))
+                AND NOT (onboarding_completed IS DISTINCT FROM (SELECT p.onboarding_completed FROM public.profiles p WHERE p.id = (select auth.uid())))
+                AND NOT (email IS DISTINCT FROM (SELECT p.email FROM public.profiles p WHERE p.id = (select auth.uid())))
+            );
+    END IF;
+
+    IF to_regclass('public.user_onboarding') IS NOT NULL THEN
+        DROP POLICY IF EXISTS "Users can read own onboarding" ON public.user_onboarding;
+        CREATE POLICY "Users can read own onboarding"
+            ON public.user_onboarding FOR SELECT
+            TO authenticated
+            USING ((select auth.uid()) = user_id);
+
+        DROP POLICY IF EXISTS "Users can insert own onboarding" ON public.user_onboarding;
+        CREATE POLICY "Users can insert own onboarding"
+            ON public.user_onboarding FOR INSERT
+            TO authenticated
+            WITH CHECK ((select auth.uid()) = user_id);
+
+        DROP POLICY IF EXISTS "Users can update own onboarding" ON public.user_onboarding;
+        CREATE POLICY "Users can update own onboarding"
+            ON public.user_onboarding FOR UPDATE
+            TO authenticated
+            USING ((select auth.uid()) = user_id)
+            WITH CHECK ((select auth.uid()) = user_id);
+    END IF;
+
+    IF to_regclass('public.institutional_access_requests') IS NOT NULL THEN
+        DROP POLICY IF EXISTS "Users can view own request" ON public.institutional_access_requests;
+        CREATE POLICY "Users can view own request"
+            ON public.institutional_access_requests FOR SELECT
+            TO authenticated
+            USING (LOWER(email) = LOWER(((select auth.jwt()) ->> 'email'::text)));
+    END IF;
 END $$;
 
 -- ------------------------------------------------------------------------------
