@@ -558,14 +558,14 @@ export interface CitizenMyRiskData {
   wind: number;
   solarRadiation: number;
   uvIndex: number | null;
-  wbgt: number;
-  utci: number;
-  heatIndex: number;
+  wbgt: number | null;
+  utci: number | null;
+  heatIndex: number | null;
   thermalStress: {
     level: RiskLevel;
-    wbgt: number;
-    utci: number;
-    heatIndex: number;
+    wbgt: number | null;
+    utci: number | null;
+    heatIndex: number | null;
     explanation: string;
     points: string[];
   };
@@ -605,9 +605,9 @@ export interface CitizenMyRiskData {
     hour: number;
     timeLabel: string;
     temp: number;
-    wbgt: number;
-    utci: number;
-    heatIndex: number;
+    wbgt: number | null;
+    utci: number | null;
+    heatIndex: number | null;
     riskLevel: RiskLevel;
     riskScore: number;
     category: 'lowest' | 'peak' | 'improving' | 'normal';
@@ -622,8 +622,8 @@ export interface CitizenMyRiskData {
     riskLevel: RiskLevel;
     riskScore: number;
     thermalStress: RiskLevel;
-    wbgt: number;
-    utci: number;
+    wbgt: number | null;
+    utci: number | null;
     trend: string;
   }>;
   peakRiskPeriod: string | null;

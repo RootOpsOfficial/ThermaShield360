@@ -23,15 +23,17 @@ export const RiskTrendPage: React.FC = () => {
     Extreme: { label: 'Extreme', color: 'bg-rose-600' },
   };
   const hourLabel = (h: number) => `${((h + 11) % 12) + 1}:00 ${h < 12 ? 'AM' : 'PM'}`;
-  const diurnalHours = (summary.diurnal || []).map((h) => ({
-    time: hourLabel(h.hour),
-    temp: h.temp,
-    wbgt: Math.round(h.wbgt * 10) / 10,
-    label: LABELS[h.riskLevel]?.label ?? h.riskLevel,
-    color: LABELS[h.riskLevel]?.color ?? 'bg-slate-400',
-    alert: `Calculated heat-stress category: ${h.riskLevel}`,
-    peak: false,
-  }));
+  const diurnalHours = (summary.diurnal || [])
+    .filter((h): h is typeof h & { wbgt: number } => h.wbgt !== null)
+    .map((h) => ({
+      time: hourLabel(h.hour),
+      temp: h.temp,
+      wbgt: Math.round(h.wbgt * 10) / 10,
+      label: LABELS[h.riskLevel]?.label ?? h.riskLevel,
+      color: LABELS[h.riskLevel]?.color ?? 'bg-slate-400',
+      alert: `Calculated heat-stress category: ${h.riskLevel}`,
+      peak: false,
+    }));
   const maxWbgt = diurnalHours.reduce((m, h) => Math.max(m, h.wbgt), -Infinity);
   diurnalHours.forEach((h) => { h.peak = h.wbgt === maxWbgt; });
 

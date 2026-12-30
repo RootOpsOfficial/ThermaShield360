@@ -199,7 +199,7 @@ export const HighRiskAreasPage: React.FC = () => {
             <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80">
               <span className="text-[10px] font-bold text-slate-600 block uppercase">Thermal WBGT</span>
               <span className="text-sm font-black text-slate-900 mt-0.5 block">
-                {locationDemandDrivers.wbgt.toFixed(1)}°C
+                {locationDemandDrivers.wbgt !== null ? `${locationDemandDrivers.wbgt.toFixed(1)}°C` : 'N/A'}
               </span>
               <span
                 className={`text-[10px] font-extrabold ${
