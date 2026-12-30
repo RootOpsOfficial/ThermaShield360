@@ -300,6 +300,8 @@ export interface ProtectionPoint {
   contact?: string;
   operatingHours: string;
   isEmergencyReady?: boolean;
+  dataSource?: string;
+  lastUpdated?: string;
 }
 
 export interface ProtectionSummary {
@@ -604,13 +606,13 @@ export interface PersonalHeatImpactInput {
 }
 
 export interface PersonalHeatImpact {
-  riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical';
+  riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical' | 'UNKNOWN';
   headline: string;
   meaningForUser: string;
   thermalStress: {
-    wbgt: number;
-    utci: number;
-    heatIndex: number;
+    wbgt: number | null;
+    utci: number | null;
+    heatIndex: number | null;
     category: string;
   };
   environmentalFactors: {
@@ -635,13 +637,13 @@ export interface PersonalHeatImpact {
   riskReasons: string[];
   destinationComparison?: {
     destinationName: string;
-    destinationRiskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical';
+    destinationRiskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical' | 'UNKNOWN';
     differenceSummary: string;
     isHigherRisk: boolean;
     factors: string[];
     recommendations: string[];
   };
-  dataStatus: 'LIVE' | 'MODELLED' | 'DEMO';
+  dataStatus: 'LIVE' | 'MODELLED' | 'DEMO' | 'STALE' | 'UNAVAILABLE';
 }
 
 export interface LocalRiskMapAreaFeature {

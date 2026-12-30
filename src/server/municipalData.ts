@@ -153,9 +153,9 @@ export function getMunicipalSummary(
     currentAlert: priorityWard
       ? {
           title: `${priorityWard.name.toUpperCase()} — ${priorityWard.riskLevel.toUpperCase()} CALCULATED HEAT RISK`,
-          subtitle: `Calculated WBGT ${priorityWard.wbgt}°C. Protection demand and gap are not available (no validated demand model).`,
+          subtitle: `Calculated WBGT ${priorityWard.wbgt !== null ? `${priorityWard.wbgt}°C` : 'N/A'}. Protection demand and gap are not available (no validated demand model).`,
           recommendation: priorityWard.recommendedAction,
-          severity: priorityWard.riskLevel,
+          severity: priorityWard.riskLevel === 'Unknown' ? 'Normal' : priorityWard.riskLevel,
         }
       : null,
   };

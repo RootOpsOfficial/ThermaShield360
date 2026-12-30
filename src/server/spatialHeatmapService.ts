@@ -22,11 +22,11 @@ export interface SpatialGridCell {
   humidity: number;
   windSpeed: number; // km/h
   solarRadiation: number; // W/m²
-  wbgt: number;
-  utci: number;
-  heatIndex: number;
+  wbgt: number | null;
+  utci: number | null;
+  heatIndex: number | null;
   riskScore: number; // 0 - 100
-  riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical';
+  riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical' | 'UNKNOWN';
   intensity: number; // 0.0 - 1.0 normalized for continuous canvas rendering
   /** Open-Meteo current-conditions model analysis at this grid point (not a station observation) */
   source: 'MODEL_ANALYSIS_GRID';

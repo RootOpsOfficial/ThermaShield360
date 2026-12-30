@@ -791,7 +791,7 @@ const clamp100 = (v: number) => Math.min(100, Math.max(0, v));
  * Weightings: 50% thermal hazard (WBGT incl. ward UHI offset), 30% ward vulnerability, 20% time-of-day exposure.
  */
 export function compositeRiskBreakdown(
-  wbgt: number,
+  wbgt: number | null,
   vulnerabilityIndex: number | null,
   hourOfDay: number,
   uhiOffset: number | null
@@ -805,8 +805,8 @@ export function compositeRiskBreakdown(
   // A missing UHI offset means "no ward adjustment applied" (0), not a guessed offset.
   const uhi = uhiOffset ?? 0;
   // Base hazard normalized from WBGT (22C = 0, 34C = 100)
-  const hazardBase = clamp100(((wbgt - 22) / (34 - 22)) * 100);
-  const hazardWithUhi = clamp100(((wbgt + uhi - 22) / (34 - 22)) * 100);
+  const hazardBase = wbgt !== null ? clamp100(((wbgt - 22) / (34 - 22)) * 100) : 0;
+  const hazardWithUhi = wbgt !== null ? clamp100(((wbgt + uhi - 22) / (34 - 22)) * 100) : 0;
   if (vulnerabilityIndex === null) {
     const k = 1 / 0.7;
     return {

@@ -615,9 +615,9 @@ interface HourlyRiskPoint {
   hour: number;
   timeLabel: string;
   temp: number;
-  wbgt: number;
-  utci: number;
-  heatIndex: number;
+  wbgt: number | null;
+  utci: number | null;
+  heatIndex: number | null;
   riskScore: number;
   riskLevel: RiskLevel;
   partial: boolean;
@@ -677,8 +677,8 @@ function riskPeriodsFromSeries(points: HourlyRiskPoint[]) {
 
 /** Drivers = the real additive terms of the composite score (see compositeRiskBreakdown). */
 function realRiskDrivers(
-  wbgt: number,
-  utci: number,
+  wbgt: number | null,
+  utci: number | null,
   current: { temp: number; humidity: number; solarIrradiance: number },
   ward: WardInfo,
   vuln: number | null,
@@ -730,9 +730,9 @@ app.get('/api/citizen/heat-impact', async (req: Request, res: Response) => {
 
     // Peak heat hour from today's real remaining hourly WBGT series
     const localHourNow = locationLocalHour(weather.current.utcOffsetSeconds);
-    const remainingToday = (weather.hourly || []).filter((h) => h.hour >= localHourNow && h.hour >= 6 && h.hour <= 20);
-    const peakHour = remainingToday.length ? remainingToday.reduce((m, h) => (h.wbgt > m.wbgt ? h : m), remainingToday[0]) : null;
-    const peakRiskPeriod = peakHour
+    const remainingToday = (weather.hourly || []).filter((h) => h.hour >= localHourNow && h.hour >= 6 && h.hour <= 20 && h.wbgt !== null);
+    const peakHour = remainingToday.length ? remainingToday.reduce((m, h) => ((h.wbgt ?? -999) > (m.wbgt ?? -999) ? h : m), remainingToday[0]) : null;
+    const peakRiskPeriod = peakHour && peakHour.wbgt !== null
       ? `${((peakHour.hour + 11) % 12) + 1}:00 ${peakHour.hour < 12 ? 'AM' : 'PM'} (highest calculated WBGT ${peakHour.wbgt.toFixed(1)}°C)`
       : null;
 
@@ -968,8 +968,8 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
       windSpeedKmH: current.windSpeed,
       solarRadiation: current.solarIrradiance,
       uvIndex: current.uvIndex ?? undefined,
-      wbgt,
-      utci,
+      wbgt: wbgt ?? undefined,
+      utci: utci ?? undefined,
       ward,
       activityType,
       outdoorExposure,
@@ -2280,20 +2280,20 @@ app.post('/api/routes', routeProxyLimiter, async (req: Request, res: Response) =
 
     // Departure guidance from today's REAL remaining hourly series (calculated WBGT); no canned windows.
     const nowHour = locationLocalHour(weather.current.utcOffsetSeconds);
-    const remaining = (weather.hourly || []).filter((h) => h.hour >= nowHour && h.hour >= 6 && h.hour <= 20);
+    const remaining = (weather.hourly || []).filter((h) => h.hour >= nowHour && h.hour >= 6 && h.hour <= 20 && h.wbgt !== null);
     const hourText = (h: number) => `${((h + 11) % 12) + 1}:00 ${h < 12 ? 'AM' : 'PM'}`;
     let departureAdvice: Record<string, unknown> | null = null;
     if (remaining.length > 0) {
-      const lowest = remaining.reduce((m, h) => (h.wbgt < m.wbgt ? h : m), remaining[0]);
-      const highest = remaining.reduce((m, h) => (h.wbgt > m.wbgt ? h : m), remaining[0]);
+      const lowest = remaining.reduce((m, h) => ((h.wbgt ?? 999) < (m.wbgt ?? 999) ? h : m), remaining[0]);
+      const highest = remaining.reduce((m, h) => ((h.wbgt ?? -999) > (m.wbgt ?? -999) ? h : m), remaining[0]);
       departureAdvice = {
-        bestTimeToLeave: `${hourText(lowest.hour)} (lowest calculated WBGT ${lowest.wbgt.toFixed(1)}°C for the rest of today)`,
-        peakHeatPeriod: `${hourText(highest.hour)} (highest calculated WBGT ${highest.wbgt.toFixed(1)}°C)`,
+        bestTimeToLeave: `${hourText(lowest.hour)} (lowest calculated WBGT ${lowest.wbgt !== null ? lowest.wbgt.toFixed(1) : 'N/A'}°C for the rest of today)`,
+        peakHeatPeriod: `${hourText(highest.hour)} (highest calculated WBGT ${highest.wbgt !== null ? highest.wbgt.toFixed(1) : 'N/A'}°C)`,
         routeRisk: riskLevel,
-        advice: `Current ambient heat-stress category is ${riskLevel} (calculated WBGT ${wbgt.toFixed(1)}°C). Route heat exposure is not route-specific.`,
+        advice: `Current ambient heat-stress category is ${riskLevel} (calculated WBGT ${wbgt !== null ? wbgt.toFixed(1) : 'N/A'}°C). Route heat exposure is not route-specific.`,
         hourlyThermalProjection: remaining
-          .filter((h) => h.hour % 2 === 0)
-          .map((h) => ({ time: hourText(h.hour), wbgt: Number(h.wbgt.toFixed(1)), risk: h.riskLevel })),
+          .filter((h) => h.hour % 2 === 0 && h.wbgt !== null)
+          .map((h) => ({ time: hourText(h.hour), wbgt: Number((h.wbgt as number).toFixed(1)), risk: h.riskLevel })),
       };
     }
 

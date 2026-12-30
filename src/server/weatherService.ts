@@ -367,7 +367,7 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
       dayName: dayNameFor(dateIso, p.todayIso),
       tempMax: round1(raw.tMax),
       tempMin: round1(raw.tMin),
-      feelsLikeMax: round1(raw.feelsMax ?? Math.max(...dayHours.map((x) => calculateHeatIndex(x.temp, x.rh)))),
+      feelsLikeMax: round1(raw.feelsMax ?? Math.max(...dayHours.map((x) => calculateHeatIndex(x.temp, x.rh) ?? x.temp))),
       humidityAvg,
       solarRadiationMax: solarMax,
       riskLevel: risk,

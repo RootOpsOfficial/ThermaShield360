@@ -21,7 +21,7 @@ export interface MunicipalWardData {
   riskLevel: MunicipalRiskLevel;
   riskScore: number;
   thermalStress: string;
-  wbgt: number;
+  wbgt: number | null;
   temp: number;
   vulnerableExposure: string;
   /** No validated protection-demand model: always null */

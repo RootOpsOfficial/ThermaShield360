@@ -25,6 +25,7 @@ const RISK_STYLE: Record<MunicipalRiskLevel, { fill: string; stroke: string; lab
   High: { fill: '#F97316', stroke: '#C2410C', label: 'High' },
   Developing: { fill: '#FBBF24', stroke: '#B45309', label: 'Developing' },
   Normal: { fill: '#10B981', stroke: '#047857', label: 'Normal' },
+  Unknown: { fill: '#94A3B8', stroke: '#475569', label: 'Unknown' },
 };
 
 function styleFor(level: MunicipalRiskLevel) {

@@ -90,12 +90,14 @@ test('matches published saturation vapour pressure points in hPa', () => {
 });
 
 console.log('\n[UTCI polynomial (Bröde et al. 2012 / COST Action 730)]');
-test('reference vectors inside valid domain match within 0.05°C', () => {
-  approx(evaluateUTCIWithStatus(20, 50, 0.5, 20, true).value, 19.85, 0.05, 'UTCI(20,20,0.5,50%)');
-  approx(evaluateUTCIWithStatus(30, 50, 1.0, 30, true).value, 30.31, 0.05, 'UTCI(30,30,1.0,50%)');
-  approx(evaluateUTCIWithStatus(30, 50, 1.0, 60, true).value, 37.92, 0.05, 'UTCI(30,60,1.0,50%)');
-  approx(evaluateUTCIWithStatus(40, 50, 2.0, 60, true).value, 47.69, 0.05, 'UTCI(40,60,2.0,50%)');
-  // Direct polynomial check (wvp in kPa)
+test('reference vectors inside valid domain match within 0.06°C (rounded to 0.1°C) and poly within 0.05°C', () => {
+  approx(evaluateUTCIWithStatus(20, 50, 0.5, 20, true).value, 19.85, 0.06, 'UTCI(20,20,0.5,50%)');
+  approx(evaluateUTCIWithStatus(30, 50, 1.0, 30, true).value, 30.31, 0.06, 'UTCI(30,30,1.0,50%)');
+  approx(evaluateUTCIWithStatus(30, 50, 1.0, 60, true).value, 37.92, 0.06, 'UTCI(30,60,1.0,50%)');
+  approx(evaluateUTCIWithStatus(40, 50, 2.0, 60, true).value, 47.69, 0.06, 'UTCI(40,60,2.0,50%)');
+  // Direct unrounded polynomial checks (wvp in kPa)
+  const wvp20 = (calculateSaturationVapourPressureHpa(20) * 0.5) / 10;
+  approx(calculateUTCIPolynomial(20, 20, 0.5, wvp20), 19.85, 0.05, 'poly(20,20,0.5,50%)');
   const wvp30 = (calculateSaturationVapourPressureHpa(30) * 0.5) / 10;
   approx(calculateUTCIPolynomial(30, 30, 1.0, wvp30), 30.31, 0.05, 'poly(30,30,1,50%)');
 });

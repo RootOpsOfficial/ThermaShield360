@@ -793,7 +793,7 @@ export async function getHealthcareSummary(
   const avgOrNull = (vals: number[]) => (vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null);
   const avgUhi = avgOrNull(wards.map((w) => w.uhiOffsetDegC));
   const avgBuiltDensity = avgOrNull(wards.map((w) => w.builtDensityPct));
-  const thermalStressLevel = currentHealthRisk as 'Critical' | 'High' | 'Moderate' | 'Low';
+  const thermalStressLevel = currentHealthRisk as 'Critical' | 'High' | 'Moderate' | 'Low' | 'Unknown';
 
   const primaryDemandDrivers = [
     `Calculated WBGT ${wbgt !== null ? `${wbgt.toFixed(1)}°C` : 'N/A'} and UTCI ${utci !== null ? `${utci.toFixed(1)}°C` : 'N/A'} (ambient ${current.temp}°C, feels-like ${current.feelsLike}°C, humidity ${current.humidity}%).`,
@@ -944,7 +944,7 @@ export async function getHealthcareSummary(
         id: `calc-${new Date().toISOString().slice(0, 10)}-${Math.round(lat * 100)}-${Math.round(lng * 100)}`,
         title: `Calculated heat-stress category: ${todayOutlook!.healthRisk}`,
         severity: todayOutlook!.healthRisk === 'Critical' ? 'Critical' : 'High',
-        what: `WBGT ${todayOutlook!.wbgt.toFixed(1)}°C and UTCI ${todayOutlook!.utci.toFixed(1)}°C at forecast daily maximum (${todayOutlook!.tempMax}°C).`,
+        what: `WBGT ${todayOutlook!.wbgt !== null ? `${todayOutlook!.wbgt.toFixed(1)}°C` : 'N/A'} and UTCI ${todayOutlook!.utci !== null ? `${todayOutlook!.utci.toFixed(1)}°C` : 'N/A'} at forecast daily maximum (${todayOutlook!.tempMax}°C).`,
         where: resolvedLocationName,
         when: `Forecast for ${todayOutlook!.date}`,
         why: 'Category derived by the ThermaShield 360 WBGT/UTCI engine from Open-Meteo model data. This is not an official IMD warning.',
@@ -1026,7 +1026,7 @@ export async function getHealthcareSummary(
     fiveDayOutlook,
     diurnal: (weather.hourly || [])
       .filter((h) => h.hour >= 8 && h.hour <= 20 && h.hour % 2 === 0)
-      .map((h) => ({ hour: h.hour, time: h.time, temp: h.temp, wbgt: h.wbgt, utci: h.utci, riskLevel: h.riskLevel as 'Low' | 'Moderate' | 'High' | 'Extreme' })),
+      .map((h) => ({ hour: h.hour, time: h.time, temp: h.temp, wbgt: h.wbgt, utci: h.utci, riskLevel: h.riskLevel })),
     highRiskAreas,
     facilityReadiness,
     demandCapacity,
