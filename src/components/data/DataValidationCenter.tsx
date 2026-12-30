@@ -178,14 +178,14 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-            CONNECTED
+            AUTH OK
           </span>
         );
       case 'DEGRADED':
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-            AVAILABLE
+            DEGRADED
           </span>
         );
       case 'AUTH_ERROR':

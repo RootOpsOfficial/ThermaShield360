@@ -30,7 +30,7 @@ export const HealthAlertsPage: React.FC = () => {
               OPERATIONAL CLINICAL ADVISORIES
             </span>
             <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
-              1 ACTIVE ALERT
+              {activeAlert ? '1 ACTIVE ALERT' : 'NO ACTIVE ALERT'}
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">

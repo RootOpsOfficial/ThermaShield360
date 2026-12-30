@@ -307,10 +307,12 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
     heatmapData.cells.forEach((cell) => {
       const containerPoint = map.latLngToContainerPoint(L.latLng(cell.lat, cell.lng));
 
-      let val = cell.wbgt;
+      let val: number | null = cell.wbgt;
       if (activeMetric === 'temp') val = cell.temp;
       else if (activeMetric === 'utci') val = cell.utci;
       else if (activeMetric === 'heatIndex') val = cell.heatIndex;
+      // Never coerce null (e.g. UTCI out-of-bounds humid heat) to 0 / Low Risk!
+      if (val === null || !Number.isFinite(val)) return;
 
       const norm = Math.max(0, Math.min(1, (val - minVal) / range));
       const grad = offCtx.createRadialGradient(
@@ -572,10 +574,11 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
 
     if (showGridLabels) {
       heatmapData.cells.forEach((cell) => {
-        let val = cell.wbgt;
+        let val: number | null = cell.wbgt;
         if (activeMetric === 'temp') val = cell.temp;
         else if (activeMetric === 'utci') val = cell.utci;
         else if (activeMetric === 'heatIndex') val = cell.heatIndex;
+        if (val === null || !Number.isFinite(val)) return;
 
         const isHigh = cell.riskLevel === 'Extreme' || cell.riskLevel === 'High';
         const badgeColor = isHigh ? '#DC2626' : cell.riskLevel === 'Moderate' ? '#D97706' : '#059669';

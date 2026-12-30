@@ -171,10 +171,10 @@ export const MunicipalSettingsPage: React.FC = () => {
             <label className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer">
               <div>
                 <span className="text-xs font-bold text-slate-800 block">
-                  IMD Doppler / AWS feed (not connected)
+                  IMD API v1 Gateway (server-side)
                 </span>
                 <span className="text-[11px] text-slate-500">
-                  Unavailable: official IMD API authorization and static IPv4 required before live station feeds can be connected.
+                  Managed strictly on the backend (`/api/imd/*`: current_wx, cityforecastloc, districtnowcast) with IPv4 allowlisting and freshness checks.
                 </span>
               </div>
               <input

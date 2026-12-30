@@ -1043,12 +1043,19 @@ export function getFacilityProfile(): FacilityProfileData {
 
 export function updateFacilityProfile(
   updates: Partial<FacilityProfileData>,
-  updatedBy = 'Dr. A. Deshmukh (Medical Superintendent)'
+  updatedBy = 'Medical Superintendent'
 ): FacilityProfileData {
   const timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST';
 
-  // Apply updates and ensure field audit metadata
-  const nextProfile = { ...facilityProfile, ...updates };
+  // Strict field allowlist prevents mass assignment (e.g. overwriting audit fields or internal state).
+  const allowed: Partial<FacilityProfileData> = {};
+  if (typeof updates.facilityName === 'string') allowed.facilityName = updates.facilityName.slice(0, 160);
+  if (typeof updates.wardOrLocation === 'string') allowed.wardOrLocation = updates.wardOrLocation.slice(0, 160);
+  if (typeof updates.districtOrCity === 'string') allowed.districtOrCity = updates.districtOrCity.slice(0, 120);
+  if (typeof updates.state === 'string') allowed.state = updates.state.slice(0, 120);
+  if (typeof updates.facilityType === 'string') allowed.facilityType = updates.facilityType.slice(0, 80);
+  if (typeof updates.emergencyContact === 'string') allowed.emergencyContact = updates.emergencyContact.slice(0, 80);
+  const nextProfile = { ...facilityProfile, ...allowed };
 
   const wrapIfChanged = <T>(val: any, existingField: FacilityEnteredField<T>): FacilityEnteredField<T> => {
     if (val !== undefined && val !== null) {
@@ -1215,9 +1222,18 @@ export function getHealthcareSettings(): HealthcareSettings {
 }
 
 export function updateHealthcareSettings(updates: Partial<HealthcareSettings>): HealthcareSettings {
+  // Explicitly disallow overriding isDemoMode via general settings update (use toggleDemoMode gated by ALLOW_DEMO_DATA).
+  const safe: Partial<HealthcareSettings> = {};
+  if (typeof updates.defaultCity === 'string') safe.defaultCity = updates.defaultCity.slice(0, 120);
+  if (typeof updates.alertThresholdLevel === 'string') safe.alertThresholdLevel = updates.alertThresholdLevel as HealthcareSettings['alertThresholdLevel'];
+  if (typeof updates.autoSyncWeather === 'boolean') safe.autoSyncWeather = updates.autoSyncWeather;
+  if (typeof updates.notifyMedicalOfficer === 'boolean') safe.notifyMedicalOfficer = updates.notifyMedicalOfficer;
+  if (typeof updates.dataRefreshMinutes === 'number' && Number.isFinite(updates.dataRefreshMinutes)) {
+    safe.dataRefreshMinutes = Math.min(120, Math.max(5, Math.round(updates.dataRefreshMinutes)));
+  }
   healthcareSettings = {
     ...healthcareSettings,
-    ...updates,
+    ...safe,
   };
   return healthcareSettings;
 }

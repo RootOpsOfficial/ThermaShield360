@@ -62,7 +62,10 @@ export type ImdGatewayEndpointKey =
   | 'port_warning'
   | 'basin_qpf'
   | 'sea_bulletin'
-  | 'sunmoon';
+  | 'sunmoon'
+  | 'cyclone_track'
+  | 'cyclone_wind'
+  | 'cyclone_cou';
 
 export interface ImdEndpointSpec {
   key: ImdGatewayEndpointKey;
@@ -138,7 +141,7 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
     lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 302ms IPv4)',
   },
-  // C. District products
+  // C. District products (NOTE: districtwarning color scale is REVERSED: 1=Red..4=Green vs districtnowcast 1=Green..4=Red!)
   district_nowcast: {
     key: 'district_nowcast',
     category: 'DISTRICT_PRODUCT',
@@ -268,6 +271,34 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
     lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 1522ms IPv4)',
   },
+  // G. Cyclone products (documented in api_reference.html)
+  cyclone_track: {
+    key: 'cyclone_track',
+    category: 'NATIONAL_BULLETIN',
+    defaultPath: '/api/v1/cyclonetrack',
+    dataType: 'OFFICIAL_BULLETIN',
+    scopeNote: 'Cyclone forecast track (restricted scope on IMD gateway)',
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 403 Access denied for this API endpoint on live probe (2026-12-30)',
+  },
+  cyclone_wind: {
+    key: 'cyclone_wind',
+    category: 'NATIONAL_BULLETIN',
+    defaultPath: '/api/v1/cyclonewind',
+    dataType: 'OFFICIAL_BULLETIN',
+    scopeNote: 'Cyclone wind warning product',
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 API not found at gateway on live probe (2026-12-30)',
+  },
+  cyclone_cou: {
+    key: 'cyclone_cou',
+    category: 'NATIONAL_BULLETIN',
+    defaultPath: '/api/v1/cyclonecou',
+    dataType: 'OFFICIAL_BULLETIN',
+    scopeNote: 'Cyclone cone of uncertainty (restricted scope on IMD gateway)',
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 403 Access denied for this API endpoint on live probe (2026-12-30)',
+  },
 };
 
 /** Official IMD AWS state ID map from api_reference.html */
@@ -391,13 +422,51 @@ function setCache(key: string, payload: ImdGatewayResult<unknown>, ttlMs: number
  * 2. Otherwise falls back to static `IMD_JWT_TOKEN` (note: expires every 1 hour).
  * Never logs credentials or token values.
  */
-async function resolveJwtToken(forceRefresh = false): Promise<{ token: string | null; error: string | null }> {
+const MAX_TOKEN_BODY_BYTES = 64 * 1024;
+const MAX_BULK_BODY_BYTES = 5 * 1024 * 1024;
+
+async function readJsonWithCap(
+  res: Response,
+  maxBytes: number
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (!ct.includes('json')) {
+    return { ok: false, error: `Unexpected non-JSON content-type from IMD API: ${ct || 'unknown'}.` };
+  }
+  const lenHeader = res.headers.get('content-length');
+  if (lenHeader && Number(lenHeader) > maxBytes) {
+    return { ok: false, error: `IMD response exceeded size cap (${lenHeader} > ${maxBytes} bytes).` };
+  }
+  const text = await res.text();
+  if (text.length > maxBytes) {
+    return { ok: false, error: `IMD response body exceeded size cap (${text.length} > ${maxBytes} bytes).` };
+  }
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.startsWith('<')) {
+    return { ok: false, error: 'IMD API returned HTML/empty body where JSON was expected.' };
+  }
+  try {
+    return { ok: true, data: JSON.parse(trimmed) };
+  } catch {
+    return { ok: false, error: 'IMD API returned malformed JSON.' };
+  }
+}
+
+async function resolveJwtToken(
+  forceRefresh = false,
+  rejectedToken?: string
+): Promise<{ token: string | null; error: string | null }> {
   const email = process.env.IMD_EMAIL?.trim();
   const password = process.env.IMD_PASSWORD?.trim();
   const staticJwt = process.env.IMD_JWT_TOKEN?.trim();
 
   if (email && password) {
-    if (!forceRefresh && cachedJwt && cachedJwt.expiresAtMs - JWT_REFRESH_BUFFER_MS > Date.now()) {
+    // Reuse valid cached token (including if another concurrent caller just replaced rejectedToken)
+    if (
+      cachedJwt &&
+      cachedJwt.expiresAtMs - Math.min(JWT_REFRESH_BUFFER_MS, 0.2 * 3600 * 1000) > Date.now() &&
+      (!forceRefresh || (rejectedToken && cachedJwt.token !== rejectedToken))
+    ) {
       return { token: cachedJwt.token, error: null };
     }
     if (inFlightJwtPromise) {
@@ -415,14 +484,19 @@ async function resolveJwtToken(forceRefresh = false): Promise<{ token: string | 
         if (!res.ok) {
           return { token: null, error: `IMD JWT token endpoint returned HTTP ${res.status}.` };
         }
-        const json = (await res.json()) as { access_token?: string; expires_in?: number };
+        const parsed = await readJsonWithCap(res, MAX_TOKEN_BODY_BYTES);
+        if (!parsed.ok || !parsed.data || typeof parsed.data !== 'object') {
+          return { token: null, error: parsed.ok ? 'Invalid IMD JWT token payload.' : parsed.error };
+        }
+        const json = parsed.data as { access_token?: string; expires_in?: number };
         if (!json?.access_token || typeof json.access_token !== 'string') {
           return { token: null, error: 'IMD JWT token response missing access_token.' };
         }
-        const ttlSec = typeof json.expires_in === 'number' && json.expires_in > 60 ? json.expires_in : 3600;
+        const ttlSec = typeof json.expires_in === 'number' && json.expires_in > 30 ? json.expires_in : 3600;
+        const effectiveBufferMs = Math.min(JWT_REFRESH_BUFFER_MS, ttlSec * 1000 * 0.2);
         cachedJwt = {
           token: json.access_token,
-          expiresAtMs: Date.now() + ttlSec * 1000,
+          expiresAtMs: Date.now() + ttlSec * 1000 - effectiveBufferMs + Math.min(JWT_REFRESH_BUFFER_MS, 0.2 * 3600 * 1000),
         };
         return { token: cachedJwt.token, error: null };
       } catch (err) {
@@ -518,11 +592,27 @@ export async function fetchImdGatewayEndpoint<T = unknown>(
 ): Promise<ImdGatewayResult<T>> {
   const spec = IMD_GATEWAY_ENDPOINTS[endpointKey];
   const baseUrl = readBaseUrl();
-  const safePath = options.pathOverride && options.pathOverride.startsWith('/api/')
-    ? options.pathOverride
-    : spec.defaultPath;
+  const safePath =
+    options.pathOverride && /^\/api\/v1\/[a-z0-9_]+$/i.test(options.pathOverride)
+      ? options.pathOverride
+      : spec.defaultPath;
 
   const url = new URL(`${baseUrl}${safePath}`);
+  if (url.origin !== new URL(baseUrl).origin) {
+    return {
+      endpoint: endpointKey,
+      category: spec.category,
+      dataType: spec.dataType,
+      status: 'FAILED',
+      httpStatus: 400,
+      source: 'India Meteorological Department (IMD)',
+      sourceUrl: `${baseUrl}${spec.defaultPath}`,
+      retrievedAt: new Date().toISOString(),
+      fromCache: false,
+      data: null,
+      errorMessage: 'Invalid IMD API path override.',
+    };
+  }
   if (options.id) {
     const cleanId = options.id.trim();
     if (!/^[a-zA-Z0-9_ -]{1,48}$/.test(cleanId)) {
@@ -560,6 +650,21 @@ export async function fetchImdGatewayEndpoint<T = unknown>(
       };
     }
     url.searchParams.set('sid', cleanSid);
+  }
+  if ((options.lat !== undefined) !== (options.lon !== undefined)) {
+    return {
+      endpoint: endpointKey,
+      category: spec.category,
+      dataType: spec.dataType,
+      status: 'FAILED',
+      httpStatus: 400,
+      source: 'India Meteorological Department (IMD)',
+      sourceUrl: url.origin + url.pathname,
+      retrievedAt: new Date().toISOString(),
+      fromCache: false,
+      data: null,
+      errorMessage: 'Both lat and lon must be provided together.',
+    };
   }
   if (options.lat !== undefined && options.lon !== undefined) {
     if (!Number.isFinite(options.lat) || !Number.isFinite(options.lon) || Math.abs(options.lat) > 90 || Math.abs(options.lon) > 180) {
@@ -601,7 +706,8 @@ export async function fetchImdGatewayEndpoint<T = unknown>(
   }
 
   const cacheKey = sanitizedUrl;
-  const cached = !options.bypassCache ? gatewayCache.get(cacheKey) : undefined;
+  const cachedAny = gatewayCache.get(cacheKey);
+  const cached = !options.bypassCache ? cachedAny : undefined;
   if (cached && cached.expiresAt > Date.now()) {
     return { ...(cached.payload as ImdGatewayResult<T>), fromCache: true };
   }
@@ -652,12 +758,31 @@ export async function fetchImdGatewayEndpoint<T = unknown>(
       // Retry once with refreshed JWT if auto-refresh credentials are configured.
       if (res.status === 401 && !refreshedOn401 && process.env.IMD_EMAIL?.trim() && process.env.IMD_PASSWORD?.trim()) {
         refreshedOn401 = true;
-        const fresh = await resolveJwtToken(true);
+        const fresh = await resolveJwtToken(true, currentToken);
         if (fresh.token) {
           currentToken = fresh.token;
           attempt--;
           continue;
         }
+        return {
+          endpoint: endpointKey,
+          category: spec.category,
+          dataType: spec.dataType,
+          status: 'BLOCKED',
+          httpStatus: 401,
+          source: 'India Meteorological Department (IMD)',
+          sourceUrl: sanitizedUrl,
+          retrievedAt: new Date().toISOString(),
+          fromCache: false,
+          data: null,
+          errorMessage: fresh.error || 'IMD JWT refresh failed after HTTP 401.',
+        };
+      }
+
+      if (res.status === 429) {
+        const retryAfter = res.headers.get('retry-after');
+        lastError = `IMD API rate limited (HTTP 429)${retryAfter ? `; Retry-After: ${retryAfter}` : ''}.`;
+        break;
       }
 
       if (res.status === 401 || res.status === 403) {
@@ -686,13 +811,24 @@ export async function fetchImdGatewayEndpoint<T = unknown>(
         break;
       }
 
-      const ct = res.headers.get('content-type') || '';
-      if (!ct.includes('json')) {
-        lastError = `Unexpected non-JSON content-type from IMD API: ${ct || 'unknown'}.`;
+      const parsed = await readJsonWithCap(res, MAX_BULK_BODY_BYTES);
+      if (!parsed.ok) {
+        lastError = parsed.error;
         break;
       }
 
-      const data = (await res.json()) as T;
+      // Guard against HTTP 200 JSON error objects poisoning the bulk cache as VERIFIED.
+      const isBulkListEndpoint =
+        endpointKey === 'current_wx' ||
+        endpointKey === 'cityforecastloc' ||
+        endpointKey === 'cityforecast' ||
+        endpointKey === 'district_nowcast';
+      if (isBulkListEndpoint && !Array.isArray(parsed.data)) {
+        lastError = `IMD ${endpointKey} returned non-array JSON payload (possible upstream error object).`;
+        break;
+      }
+
+      const data = parsed.data as T;
       const result: ImdGatewayResult<T> = {
         endpoint: endpointKey,
         category: spec.category,
@@ -716,9 +852,9 @@ export async function fetchImdGatewayEndpoint<T = unknown>(
     }
   }
 
-  if (cached && (cached.payload.status === 'VERIFIED' || cached.payload.status === 'STALE')) {
+  if (cachedAny && (cachedAny.payload.status === 'VERIFIED' || cachedAny.payload.status === 'STALE')) {
     return {
-      ...(cached.payload as ImdGatewayResult<T>),
+      ...(cachedAny.payload as ImdGatewayResult<T>),
       status: 'STALE',
       httpStatus: lastStatus,
       fromCache: true,
@@ -821,7 +957,7 @@ export interface ParsedImdDistrictNowcast {
   activeCategories: Array<{ key: string; value: number | string }>;
 }
 
-/** Parses numeric IMD strings cleanly; returns null for NIL, --, empty, NaN. */
+/** Parses numeric IMD strings cleanly; returns null for NIL, --, empty, NaN, and sentinel values (99.9/-99.9/999/-999). */
 export function parseImdNumeric(raw: unknown): number | null {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
   if (typeof raw !== 'string') return null;
@@ -832,6 +968,16 @@ export function parseImdNumeric(raw: unknown): number | null {
   const n = Number(trimmed);
   return Number.isFinite(n) ? n : null;
 }
+
+function parseBounded(raw: unknown, min: number, max: number, rejectSentinels: number[] = []): number | null {
+  const n = parseImdNumeric(raw);
+  if (n === null) return null;
+  if (rejectSentinels.includes(n)) return null;
+  if (n < min || n > max) return null;
+  return n;
+}
+
+const IMD_TEMP_SENTINELS = [99.9, -99.9, 999, -999, 999.9];
 
 function cleanImdString(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -894,16 +1040,16 @@ export function parseImdCurrentWxList(
       observedAtUtc: timeInfo.observedAtUtc,
       obsAgeMinutes: timeInfo.obsAgeMinutes,
       freshness: timeInfo.freshness,
-      temperatureC: parseImdNumeric(r['Temperature']),
-      feelLikeC: parseImdNumeric(r['Feel Like']),
-      relativeHumidityPct: parseImdNumeric(r['Humidity']),
-      mslpHpa: parseImdNumeric(r['Mean Sea Level Pressure']),
-      windSpeedKmh: parseImdNumeric(r['Wind Speed KMPH']),
-      windDirectionDeg: parseImdNumeric(r['Wind Direction']),
-      nebulosityOktas: parseImdNumeric(r['Nebulosity']),
+      temperatureC: parseBounded(r['Temperature'], -45, 58, IMD_TEMP_SENTINELS),
+      feelLikeC: parseBounded(r['Feel Like'], -55, 70, IMD_TEMP_SENTINELS),
+      relativeHumidityPct: parseBounded(r['Humidity'], 0, 100),
+      mslpHpa: parseBounded(r['Mean Sea Level Pressure'], 870, 1085),
+      windSpeedKmh: parseBounded(r['Wind Speed KMPH'], 0, 150),
+      windDirectionDeg: parseBounded(r['Wind Direction'], 0, 360),
+      nebulosityOktas: parseBounded(r['Nebulosity'], 0, 8), // >8 (e.g. 9 = WMO sky obscured) rejected from oktas
       weatherCode: parseImdNumeric(r['Weather Code']),
       weatherMessage: cleanImdString(r['WEATHER_MESSAGE']),
-      rainfallPast24hMm: parseImdNumeric(r['Last 24 hrs Rainfall']),
+      rainfallPast24hMm: parseBounded(r['Last 24 hrs Rainfall'], 0, 2000),
       sunrise: cleanImdString(r['Sunrise']),
       sunset: cleanImdString(r['Sunset']),
       lat: null,
@@ -927,16 +1073,16 @@ export function parseImdCityForecastList(rawList: unknown): ParsedImdCityForecas
     const days: ParsedImdForecastDay[] = [
       {
         dayOffset: 0,
-        maxTempC: parseImdNumeric(r['Todays_Forecast_Max_Temp']),
-        minTempC: parseImdNumeric(r['Todays_Forecast_Min_temp']),
+        maxTempC: parseBounded(r['Todays_Forecast_Max_Temp'], -45, 58, IMD_TEMP_SENTINELS),
+        minTempC: parseBounded(r['Todays_Forecast_Min_temp'], -50, 50, IMD_TEMP_SENTINELS),
         forecastText: cleanImdString(r['Todays_Forecast']),
       },
     ];
     for (let d = 2; d <= 7; d++) {
       days.push({
         dayOffset: d - 1,
-        maxTempC: parseImdNumeric(r[`Day_${d}_Max_Temp`]),
-        minTempC: parseImdNumeric(r[`Day_${d}_Min_temp`]),
+        maxTempC: parseBounded(r[`Day_${d}_Max_Temp`], -45, 58, IMD_TEMP_SENTINELS),
+        minTempC: parseBounded(r[`Day_${d}_Min_temp`], -50, 50, IMD_TEMP_SENTINELS),
         forecastText: cleanImdString(r[`Day_${d}_Forecast`]),
       });
     }
@@ -949,15 +1095,15 @@ export function parseImdCityForecastList(rawList: unknown): ParsedImdCityForecas
       date: cleanImdString(r['Date']),
       lat: lat !== null && Math.abs(lat) <= 90 ? lat : null,
       lng: lng !== null && Math.abs(lng) <= 180 ? lng : null,
-      todayMaxTempC: parseImdNumeric(r['Today_Max_temp']),
-      todayMaxDepartureC: parseImdNumeric(r['Today_Max_Departure_from_Normal']),
-      previousDayMaxTempC: parseImdNumeric(r['Previous_Day_Max_temp']),
-      previousDayMaxDepartureC: parseImdNumeric(r['Previous_Day_Max_Departure_from_Normal']),
-      todayMinTempC: parseImdNumeric(r['Today_Min_temp']),
-      todayMinDepartureC: parseImdNumeric(r['Today_Min_Departure_from_Normal']),
-      rainfallPast24hMm: parseImdNumeric(r['Past_24_hrs_Rainfall']),
-      rh0830Pct: parseImdNumeric(r['Relative_Humidity_at_0830']),
-      rh1730Pct: parseImdNumeric(r['Relative_Humidity_at_1730']),
+      todayMaxTempC: parseBounded(r['Today_Max_temp'], -45, 58, IMD_TEMP_SENTINELS),
+      todayMaxDepartureC: parseBounded(r['Today_Max_Departure_from_Normal'], -20, 20, IMD_TEMP_SENTINELS),
+      previousDayMaxTempC: parseBounded(r['Previous_Day_Max_temp'], -45, 58, IMD_TEMP_SENTINELS),
+      previousDayMaxDepartureC: parseBounded(r['Previous_Day_Max_Departure_from_Normal'], -20, 20, IMD_TEMP_SENTINELS),
+      todayMinTempC: parseBounded(r['Today_Min_temp'], -50, 50, IMD_TEMP_SENTINELS),
+      todayMinDepartureC: parseBounded(r['Today_Min_Departure_from_Normal'], -20, 20, IMD_TEMP_SENTINELS),
+      rainfallPast24hMm: parseBounded(r['Past_24_hrs_Rainfall'], 0, 2000),
+      rh0830Pct: parseBounded(r['Relative_Humidity_at_0830'], 0, 100),
+      rh1730Pct: parseBounded(r['Relative_Humidity_at_1730'], 0, 100),
       sunrise: cleanImdString(r['Sunrise_time']),
       sunset: cleanImdString(r['Sunset_time']),
       days,
@@ -985,7 +1131,8 @@ export function parseImdDistrictNowcastList(rawList: unknown): ParsedImdDistrict
     const rawColor = parseImdNumeric(r['color']);
     const colorCode = (rawColor === 2 || rawColor === 3 || rawColor === 4 ? rawColor : 1) as 1 | 2 | 3 | 4;
     const activeCategories: Array<{ key: string; value: number | string }> = [];
-    for (let i = 1; i <= 19; i++) {
+    // Start at i=2: cat1=1 indicates "No Weather" on Green districts
+    for (let i = 2; i <= 19; i++) {
       const val = r[`cat${i}`];
       if (typeof val === 'number' && val > 0) activeCategories.push({ key: `cat${i}`, value: val });
       else if (typeof val === 'string' && val.trim() && val.trim() !== '0') activeCategories.push({ key: `cat${i}`, value: val.trim() });

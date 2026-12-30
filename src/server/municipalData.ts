@@ -68,11 +68,11 @@ export function getMunicipalWards(
     const stated = wardAssets.filter((a) => typeof a.daily_capacity === 'number');
     const capacity: number | null = stated.length > 0 ? stated.reduce((sum, a) => sum + (a.daily_capacity as number), 0) : null;
 
-    // Shared composite engine (hazard / vulnerability / exposure); vulnerability index is the curated estimate.
-    const composite = calculateCompositeRiskScore(wardWbgt, wardUtci, ward.vulnerabilityIndex, hour, ward.uhiOffsetDegC);
-    const riskScore = composite.score;
+    // Pass uhiOffset=0 here because wardWbgt already incorporates ward.uhiOffsetDegC via wardTemp (prevents double-counting UHI).
+    const composite = calculateCompositeRiskScore(wardWbgt, wardUtci, ward.vulnerabilityIndex, hour, 0);
+    const riskScore = composite.available ? composite.score : 0;
     const riskLevel: MunicipalWardData['riskLevel'] =
-      thermalStressCategory === 'UNKNOWN' ? 'Unknown' : (RISK_TO_MUNICIPAL[composite.level] ?? 'Unknown');
+      !composite.available || thermalStressCategory === 'UNKNOWN' ? 'Unknown' : (RISK_TO_MUNICIPAL[composite.level] ?? 'Unknown');
 
     const whyAttention = `Calculated WBGT ${wardWbgt}°C (${thermalStressCategory}). Ward profile (${ward.builtDensityPct}% built density, +${ward.uhiOffsetDegC}°C UHI offset, vulnerability index ${ward.vulnerabilityIndex}) is an unverified project estimate.`;
     const recommendedAction =

@@ -101,8 +101,8 @@ export const MunicipalAlertsPage: React.FC = () => {
               <p className="text-[10px] text-slate-400">Push notifications & safety banners</p>
             </div>
           </div>
-          <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-            LIVE SYNC
+          <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+            NOT WIRED
           </span>
         </div>
 
@@ -116,8 +116,8 @@ export const MunicipalAlertsPage: React.FC = () => {
               <p className="text-[10px] text-slate-400">Mobile water tankers & misting units</p>
             </div>
           </div>
-          <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-            CONNECTED
+          <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+            NOT WIRED
           </span>
         </div>
 
@@ -131,8 +131,8 @@ export const MunicipalAlertsPage: React.FC = () => {
               <p className="text-[10px] text-slate-400">Hospital triage escalation</p>
             </div>
           </div>
-          <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-            STANDBY
+          <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+            MANUAL ONLY
           </span>
         </div>
       </div>

@@ -836,12 +836,14 @@ export function compositeRiskBreakdown(
  */
 export function calculateCompositeRiskScore(
   wbgt: number | null,
-  utci: number | null,
+  _utci: number | null,
   vulnerabilityIndex: number | null,
   hourOfDay: number,
   uhiOffset: number | null
 ): { score: number; level: RiskLevel; partial: boolean; available: boolean } {
-  if (wbgt === null || utci === null) {
+  // compositeRiskBreakdown depends on WBGT, not UTCI. Gating on utci===null caused
+  // extreme humid heat (wvp > 5 kPa, where UTCI is out of bounds) to return score=0 / 'Low'.
+  if (wbgt === null) {
     // No validated thermal input: there is NO risk assessment (callers must show "not available", not "Low").
     return { score: 0, level: 'Low', partial: false, available: false };
   }

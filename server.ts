@@ -1555,6 +1555,26 @@ app.get('/api/places/nearby', geoPlacesLimiter, async (req: Request, res: Respon
   res.json(places);
 });
 
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function mapImdHttpStatus(status: string): number {
+  if (status === 'VERIFIED' || status === 'STALE') return 200;
+  if (status === 'NOT_CONFIGURED' || status === 'MISSING_JWT') return 503;
+  return 502;
+}
+
 // 2. GET /api/weather/current
 app.get('/api/weather/current', async (req: Request, res: Response) => {
   const { lat, lng } = parseCoords(req);
@@ -1562,10 +1582,7 @@ app.get('/api/weather/current', async (req: Request, res: Response) => {
   let imdObservation: Awaited<ReturnType<typeof resolveNearestImdObservation>> | null = null;
   if (getImdGatewayConfigStatus().configured) {
     try {
-      imdObservation = await Promise.race([
-        resolveNearestImdObservation(lat, lng),
-        new Promise<null>((r) => setTimeout(() => r(null), 4000)),
-      ]);
+      imdObservation = await withTimeout(resolveNearestImdObservation(lat, lng), 4000);
     } catch {
       imdObservation = null;
     }
@@ -1842,10 +1859,7 @@ app.get('/api/heatwave/status', async (req: Request, res: Response) => {
   } | null = null;
   if (getImdGatewayConfigStatus().configured) {
     try {
-      const fc = await Promise.race([
-        resolveNearestImdCityForecast(lat, lng),
-        new Promise<null>((r) => setTimeout(() => r(null), 4000)),
-      ]);
+      const fc = await withTimeout(resolveNearestImdCityForecast(lat, lng), 4000);
       if (fc?.forecast && fc.distanceKm !== null && fc.distanceKm <= 100) {
         imdOfficialDeparture = {
           stationCode: fc.forecast.stationCode,
@@ -2504,7 +2518,7 @@ app.get('/api/imd/current', dataEndpointRateLimit, async (req: Request, res: Res
     const { lat, lng } = parseCoords(req);
     const bypassCache = req.query.refresh === 'true';
     const result = await resolveNearestImdObservation(lat, lng, { bypassCache });
-    res.status(result.status === 'NOT_CONFIGURED' || result.status === 'MISSING_JWT' ? 503 : 200).json(result);
+    res.status(mapImdHttpStatus(result.status)).json(result);
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     res.status(500).json({ error: 'Failed to retrieve IMD synoptic observation.' });
@@ -2516,7 +2530,7 @@ app.get('/api/imd/forecast', dataEndpointRateLimit, async (req: Request, res: Re
     const { lat, lng } = parseCoords(req);
     const bypassCache = req.query.refresh === 'true';
     const result = await resolveNearestImdCityForecast(lat, lng, { bypassCache });
-    res.status(result.status === 'NOT_CONFIGURED' || result.status === 'MISSING_JWT' ? 503 : 200).json(result);
+    res.status(mapImdHttpStatus(result.status)).json(result);
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     res.status(500).json({ error: 'Failed to retrieve IMD city forecast.' });
@@ -2529,7 +2543,7 @@ app.get('/api/imd/nowcast', dataEndpointRateLimit, async (req: Request, res: Res
     const activeOnly = req.query.activeOnly === 'true';
     const bypassCache = req.query.refresh === 'true';
     const result = await getActiveImdDistrictNowcasts({ districtQuery, activeOnly, bypassCache });
-    res.status(result.status === 'NOT_CONFIGURED' || result.status === 'MISSING_JWT' ? 503 : 200).json(result);
+    res.status(mapImdHttpStatus(result.status)).json(result);
   } catch {
     res.status(500).json({ error: 'Failed to retrieve IMD district nowcasts.' });
   }
@@ -2564,7 +2578,14 @@ app.get('/api/alerts/official-sachet', sachetAlertsLimiter, async (req: Request,
       ? matchAlertsForLocation(result.alerts, filterCoords.lat, filterCoords.lng)
       : result.alerts;
 
-    res.json({
+    const httpStatus =
+      result.status === 'LIVE' || result.status === 'NOT_MODIFIED_CACHED'
+        ? 200
+        : result.status === 'BLOCKED'
+        ? 502
+        : 503;
+
+    res.status(httpStatus).json({
       source: 'NDMA SACHET CAP v1.2',
       warningType: 'OFFICIAL_BULLETIN',
       isOfficialWarning: true,

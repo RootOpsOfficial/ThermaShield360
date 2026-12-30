@@ -105,7 +105,12 @@ export function generateMultiHorizonLadder(
     const wbgt = calculateWBGT(currentTemp, currentRh, currentSolar, Math.max(0.6, currentWs));
     const utci = calculateUTCI(currentTemp, currentRh, Math.max(0.6, currentWs), currentSolar);
     const cat = categorizeThermalStress(wbgt, utci, currentTemp);
-    heatRisk = cat === 'Extreme' ? 'EXTREME' : cat === 'High' ? 'HIGH' : cat === 'Moderate' ? 'MODERATE' : 'LOW';
+    heatRisk =
+      cat === 'Extreme' ? 'EXTREME'
+      : cat === 'High' ? 'HIGH'
+      : cat === 'Moderate' ? 'MODERATE'
+      : cat === 'Low' ? 'LOW'
+      : 'NOT_AVAILABLE';
   }
 
   // Horizon A uses real fused model values. Horizons B-E previously displayed invented probabilities, spreads,

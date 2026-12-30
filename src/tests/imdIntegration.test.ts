@@ -33,9 +33,9 @@ async function test(name: string, fn: () => void | Promise<void>) {
 
 console.log('=== IMD Integration & Secret Redaction Tests ===');
 
-await test('endpoint matrix accurately marks 4 LIVE_VERIFIED and 15 UNAVAILABLE_ON_GATEWAY', () => {
+await test('endpoint matrix accurately marks 4 LIVE_VERIFIED and 18 UNAVAILABLE_ON_GATEWAY (incl. 3 cyclone routes)', () => {
   const all = Object.values(IMD_GATEWAY_ENDPOINTS);
-  assert.equal(all.length, 19);
+  assert.equal(all.length, 22);
   const live = all.filter((e) => e.gatewayStatus === 'LIVE_VERIFIED').map((e) => e.key).sort();
   assert.deepEqual(live, ['cityforecast', 'cityforecastloc', 'current_wx', 'district_nowcast']);
 });
@@ -210,12 +210,63 @@ await test('parseImdDistrictNowcastList decodes color code and active cat1..cat1
   assert.equal(parsed.length, 2);
   assert.equal(parsed[0].alertColor, 'GREEN');
   assert.equal(parsed[0].message, null);
-  assert.deepEqual(parsed[0].activeCategories, [{ key: 'cat1', value: 1 }]);
+  assert.deepEqual(parsed[0].activeCategories, []); // cat1=1 ("No Weather") excluded
   assert.equal(parsed[1].alertColor, 'YELLOW');
   assert.deepEqual(parsed[1].activeCategories, [
     { key: 'cat2', value: 2 },
     { key: 'cat3', value: 3 },
   ]);
+});
+
+await test('parsers reject IMD 99.9 sentinels, impossible wind >150 km/h, nebulosity >8, and extreme departures', () => {
+  const badWx = parseImdCurrentWxList([
+    {
+      'Station Id': '42395',
+      Station: 'Farbesganj',
+      'Date of Observation': '2026-12-30',
+      Time: '12',
+      Temperature: '99.9',
+      Humidity: '105',
+      'Wind Speed KMPH': '175.9',
+      Nebulosity: '9',
+    },
+  ]);
+  assert.equal(badWx[0].temperatureC, null);
+  assert.equal(badWx[0].relativeHumidityPct, null);
+  assert.equal(badWx[0].windSpeedKmh, null);
+  assert.equal(badWx[0].nebulosityOktas, null);
+
+  const badCf = parseImdCityForecastList([
+    {
+      Date: '2026-12-30',
+      Station_Code: '42262',
+      Station_Name: 'Aligarh',
+      Today_Max_temp: '99.9',
+      Today_Min_Departure_from_Normal: '25.8',
+      Day_4_Max_Temp: '99.9',
+      Latitude: '27.88',
+      Longitude: '78.08',
+    },
+  ]);
+  assert.equal(badCf[0].todayMaxTempC, null);
+  assert.equal(badCf[0].todayMinDepartureC, null);
+  assert.equal(badCf[0].days[3].maxTempC, null);
+});
+
+await test('calculateCompositeRiskScore does not downgrade extreme humid heat when UTCI is null', async () => {
+  const { calculateCompositeRiskScore } = await import('../server/thermalEngine.js');
+  const r = calculateCompositeRiskScore(34.5, null, 70, 14, 0);
+  assert.equal(r.available, true);
+  assert.ok(r.score >= 55 && (r.level === 'High' || r.level === 'Extreme'), `Expected High/Extreme, got ${r.score} (${r.level})`);
+  const missing = calculateCompositeRiskScore(null, null, 70, 14, 0);
+  assert.equal(missing.available, false);
+});
+
+await test('updateHealthcareSettings blocks isDemoMode mass assignment', async () => {
+  const { getHealthcareSettings, updateHealthcareSettings } = await import('../server/healthcareWorkspaceService.js');
+  const before = getHealthcareSettings().isDemoMode;
+  updateHealthcareSettings({ isDemoMode: !before } as any);
+  assert.equal(getHealthcareSettings().isDemoMode, before);
 });
 
 await test('findNearestImdStation flags hyperlocal vs distant stations honestly', () => {

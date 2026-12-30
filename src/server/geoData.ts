@@ -1421,7 +1421,7 @@ export const PROTECTION_POINTS: ProtectionPoint[] = [
     capacity: 450,
     currentOccupancy: 190,
     availableCapacity: 260,
-    amenities: ['Dense Tree Canopy (4.2°C Cooler)', 'Benches with Mist Fans', 'Drinking Water Taps', 'Security Attendants'],
+    amenities: ['Dense Tree Canopy (unmeasured shading)', 'Benches with Mist Fans', 'Drinking Water Taps', 'Security Attendants'],
     operatingHours: '06:00 AM - 09:00 PM',
   },
   {
@@ -1509,7 +1509,7 @@ export const PROTECTION_POINTS: ProtectionPoint[] = [
     capacity: 600,
     currentOccupancy: 210,
     availableCapacity: 390,
-    amenities: ['Microclimate Waterfront Cooling (-3°C)', 'Centuries-old Tree Shading', 'Misting Canopy'],
+    amenities: ['Waterfront Shading (unmeasured microclimate)', 'Tree Shading', 'Misting Canopy'],
     operatingHours: '05:30 AM - 09:30 PM',
   },
   {

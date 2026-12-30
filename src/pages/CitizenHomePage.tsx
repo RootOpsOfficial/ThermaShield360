@@ -101,8 +101,8 @@ export const CitizenHomePage: React.FC = () => {
   const currentRisk = riskCurrent?.overallRiskLevel ?? null; // null = no validated assessment (never defaulted to Moderate)
   const currentTemp = weatherCurrent?.temp ?? (weatherCurrent ? 0 : NaN);
   const isHeatwave = heatwaveStatus?.status.includes('Heatwave');
-  const peakTemp = weatherForecast?.[0]?.tempMax ?? (!isNaN(currentTemp) ? currentTemp + 2.8 : NaN);
-  const peakTime = riskCurrent?.peakPeriod || (weatherCurrent ? '12:30 PM – 04:30 PM' : 'Synchronizing');
+  const peakTemp = weatherForecast?.[0]?.tempMax ?? NaN;
+  const peakTime = riskCurrent?.peakPeriod || 'Unavailable';
   const compositeVulnerability = riskCurrent?.riskScore ?? (riskCurrent ? 0 : NaN);
 
   // Live-data flags — the UI shows an explicit "unavailable" marker instead of an invented value.

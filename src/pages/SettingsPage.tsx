@@ -239,12 +239,12 @@ export const SettingsPage: React.FC = () => {
           <span>Connected Systems & Data Grounding</span>
         </div>
         <p className="text-slate-600 leading-relaxed">
-          ThermaShield 360 Citizen Workspace is powered by Open-Meteo model analysis and forecasts (including solar radiation), NASA POWER climatology, and ward boundary spatial layers. IMD data is not currently integrated.
+          ThermaShield 360 Citizen Workspace uses Open-Meteo model analysis and forecasts (including solar radiation), NASA POWER climatology, official NDMA SACHET CAP alerts, and the server-side IMD API v1 gateway (current_wx, cityforecastloc, districtnowcast — freshness-gated when backend credentials and IP allowlisting are active).
         </p>
         <div className="pt-1 flex flex-wrap gap-2 text-[11px] text-slate-500 font-medium">
-          <span>• IMD station feed: not connected</span>
+          <span>• IMD API v1: server-side gateway (check Data Validation Center for live status)</span>
           <span>• Engine: Wet Bulb Stull (2011) + NOAA Heat Index</span>
-          <span>• GIS: Pune Municipal Corporation (PMC) Wards</span>
+          <span>• GIS: Curated ward dataset (outside wards marked unavailable)</span>
         </div>
       </section>
 
