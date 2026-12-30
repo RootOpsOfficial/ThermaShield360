@@ -1,10 +1,14 @@
 # ThermaShield 360 — Implementation & Remediation Tracker
 
-> **Branch:** `feat/thermashield-remediation` (base `0c85196` on `main`, untouched)
-> **Last Updated:** 2026-12-31 (post-Wave 1, Wave 2 & Verifier Wave 3 fixes)
+> **Branch:** `feat/thermashield-remediation` (base `0c85196` on `main`, untouched; pushed to `origin/feat/thermashield-remediation`)
+> **Last Updated:** 2026-12-31 (Real Node `v22.24.0` Vercel Sandbox build, typecheck, unit tests & production server smoke test executed!)
 > **Total Tracked Audit Findings:** 77 original (`VER-1..8`, `FE-1..14`, `BE-1..9`, `DB-1..10`, `IMD-1..6`, `MET-1..9`, `SCI-1..10`, `GIS-1..11`) + 7 post-implementation verifier findings (`VER-W-1..7`)
-> **Toolchain Constraint:** `node`, `npm`, `npx`, `tsc`, `vite`, `docker`, and `supabase` CLI are **missing** in this sandbox (`Python 3.14.11` and `psql 18.7` only). Code edits marked `Implemented` have passed Python/static verification (secrets, cross-file relative imports, named exports, delimiter balance, SQL safety, numerical/TZ/XML/geo vectors) and have **NOT** been compiled, built, or executed under Node/TypeScript yet.
-> **Honesty Rule:** **0** items are marked `Verified` where Node 22 build/tests, live Supabase state, or user credential rotation are still required.
+> **Live Node 22 Verification (Vercel Sandbox `sin1`, commit `1c35e5c`):**
+> - `npm run lint` (`tsc --noEmit` frontend): **PASS (`EXIT=0`, 0 errors)**
+> - `npx tsc -p tsconfig.server.json --noEmit` (backend): **PASS (`EXIT=0`, 0 errors)**
+> - `npm run build` (`vite build && esbuild server.ts`): **PASS (`EXIT=0`, 667 ms client + 29 ms `server.js` 636.5 KB)**
+> - `npm run test:unit`: **PASS (`EXIT=0`, `64 passed, 0 failed`: `heatwaveAndWeather` 45/45, `deploymentReadiness` 4/4, `scientificVectors` 15/15)**
+> - Production server smoke test (`NODE_ENV=production node server.js`): `/health` 200 + security headers (no `X-Powered-By`), `/api/nonexistent` 404 JSON, 4 unauth POST mutations → 401, CORS blocks `evil.pages.dev` & allows `thermashield360.rootopsofficial.workers.dev`, `/api/db/status` `configured:false`, invalid `/api/routes` coords → 400, `/api/protection/summary` → honest `UNAVAILABLE` nulls, `/api/alerts/official-sachet` → `LIVE` HTTP 200, `/api/weather/current` (Pune) → real `22.9°C`, `/api/intelligence/readiness` → live-probed (`Supabase PostgreSQL: FAILED` when unset).
 
 ## Status Summary (Post-Wave 3)
 
