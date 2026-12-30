@@ -9,6 +9,9 @@ import {
 import { WeatherCurrent, WeatherDailyForecast } from './types.js';
 import { calculateWBGT, calculateUTCI, categorizeThermalStress, calculateCompositeRiskScore } from './thermalEngine.js';
 import { CivicProtectionAssetRow, WardDemographicsRow } from './databaseService.js';
+import { supabase, isSupabaseConfigured } from './supabase.js';
+import { isDemoActionRow, isDemoAlertRow } from './demoSeed.js';
+import { DataUnavailableError } from './dataStatus.js';
 
 const RISK_TO_MUNICIPAL: Record<string, MunicipalWardData['riskLevel']> = {
   Low: 'Normal',
@@ -42,11 +45,11 @@ export function getMunicipalWards(
 
   let targetWards = ALL_REGIONAL_WARDS;
   if (cityFilter && cityFilter !== 'All') {
-    const filtered = ALL_REGIONAL_WARDS.filter(
+    targetWards = ALL_REGIONAL_WARDS.filter(
       (w) => (w.city || '').toLowerCase() === cityFilter.toLowerCase()
     );
-    if (filtered.length > 0) {
-      targetWards = filtered;
+    if (targetWards.length === 0) {
+      return [];
     }
   }
 
@@ -157,60 +160,81 @@ export function getMunicipalSummary(
   };
 }
 
-import { supabase } from './supabase.js';
-import { isDemoActionRow, isDemoAlertRow } from './demoSeed.js';
+// Actions exist only in Supabase (municipal_action_queue). No volatile in-memory store or seeding.
+function mapActionRow(d: any): MunicipalActionItem {
+  return {
+    id: d.id,
+    priority: d.priority,
+    ward: d.ward_display_name,
+    wardId: d.ward_id,
+    action: d.action_title,
+    time: d.time_window_display || d.time_window,
+    reason: d.rationale,
+    status: d.status,
+  };
+}
 
-// Actions exist only when entered in the database (municipal_action_queue). Nothing is seeded in code.
-let actionsStore: MunicipalActionItem[] = [];
+function mapAlertRow(d: any): MunicipalAlertItem {
+  return {
+    id: d.id,
+    severity: d.severity,
+    what: d.what,
+    where: d.where_location,
+    when: d.when_time,
+    why: d.why_reason,
+    action: d.action_directive,
+    status: d.lifecycle_status || d.status || 'Active',
+  };
+}
 
 export async function getMunicipalActions(): Promise<MunicipalActionItem[]> {
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('municipal_action_queue')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (!error && data && data.length > 0) {
-        return data.filter((d: any) => !isDemoActionRow(d)).map((d: any) => ({
-          id: d.id,
-          priority: d.priority,
-          ward: d.ward_display_name,
-          wardId: d.ward_id,
-          action: d.action_title,
-          time: d.time_window_display || d.time_window,
-          reason: d.rationale,
-          status: d.status,
-        }));
-      }
-    } catch (err) {
-      console.warn('[Supabase] Failed to fetch municipal actions, using fallback store:', err);
-    }
+  if (!isSupabaseConfigured) {
+    throw new DataUnavailableError('supabase', 'NOT_AVAILABLE', 'Database is not configured; municipal actions unavailable.');
   }
-  return actionsStore;
+
+  const { data, error } = await supabase
+    .from('municipal_action_queue')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.error('[MunicipalData] Failed to fetch municipal actions:', error.message);
+    throw new DataUnavailableError('supabase', 'FAILED', `Database error fetching municipal actions: ${error.message}`);
+  }
+
+  return (data || []).filter((d) => !isDemoActionRow(d)).map(mapActionRow);
 }
 
 export async function updateMunicipalActionStatus(
   id: string,
   status: MunicipalActionItem['status']
 ): Promise<MunicipalActionItem | null> {
-  const item = actionsStore.find((a) => a.id === id);
-  if (item) {
-    item.status = status;
+  if (!isSupabaseConfigured) {
+    throw new DataUnavailableError('supabase', 'NOT_AVAILABLE', 'Database is not configured; cannot update municipal action.');
   }
 
-  if (supabase) {
-    try {
-      await supabase
-        .from('municipal_action_queue')
-        .update({ status, updated_at: new Date().toISOString() })
-        .eq('id', id);
-    } catch (err) {
-      console.warn('[Supabase] Failed to update action status in DB:', err);
-    }
+  const now = new Date().toISOString();
+  const updates: Record<string, unknown> = {
+    status,
+    updated_at: now,
+  };
+  if (status === 'Completed') {
+    updates.resolved_at = now;
   }
 
-  return item || null;
+  const { data, error } = await supabase
+    .from('municipal_action_queue')
+    .update(updates)
+    .eq('id', id)
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    console.error('[MunicipalData] Failed to update action status:', error.message);
+    throw new DataUnavailableError('supabase', 'FAILED', `Database error updating action status: ${error.message}`);
+  }
+
+  return data ? mapActionRow(data) : null;
 }
 
 /**
@@ -221,63 +245,63 @@ export function getProtectionResources(): ProtectionResourceItem[] {
   return [];
 }
 
-// In-memory store ONLY for alerts authored through the API while the database is unreachable.
-// It starts empty: no alerts are ever seeded.
-let alertsStore: MunicipalAlertItem[] = [];
-
+// Alerts exist only in Supabase (municipal_alerts). No volatile in-memory store or seeding.
 export async function getMunicipalAlertsList(): Promise<MunicipalAlertItem[]> {
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('municipal_alerts')
-        .select('*')
-        .order('dispatched_at', { ascending: false });
-
-      if (!error && data && data.length > 0) {
-        return data.filter((d: any) => !isDemoAlertRow(d)).map((d: any) => ({
-          id: d.id,
-          severity: d.severity,
-          what: d.what,
-          where: d.where_location,
-          when: d.when_time,
-          why: d.why_reason,
-          action: d.action_directive,
-          status: d.lifecycle_status || d.status || 'Active',
-        }));
-      }
-    } catch (err) {
-      console.warn('[Supabase] Failed to fetch municipal alerts, using fallback store:', err);
-    }
+  if (!isSupabaseConfigured) {
+    throw new DataUnavailableError('supabase', 'NOT_AVAILABLE', 'Database is not configured; municipal alerts unavailable.');
   }
-  return alertsStore;
+
+  const { data, error } = await supabase
+    .from('municipal_alerts')
+    .select('*')
+    .order('dispatched_at', { ascending: false });
+
+  if (error) {
+    console.error('[MunicipalData] Failed to fetch municipal alerts:', error.message);
+    throw new DataUnavailableError('supabase', 'FAILED', `Database error fetching municipal alerts: ${error.message}`);
+  }
+
+  return (data || []).filter((d) => !isDemoAlertRow(d)).map(mapAlertRow);
 }
 
 export async function addMunicipalAlert(
-  alert: Omit<MunicipalAlertItem, 'id'>
+  alert: Omit<MunicipalAlertItem, 'id'> & { wardId?: string | null }
 ): Promise<MunicipalAlertItem> {
-  const newAlert: MunicipalAlertItem = {
-    ...alert,
-    id: `al-${Date.now()}`,
-  };
-  alertsStore.unshift(newAlert);
-
-  if (supabase) {
-    try {
-      await supabase.from('municipal_alerts').insert({
-        id: newAlert.id,
-        severity: newAlert.severity,
-        lifecycle_status: (newAlert.status as any) || 'Active',
-        what: newAlert.what,
-        where_location: newAlert.where,
-        when_time: newAlert.when,
-        why_reason: newAlert.why,
-        action_directive: newAlert.action,
-      });
-    } catch (err) {
-      console.warn('[Supabase] Failed to insert alert into DB:', err);
-    }
+  if (!isSupabaseConfigured) {
+    throw new DataUnavailableError('supabase', 'NOT_AVAILABLE', 'Database is not configured; cannot persist municipal alert.');
   }
 
-  return newAlert;
+  const now = new Date().toISOString();
+  const id = `al-${Date.now()}`;
+
+  const { data, error } = await supabase
+    .from('municipal_alerts')
+    .insert({
+      id,
+      ward_id: alert.wardId ?? null,
+      severity: alert.severity,
+      lifecycle_status: alert.status || 'Active',
+      valid_from: now,
+      what: alert.what,
+      where_location: alert.where,
+      when_time: alert.when,
+      why_reason: alert.why,
+      action_directive: alert.action,
+      is_imd_official_declaration: false,
+      issuing_authority: 'ThermaShield Early Warning System / Municipal User',
+    })
+    .select()
+    .single();
+
+  if (error || !data) {
+    console.error('[MunicipalData] Failed to insert municipal alert:', error?.message);
+    throw new DataUnavailableError(
+      'supabase',
+      'FAILED',
+      `Database error persisting municipal alert: ${error?.message || 'no row returned'}`
+    );
+  }
+
+  return mapAlertRow(data);
 }
 

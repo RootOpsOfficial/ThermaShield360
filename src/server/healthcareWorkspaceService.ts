@@ -78,7 +78,7 @@ let healthcareSettings: HealthcareSettings = {
   wbgtWarningThreshold: 30.0,
   alertDispatchPhone: '+91 20 2612 8000',
   autoNotifyERStaff: true,
-  preferredWeatherSource: 'IMD Synoptic & Open-Meteo',
+  preferredWeatherSource: 'Open-Meteo (model analysis; IMD v1 not connected)',
   dataFreshnessMinutes: 10,
 };
 
@@ -692,15 +692,25 @@ export async function getHealthcareSummary(
   const wbgt = calculateWBGT(current.temp, current.humidity, current.solarIrradiance, windMs);
   const utci = calculateUTCI(current.temp, current.humidity, windMs, current.solarIrradiance);
   const currentCategory = categorizeThermalStress(wbgt, utci, current.temp);
-  const currentHealthRisk = RISK_TO_HEALTH[currentCategory];
+  const currentHealthRisk: 'Low' | 'Moderate' | 'High' | 'Critical' | 'Unknown' =
+    currentCategory !== 'UNKNOWN' && RISK_TO_HEALTH[currentCategory] ? RISK_TO_HEALTH[currentCategory] : 'Unknown';
 
   // 2. Five-day outlook: real forecast values + shared WBGT/UTCI category + shared heat-wave classifier.
   // Hospitalization and mortality outlooks have no validated model and are reported as null.
   const daily = (weather.daily || []).slice(0, 5);
   const fiveDayOutlook: HealthcareDayForecast[] = daily.map((d, idx) => {
-    const dWbgt = calculateWBGT(d.tempMax, d.humidityAvg, d.solarRadiationMax, 2.5);
-    const dUtci = calculateUTCI(d.tempMax, d.humidityAvg, 2.5, d.solarRadiationMax);
-    const healthRisk = RISK_TO_HEALTH[categorizeThermalStress(dWbgt, dUtci, d.tempMax)];
+    const peakWindMs = (d as { windAtPeakMs?: number | null }).windAtPeakMs ?? null;
+    const dWbgt =
+      peakWindMs !== null
+        ? calculateWBGT(d.tempMax, d.humidityAvg, d.solarRadiationMax, peakWindMs)
+        : ((d as { wbgtMax?: number | null }).wbgtMax ?? null);
+    const dUtci =
+      peakWindMs !== null
+        ? calculateUTCI(d.tempMax, d.humidityAvg, peakWindMs, d.solarRadiationMax)
+        : ((d as { utciMax?: number | null }).utciMax ?? null);
+    const dayCategory = categorizeThermalStress(dWbgt, dUtci, d.tempMax);
+    const healthRisk =
+      dayCategory !== 'UNKNOWN' && RISK_TO_HEALTH[dayCategory] ? RISK_TO_HEALTH[dayCategory] : 'Unknown';
     const prev = idx > 0 ? daily[idx - 1].tempMax : null;
     const next = idx < daily.length - 1 ? daily[idx + 1].tempMax : null;
     let trend: HealthcareDayForecast['trend'] = null;
@@ -708,22 +718,27 @@ export async function getHealthcareSummary(
       const delta = d.tempMax - prev;
       trend = delta >= 1 ? 'Increasing' : delta <= -1 ? 'Easing' : next !== null && next - d.tempMax <= -1 ? 'Peak Sustained' : 'Stable';
     }
+    const wbgtLabel = dWbgt !== null ? `${dWbgt.toFixed(1)}°C` : 'N/A';
+    const utciLabel = dUtci !== null ? `${dUtci.toFixed(1)}°C` : 'N/A';
     return {
       dayIndex: idx,
       dayName: idx === 0 ? 'Today' : idx === 1 ? 'Tomorrow' : d.dayName,
       date: d.date,
       tempMax: d.tempMax,
       tempMin: d.tempMin,
-      wbgt: dWbgt,
-      utci: dUtci,
-      healthRisk,
+      wbgt: dWbgt as number,
+      utci: dUtci as number,
+      healthRisk: healthRisk as HealthcareDayForecast['healthRisk'],
       hospitalizationRisk: null,
       hospitalizationIncreasePct: null,
       mortalityRiskSignal: null,
       trend,
       heatwaveStatus: d.heatwaveStatus,
       peakHours: null,
-      clinicalNotes: `Heat-stress category "${healthRisk}" is derived from calculated WBGT ${dWbgt.toFixed(1)}°C and UTCI ${dUtci.toFixed(1)}°C for the forecast daily maximum. No hospitalization or mortality model is applied.`,
+      clinicalNotes:
+        dWbgt === null && dUtci === null
+          ? 'Peak wind/radiation inputs unavailable; WBGT and UTCI cannot be calculated for this day. No hospitalization or mortality model is applied.'
+          : `Heat-stress category "${healthRisk}" is derived from calculated WBGT ${wbgtLabel} and UTCI ${utciLabel} for the forecast daily maximum (model-derived, not direct observation). No hospitalization or mortality model is applied.`,
     };
   });
   const todayOutlook = fiveDayOutlook[0] ?? null;
@@ -753,10 +768,10 @@ export async function getHealthcareSummary(
         expectedDemand: null,
         expectedDailyAdmissions: null,
         vulnerablePopulation: null,
-        vulnerableExposureNotes: `Ward profile (population, vulnerability index, UHI offset) is an unverified project estimate. Risk uses calculated WBGT ${wWbgt.toFixed(1)}°C.`,
+        vulnerableExposureNotes: `Ward profile (population, vulnerability index, UHI offset) is an unverified project estimate. Risk uses calculated WBGT ${wWbgt !== null ? `${wWbgt.toFixed(1)}°C` : 'N/A'}.`,
         vulnerabilityBreakdown: { elderly65Plus: null, outdoorWorkers: null, chronicConditions: null },
         recommendedHealthAction: 'Follow standard heat-illness protocols for the displayed risk category.',
-        thermalStress: `${composite.level} (WBGT ${wWbgt.toFixed(1)}°C)`,
+        thermalStress: `${composite.level} (WBGT ${wWbgt !== null ? `${wWbgt.toFixed(1)}°C` : 'N/A'})`,
         sources: {
           seniors65Plus: 'NOT AVAILABLE',
           outdoorWorkers: 'NOT AVAILABLE',
@@ -778,10 +793,10 @@ export async function getHealthcareSummary(
   const avgOrNull = (vals: number[]) => (vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null);
   const avgUhi = avgOrNull(wards.map((w) => w.uhiOffsetDegC));
   const avgBuiltDensity = avgOrNull(wards.map((w) => w.builtDensityPct));
-  const thermalStressLevel: 'Critical' | 'High' | 'Moderate' | 'Low' = currentHealthRisk;
+  const thermalStressLevel = currentHealthRisk as 'Critical' | 'High' | 'Moderate' | 'Low';
 
   const primaryDemandDrivers = [
-    `Calculated WBGT ${wbgt.toFixed(1)}°C and UTCI ${utci.toFixed(1)}°C (ambient ${current.temp}°C, feels-like ${current.feelsLike}°C, humidity ${current.humidity}%).`,
+    `Calculated WBGT ${wbgt !== null ? `${wbgt.toFixed(1)}°C` : 'N/A'} and UTCI ${utci !== null ? `${utci.toFixed(1)}°C` : 'N/A'} (ambient ${current.temp}°C, feels-like ${current.feelsLike}°C, humidity ${current.humidity}%).`,
     ...(avgUhi !== null ? [`Curated ward profile applies an unverified urban heat island offset averaging +${avgUhi.toFixed(1)}°C.`] : []),
   ];
 

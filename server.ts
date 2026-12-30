@@ -85,6 +85,7 @@ import { ingestAndAuditAllSources } from './src/services/validation/provenanceLe
 import { generateMultiHorizonLadder } from './src/services/earlyWarning/multiHorizonLadder.js';
 import { checkServerEnv } from './src/server/envCheck.js';
 import { fuseMultiSourceRecords } from './src/services/fusion/multiSourceFusionEngine.js';
+import { fetchSachetAlerts, matchAlertsForLocation } from './src/services/data/sachet/sachetCapClient.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -181,6 +182,7 @@ const geoPlacesLimiter = createRateLimiter({ name: 'geo', windowMs: 60_000, max:
 const heatmapLimiter = createRateLimiter({ name: 'heatmap', windowMs: 60_000, max: 30 });
 const dataLayerLimiter = createRateLimiter({ name: 'data', windowMs: 60_000, max: 30 });
 const dataRefreshLimiter = createRateLimiter({ name: 'data-refresh', windowMs: 60_000, max: 6 });
+const sachetAlertsLimiter = createRateLimiter({ name: 'sachet', windowMs: 60_000, max: 20 });
 
 const dataEndpointRateLimit = (req: Request, res: Response, next: NextFunction) => {
   if (req.query.refresh === 'true') {
@@ -2417,6 +2419,67 @@ app.get('/api/alerts/history', async (_req: Request, res: Response) => {
   } catch (err) {
     console.error('Error in /api/alerts/history:', err);
     res.status(503).json({ status: 'NOT AVAILABLE', available: false, message: 'Alert history store unavailable' });
+  }
+});
+
+// 15c. GET /api/alerts/official-sachet — Official NDMA SACHET CAP v1.2 warnings (distinct from ThermaShield calculated alerts)
+app.get('/api/alerts/official-sachet', sachetAlertsLimiter, async (req: Request, res: Response) => {
+  try {
+    const stateSlugRaw = typeof req.query.state === 'string' ? req.query.state.trim().toLowerCase() : '';
+    const heatOnly = req.query.heatOnly !== 'false';
+    const latRaw = req.query.lat;
+    const lngRaw = req.query.lng ?? req.query.lon;
+
+    let filterCoords: { lat: number; lng: number } | null = null;
+    if (latRaw !== undefined || lngRaw !== undefined) {
+      const lat = Number(latRaw);
+      const lng = Number(lngRaw);
+      if (!isValidLatLng(lat, lng)) {
+        return res.status(400).json({
+          error: 'Invalid lat/lng query parameters. Provide finite latitude (-90..90) and longitude (-180..180).',
+        });
+      }
+      filterCoords = { lat, lng };
+    }
+
+    const result = await fetchSachetAlerts({
+      stateSlug: stateSlugRaw || undefined,
+      heatOnly,
+    });
+
+    const matchedAlerts = filterCoords
+      ? matchAlertsForLocation(result.alerts, filterCoords.lat, filterCoords.lng)
+      : result.alerts;
+
+    res.json({
+      source: 'NDMA SACHET CAP v1.2',
+      warningType: 'OFFICIAL_BULLETIN',
+      isOfficialWarning: true,
+      distinctFromCalculatedRisk: true,
+      status: result.status,
+      httpStatus: result.httpStatus,
+      feedUrl: result.feedUrl,
+      fromCache: result.fromCache,
+      retrievedAt: result.retrievedAt,
+      heatOnly,
+      filteredByLocation: filterCoords,
+      feedEntryCount: result.feedEntryCount,
+      alertCount: matchedAlerts.length,
+      alerts: matchedAlerts,
+      attribution: result.attribution,
+      errorMessage: result.errorMessage ?? null,
+    });
+  } catch (err: any) {
+    console.error('Error in /api/alerts/official-sachet:', err?.message || err);
+    res.status(503).json({
+      source: 'NDMA SACHET CAP v1.2',
+      warningType: 'OFFICIAL_BULLETIN',
+      isOfficialWarning: true,
+      distinctFromCalculatedRisk: true,
+      status: 'ERROR',
+      alerts: [],
+      errorMessage: 'Official SACHET alert feed lookup failed.',
+    });
   }
 });
 
