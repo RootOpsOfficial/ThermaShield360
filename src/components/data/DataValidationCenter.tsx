@@ -339,7 +339,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
                   <div className="mt-3 pt-2.5 border-t border-black/5 flex items-center justify-between text-[11px]">
                     {getPriorityBadge(p.priority)}
                     <span className="text-slate-400 text-[10px]">
-                      {new Date(p.lastChecked).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} IST
+                      {new Date(p.lastChecked).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} IST
                     </span>
                   </div>
                 </div>

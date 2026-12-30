@@ -26,7 +26,7 @@ function createField<T>(
   return {
     value: val,
     lastUpdated: isEntered
-      ? new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) + ' IST'
+      ? new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST'
       : 'Not entered',
     updatedBy: isEntered ? updatedBy : 'Awaiting entry',
     sourceType,
@@ -1045,7 +1045,7 @@ export function updateFacilityProfile(
   updates: Partial<FacilityProfileData>,
   updatedBy = 'Dr. A. Deshmukh (Medical Superintendent)'
 ): FacilityProfileData {
-  const timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) + ' IST';
+  const timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST';
 
   // Apply updates and ensure field audit metadata
   const nextProfile = { ...facilityProfile, ...updates };
@@ -1129,7 +1129,7 @@ export function updateFacilityProfile(
 }
 
 export function toggleDemoMode(enableDemo: boolean): FacilityProfileData {
-  const timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) + ' IST';
+  const timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST';
 
   if (enableDemo) {
     facilityProfile = {

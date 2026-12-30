@@ -1255,9 +1255,9 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
         tempMin: x.d.tempMin,
         riskLevel: x.dComposite.level,
         riskScore: x.dComposite.score,
-        thermalStress: categorizeThermalStress(x.d.wbgtMax as number, x.d.utciMax as number, x.d.tempMax),
-        wbgt: x.d.wbgtMax as number,
-        utci: x.d.utciMax as number,
+        thermalStress: categorizeThermalStress(x.d.wbgtMax ?? null, x.d.utciMax ?? null, x.d.tempMax),
+        wbgt: x.d.wbgtMax ?? null,
+        utci: x.d.utciMax ?? null,
         trend,
       };
     });

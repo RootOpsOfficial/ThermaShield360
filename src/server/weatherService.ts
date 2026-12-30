@@ -320,19 +320,23 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
 
   // ---- hourly: today's local calendar day, real inputs only ----
   const todayHours = p.hours.filter((x) => x.dateIso === p.todayIso);
-  const hourly: WeatherHourly[] = todayHours.map((x) => ({
-    time: hourLabel(x.hour),
-    hour: x.hour,
-    temp: round1(x.temp),
-    feelsLike: round1(x.apparent ?? calculateHeatIndex(x.temp, x.rh)),
-    humidity: Math.round(x.rh),
-    windSpeed: round1(x.windKmh),
-    solarRadiation: Math.round(x.ghi),
-    wbgt: x.wbgt,
-    utci: x.utci,
-    heatIndex: round1(calculateHeatIndex(x.temp, x.rh)),
-    riskLevel: categorizeThermalStress(x.wbgt, x.utci, x.temp),
-  }));
+  const hourly: WeatherHourly[] = todayHours.map((x) => {
+    const hi = calculateHeatIndex(x.temp, x.rh);
+    const feels = x.apparent ?? hi;
+    return {
+      time: hourLabel(x.hour),
+      hour: x.hour,
+      temp: round1(x.temp),
+      feelsLike: feels !== null ? round1(feels) : null,
+      humidity: Math.round(x.rh),
+      windSpeed: round1(x.windKmh),
+      solarRadiation: Math.round(x.ghi),
+      wbgt: x.wbgt,
+      utci: x.utci,
+      heatIndex: hi !== null ? round1(hi) : null,
+      riskLevel: categorizeThermalStress(x.wbgt, x.utci, x.temp),
+    };
+  });
 
   // ---- daily: derived from the real hourly series; no fixed humidity / irradiance / peak window ----
   const region = regionFromElevation(p.elevation, { lat, lng });

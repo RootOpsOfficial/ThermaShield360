@@ -1,4 +1,4 @@
-export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Extreme';
+export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Extreme' | 'UNKNOWN';
 export type DataSourceLabel = 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED' | 'STALE';
 export type FacilityStatus = 'Available' | 'Limited' | 'Unavailable';
 
@@ -53,13 +53,13 @@ export interface WeatherHourly {
   time: string;
   hour: number;
   temp: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   windSpeed: number;
   solarRadiation: number;
-  wbgt: number;
+  wbgt: number | null;
   utci: number | null;
-  heatIndex: number;
+  heatIndex: number | null;
   riskLevel: RiskLevel;
 }
 

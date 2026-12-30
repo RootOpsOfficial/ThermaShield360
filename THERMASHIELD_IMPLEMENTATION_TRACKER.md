@@ -1,9 +1,46 @@
 # ThermaShield 360 — Implementation & Remediation Tracker
 
-> **Branch:** `feat/thermashield-remediation` (base `0c85196`)  
-> **Last Updated:** 2026-12-30  
-> **Total Tracked Audit Findings:** 77 (`VER-1..8`, `FE-1..14`, `BE-1..9`, `DB-1..10`, `IMD-1..6`, `MET-1..9`, `SCI-1..10`, `GIS-1..11`)  
-> **Toolchain Constraint:** `node`, `npm`, `npx`, `tsc`, `vite`, `docker`, and `supabase` CLI are **missing** in this sandbox (`Python 3.14.11` and `psql 18.7` only). Code edits marked `Implemented` have **NOT** been compiled, built, or executed under Node/TypeScript yet.
+> **Branch:** `feat/thermashield-remediation` (base `0c85196` on `main`, untouched)
+> **Last Updated:** 2026-12-31 (post-Wave 1, Wave 2 & Verifier Wave 3 fixes)
+> **Total Tracked Audit Findings:** 77 original (`VER-1..8`, `FE-1..14`, `BE-1..9`, `DB-1..10`, `IMD-1..6`, `MET-1..9`, `SCI-1..10`, `GIS-1..11`) + 7 post-implementation verifier findings (`VER-W-1..7`)
+> **Toolchain Constraint:** `node`, `npm`, `npx`, `tsc`, `vite`, `docker`, and `supabase` CLI are **missing** in this sandbox (`Python 3.14.11` and `psql 18.7` only). Code edits marked `Implemented` have passed Python/static verification (secrets, cross-file relative imports, named exports, delimiter balance, SQL safety, numerical/TZ/XML/geo vectors) and have **NOT** been compiled, built, or executed under Node/TypeScript yet.
+> **Honesty Rule:** **0** items are marked `Verified` where Node 22 build/tests, live Supabase state, or user credential rotation are still required.
+
+## Status Summary (Post-Wave 3)
+
+| Group | Implemented (Pending Node 22 / Live Verify) | Blocked (User Action / Infra / Live DB / npm) | Deferred (Post-Launch) |
+|---|---|---|---|
+| **Wave 1 (`34f98a6`, `52c0357`, `e2f3352`, `502a1cd`)** | `FE-1..6`, `BE-2..6`, `BE-8`, `DB-1`, `DB-3`, `DB-7..9` (app side), `IMD-1..5`, `MET-1..8`, `SCI-1..9`, `GIS-1..9`, `VER-2..4`, `VER-6` | `VER-1`/`BE-1` (key rotation + optional `git filter-repo`), `VER-8` (Node 22 CI & live state) | — |
+| **Wave 2 (`a73c34a`, `bca19df`, `951d026`, `d7bcc12`)** | `FE-7..9`, `FE-11..12`, `DB-4`, `DB-6`, `SCI-10`, `BE-7` (partial: Node 22/tsconfig/env/render), `BE-9` (tests written, unexecuted), `NDMA SACHET` client + `/api/alerts/official-sachet`, `geoUtils.ts`, dead-file removal (`RegionalHeatMap.tsx`, `FutureRiskPage.tsx`), stale docs updated | `DB-2`/`DB-5`/`DB-8` SQL (`supabase/migrations/20261230000001_phase4_additive_hardening.sql` awaits live introspection + backup + approval), `IMD-6` (`api.imd.gov.in` credentials + static IPv4), `VER-5` / `VER-W-4` (`@google/genai` removal + dep relocation require `npm` to regenerate `package-lock.json`) | `FE-14`/`GIS-10` (9→2 map consolidation, `server.ts` split, ward catalog unification), `DB-10` (retention/optional cols), `MET-9` (dead `googleAirQualityClient.ts`) |
+| **Wave 3 Verifier Fixes** | `VER-W-1` (`ProtectionPage.tsx` fake beds/LIVE removed), `VER-W-2` (`RiskLevel`, `MunicipalRiskLevel`, `WeatherHourly`, `WeatherDailyForecast`, `ThermalCurrent`, `HealthcareDayForecast` + `weatherService.ts` / `server.ts` / `municipalData.ts` null/`UNKNOWN` safety), `VER-W-3` (`vite.config.ts` self-proxy loop fixed), `VER-W-5` (4 IST `timeZone: 'Asia/Kolkata'` calls fixed), `VER-W-6` (`GoogleThermalGisMap.tsx` `'Active Neighborhood'` removed), `VER-W-7` (`HealthcareContext.tsx` catch surfaces `apiError`) | `VER-W-4` (`package.json` dep cleanup synced with `package-lock.json` on Node 22) | — |
+
+## Phase Reports Index
+- [PHASE_0_READINESS_REPORT.md](./PHASE_0_READINESS_REPORT.md)
+- [PHASE_1_IMPLEMENTATION_REPORT.md](./PHASE_1_IMPLEMENTATION_REPORT.md)
+- [PHASE_2_REAL_DATA_INTEGRITY_REPORT.md](./PHASE_2_REAL_DATA_INTEGRITY_REPORT.md)
+- [PHASE_3_SCIENTIFIC_VALIDATION_REPORT.md](./PHASE_3_SCIENTIFIC_VALIDATION_REPORT.md)
+- [PHASE_4_DATABASE_AND_SACHET_REPORT.md](./PHASE_4_DATABASE_AND_SACHET_REPORT.md)
+- [PHASE_5_QUALITY_AND_PERFORMANCE_REPORT.md](./PHASE_5_QUALITY_AND_PERFORMANCE_REPORT.md)
+- [PHASE_6_IMD_INTEGRATION_REPORT.md](./PHASE_6_IMD_INTEGRATION_REPORT.md)
+
+## Required Next Actions Before Merging to `main`
+1. **Rotate credentials** (CARTO key formerly in `HEAD`; Google `AIza*` key from history `f00d264`).
+2. **Provision Node `22.x` / CI** and run:
+   ```bash
+   npm ci
+   npm run lint
+   npx tsc -p tsconfig.server.json --noEmit
+   npm run build
+   npm run test:unit
+   docker build -t thermashield360-verify .
+   ```
+3. **Sync `package-lock.json` (`VER-W-4`):** remove unused `@google/genai`, move build/frontend-only packages to `devDependencies`, verify `npm ci && npm run build && docker build`.
+4. **Live Supabase inspection & approval:** run read-only introspection queries from `PHASE_0_READINESS_REPORT.md`, take `pg_dump` / confirm PITR, test `supabase/migrations/20261230000001_phase4_additive_hardening.sql` on staging before prod.
+5. **Production deployment settings (approval required):** confirm Render region (`oregon` vs Singapore), `plan: free` vs static outbound IPv4 for IMD v1, exact `ALLOWED_ORIGINS`, Cloudflare Pages `VITE_API_BASE_URL` / `VITE_SUPABASE_ANON_KEY`, and Open-Meteo license tier.
+
+---
+
+## Original Audit Baseline Table (Retained for Traceability)
 
 Status Legend: `Pending` · `In Progress` · `Blocked` · `Implemented` · `Verified`
 

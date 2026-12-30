@@ -274,7 +274,7 @@ const GoogleThermalGisMapInner: React.FC<GoogleThermalGisMapProps & { apiKey: st
               setSelectedPlace({
                 name: 'Your Real Location',
                 category: 'USER_LOCATION',
-                address: location.ward?.name || 'Active Neighborhood',
+                address: location.ward?.name || `${mapCenter.lat.toFixed(4)}, ${mapCenter.lng.toFixed(4)}`,
                 typeBadge: 'You Are Here',
                 lat: mapCenter.lat,
                 lng: mapCenter.lng,

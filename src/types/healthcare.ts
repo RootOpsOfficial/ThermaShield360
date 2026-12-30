@@ -69,9 +69,9 @@ export interface HealthcareDayForecast {
   date: string;
   tempMax: number;
   tempMin: number;
-  wbgt: number;
-  utci: number;
-  healthRisk: 'Low' | 'Moderate' | 'High' | 'Critical';
+  wbgt: number | null;
+  utci: number | null;
+  healthRisk: 'Low' | 'Moderate' | 'High' | 'Critical' | 'Unknown';
   /** No validated hospitalization model exists: always null until one is sourced. */
   hospitalizationRisk: 'Normal' | 'Elevated' | 'High' | 'Severe' | null;
   hospitalizationIncreasePct: number | null;

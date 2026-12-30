@@ -239,6 +239,7 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     } catch (err) {
       console.error('Failed to update facility profile:', err);
+      setApiError(err instanceof Error ? err.message : 'Network error updating facility profile.');
     }
   }, [getAuthHeaders, fetchHealthcareData]);
 
@@ -260,6 +261,7 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     } catch (err) {
       console.error('Failed to toggle demo mode:', err);
+      setApiError(err instanceof Error ? err.message : 'Network error toggling demo mode.');
     }
   }, [getAuthHeaders, fetchHealthcareData]);
 
@@ -279,6 +281,7 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     } catch (err) {
       console.error('Failed to update checklist item:', err);
+      setApiError(err instanceof Error ? err.message : 'Network error updating checklist item.');
     }
   }, [getAuthHeaders, fetchHealthcareData]);
 

@@ -18,9 +18,14 @@ export default defineConfig(() => {
       host: '0.0.0.0',
       port: 3000,
       allowedHosts: true as const,
-      proxy: {
-        '/api': 'http://localhost:3000',
-      },
+      // Only proxy when running standalone Vite on a different port from Express (avoid localhost:3000 self-proxy loop).
+      ...(process.env.VITE_DEV_API_PROXY
+        ? {
+            proxy: {
+              '/api': process.env.VITE_DEV_API_PROXY,
+            },
+          }
+        : {}),
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify — file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

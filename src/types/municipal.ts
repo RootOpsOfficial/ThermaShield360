@@ -6,7 +6,7 @@ export type MunicipalNavPage =
   | 'municipal-alerts'
   | 'settings';
 
-export type MunicipalRiskLevel = 'Normal' | 'Developing' | 'High' | 'Critical';
+export type MunicipalRiskLevel = 'Normal' | 'Developing' | 'High' | 'Critical' | 'Unknown';
 
 export interface MunicipalWardData {
   id: string;

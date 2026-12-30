@@ -1,4 +1,4 @@
-export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Extreme';
+export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Extreme' | 'UNKNOWN';
 export type DataSourceLabel = 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED' | 'STALE';
 export type FacilityStatus = 'Available' | 'Limited' | 'Unavailable';
 
@@ -61,13 +61,13 @@ export interface WeatherHourly {
   time: string; // ISO or "12:00 PM"
   hour: number;
   temp: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   windSpeed: number;
   solarRadiation: number;
-  wbgt: number;
-  utci: number;
-  heatIndex: number;
+  wbgt: number | null;
+  utci: number | null;
+  heatIndex: number | null;
   riskLevel: RiskLevel;
 }
 
@@ -84,8 +84,8 @@ export interface WeatherDailyForecast {
   peakPeriod: string;
   summary: string;
   /** Derived from the hourly series at the thermally worst hour of the day (additive) */
-  wbgtMax?: number;
-  utciMax?: number;
+  wbgtMax?: number | null;
+  utciMax?: number | null;
   peakHour?: number;
   humidityAtPeak?: number;
   windAtPeakMs?: number;
@@ -96,8 +96,8 @@ export interface WeatherDailyForecast {
 
 export interface ThermalCurrent {
   overallLevel: RiskLevel;
-  wbgt: number; // Wet Bulb Globe Temperature
-  utci: number; // Universal Thermal Climate Index
+  wbgt: number | null; // Wet Bulb Globe Temperature
+  utci: number | null; // Universal Thermal Climate Index
   heatIndex: number;
   ambientTemp: number;
   humidity: number;
