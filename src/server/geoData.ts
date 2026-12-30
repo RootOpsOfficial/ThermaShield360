@@ -1990,7 +1990,7 @@ export const REGIONAL_LANDMARKS = [
   { name: 'Chhatrapati Shivaji Maharaj Terminus (CSMT)', lat: 18.9400, lng: 72.8353, city: 'Mumbai', zone: 'South' },
   { name: 'Gateway of India, Colaba', lat: 18.9220, lng: 72.8347, city: 'Mumbai', zone: 'South Coastal' },
   { name: 'Nariman Point Financial District', lat: 18.9256, lng: 72.8242, city: 'Mumbai', zone: 'South' },
-  { name: 'Bandra Kurla Complex (BKC)', lat: 18.0664, lng: 72.8682, city: 'Mumbai', zone: 'Central Financial' },
+  { name: 'Bandra Kurla Complex (BKC)', lat: 19.0664, lng: 72.8682, city: 'Mumbai', zone: 'Central Financial' },
   { name: 'Dadar Station Interchange', lat: 19.0178, lng: 72.8478, city: 'Mumbai', zone: 'Central' },
   { name: 'Andheri Metro Interchange', lat: 19.1197, lng: 72.8468, city: 'Mumbai', zone: 'Western Suburbs' },
 

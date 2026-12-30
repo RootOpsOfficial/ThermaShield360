@@ -1,5 +1,5 @@
 import { HealthcareFacility } from './types.js';
-import { calculateDistanceKm, HEALTHCARE_FACILITIES } from './geoData.js';
+import { calculateDistanceKm } from './geoData.js';
 
 interface GooglePlacesNearbyResponse {
   places?: Array<{
@@ -99,13 +99,25 @@ export async function searchHealthcareWithGooglePlaces(
     }
 
     const facilities: HealthcareFacility[] = places
+      .filter(
+        (p) =>
+          typeof p.location?.latitude === 'number' &&
+          Number.isFinite(p.location.latitude) &&
+          typeof p.location?.longitude === 'number' &&
+          Number.isFinite(p.location.longitude)
+      )
       .map((p) => {
-        const pLat = p.location?.latitude || lat;
-        const pLng = p.location?.longitude || lng;
+        const pLat = p.location!.latitude;
+        const pLng = p.location!.longitude;
         const distanceKm = Math.round(calculateDistanceKm(lat, lng, pLat, pLng) * 10) / 10;
         const name = p.displayName?.text || 'Healthcare Facility';
-        const address = p.formattedAddress || 'Pune, Maharashtra';
-        const isOpen = p.currentOpeningHours?.openNow ?? p.regularOpeningHours?.openNow ?? true;
+        const address = p.formattedAddress || 'Address not provided';
+        const openNow = p.currentOpeningHours?.openNow ?? p.regularOpeningHours?.openNow;
+        const weekdayDescs = p.regularOpeningHours?.weekdayDescriptions;
+        const isConfirmed24x7 =
+          Array.isArray(weekdayDescs) && weekdayDescs.length === 7
+            ? weekdayDescs.every((d) => /open 24 hours/i.test(d))
+            : undefined;
         const isEmergency =
           (p.types && p.types.includes('hospital')) ||
           /emergency|trauma|critical|general hospital/i.test(name);
@@ -117,17 +129,21 @@ export async function searchHealthcareWithGooglePlaces(
           lat: pLat,
           lng: pLng,
           distanceKm,
-          travelTimeMins: Math.max(3, Math.round(distanceKm * 3.2)),
+          travelTimeMins: Math.max(1, Math.round(distanceKm * 3.2)),
           travelMode: 'Driving' as const,
           address,
           wardId: 'gplaces-ward',
-          phone: p.internationalPhoneNumber || '+91 20 2612 8000',
+          phone: p.internationalPhoneNumber || p.nationalPhoneNumber || undefined,
           website: p.googleMapsUri,
-          isOpen24x7: isOpen,
-          status: (p.businessStatus === 'CLOSED_PERMANENTLY' ? 'Unavailable' : 'Available') as any,
+          isOpen24x7: isConfirmed24x7,
+          status: (p.businessStatus === 'CLOSED_PERMANENTLY'
+            ? 'Unavailable'
+            : openNow === false
+            ? 'Limited'
+            : 'Available') as any,
           emergencyIndicator: isEmergency,
           emergencyAvailability: isEmergency
-            ? 'Hospital / Emergency Facility listed on Google Places'
+            ? 'Hospital / Emergency Facility listed on Google Places (availability not live-verified)'
             : 'Outpatient Clinic listed on Google Places',
           // DO NOT FABRICATE BEDS OR STAFF
           heatStrokeBedsAvailable: undefined,
@@ -135,7 +151,7 @@ export async function searchHealthcareWithGooglePlaces(
           directionsUrl: p.googleMapsUri || '',
           dataSource: 'LIVE API',
           source: 'LIVE API',
-          sourceDetail: 'Google Places API',
+          sourceDetail: 'Google Places API (travel time estimated from straight-line distance)',
           lastUpdated: new Date().toISOString().split('T')[0],
           osmId: p.id,
         };

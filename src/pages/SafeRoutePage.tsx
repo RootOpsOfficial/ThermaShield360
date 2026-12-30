@@ -606,7 +606,7 @@ export const SafeRoutePage: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Calculates cooler transit corridors with continuous tree canopies, chilled water stations, and AC cooling hubs.
+                Compares walking routes from Google Routes API by duration and nearby mapped water, cooling, shade, and healthcare places. Tree canopy and route-specific heat exposure are not available.
               </p>
             </div>
           </div>

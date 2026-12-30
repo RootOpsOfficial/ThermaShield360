@@ -63,9 +63,7 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
     mapCenterTarget,
   } = useDisaster();
 
-  const apiKey =
-    import.meta.env.VITE_GOOGLE_MAPS_API_KEY ||
-    (typeof process !== 'undefined' ? process.env?.VITE_GOOGLE_MAPS_API_KEY : '');
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 
   const [activeFilter, setActiveFilter] = useState<'all' | 'critical-high' | 'health-impact' | 'shortfall'>('all');
   const [hoveredArea, setHoveredArea] = useState<DisasterAffectedArea | null>(null);
@@ -327,7 +325,7 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
                   key={area.id}
                   position={{ lat: area.geoCenter.lat, lng: area.geoCenter.lng }}
                   onClick={() => handleMarkerClick(area)}
-                  title={`${area.name} (${area.temperatureC}°C)`}
+                  title={`${area.name} (${fmtNum(area.temperatureC, '°C')})`}
                 >
                   <div
                     className={`cursor-pointer transition-transform duration-150 ${
@@ -348,7 +346,7 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
                         isSelected ? 'bg-red-950 border-red-400 ring-2 ring-red-500' : 'bg-slate-900/90 border-white/20'
                       }`}>
                         <span>{area.name.split('-')[0].trim()}</span>
-                        <span className="text-orange-300 font-bold">{area.temperatureC}°C</span>
+                        <span className="text-orange-300 font-bold">{fmtNum(area.temperatureC, '°C')}</span>
                       </div>
 
                       {/* Customized Google Pin */}
@@ -433,11 +431,11 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
         {/* 5. LEGEND (Phase 7 - Bottom Right) */}
         <div className="hidden sm:flex absolute bottom-3 right-3 bg-white/95 backdrop-blur-md px-3 py-2 rounded-2xl border border-black/5 shadow-xs flex-col gap-1 text-[10px] font-bold text-slate-700 z-10">
           <span className="text-[9px] uppercase tracking-wider text-slate-400 font-extrabold mb-0.5">
-            SEVERITY SCALE (IMD / CIMS)
+            HEAT-STRESS DISPLAY (MODEL — NOT OFFICIAL IMD)
           </span>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-red-600"></span>
-            <span>Critical (&ge; 43°C / Extreme Wet Bulb)</span>
+            <span>Critical (Extreme WBGT / UTCI band)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
@@ -445,15 +443,19 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-            <span>High (41°C – 42.9°C)</span>
+            <span>High (High WBGT / UTCI band)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
-            <span>Developing (38°C – 40.9°C)</span>
+            <span>Developing (Moderate band)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
-            <span>Normal (&lt; 38°C)</span>
+            <span>Normal (Low band)</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+            <span>No live data</span>
           </div>
         </div>
       </div>

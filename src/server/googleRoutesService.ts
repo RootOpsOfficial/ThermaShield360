@@ -12,6 +12,7 @@
 import { SafeRouteOption, RouteResourcePoint, RiskLevel } from './types.js';
 import { DataUnavailableError } from './dataStatus.js';
 import { RealProtectionPoint, fetchNearbyProtectionPlaces } from './googlePlacesService.js';
+import { calculateDistanceKm } from './geoData.js';
 
 function getApiKey(): string {
   return (
@@ -59,18 +60,36 @@ export function decodeGooglePolyline(encoded: string): [number, number][] {
   return points;
 }
 
-function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
+/**
+ * Distance in km from point P to line segment AB using local equirectangular projection.
+ */
+function pointToSegmentDistanceKm(
+  pLat: number,
+  pLng: number,
+  aLat: number,
+  aLng: number,
+  bLat: number,
+  bLng: number
+): number {
+  const cosLat = Math.cos(((aLat + bLat + pLat) / 3) * (Math.PI / 180));
+  const kmPerDegLat = 111.32;
+  const kmPerDegLng = 111.32 * cosLat;
+
+  const ax = 0;
+  const ay = 0;
+  const bx = (bLng - aLng) * kmPerDegLng;
+  const by = (bLat - aLat) * kmPerDegLat;
+  const px = (pLng - aLng) * kmPerDegLng;
+  const py = (pLat - aLat) * kmPerDegLat;
+
+  const abLenSq = bx * bx + by * by;
+  if (abLenSq <= 1e-12) {
+    return Math.hypot(px - ax, py - ay);
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * bx + (py - ay) * by) / abLenSq));
+  const projX = ax + t * bx;
+  const projY = ay + t * by;
+  return Math.hypot(px - projX, py - projY);
 }
 
 const PROTECTION_RADIUS_KM = 0.3;
@@ -169,9 +188,17 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
     const c = { water: 0, cooling: 0, shade: 0, healthcare: 0 };
     let nearest: number | null = null;
     for (const place of places || []) {
+      if (place.category === 'UNVERIFIED_GENERAL_PLACE') continue;
       let minKm = Infinity;
-      for (let i = 0; i < points.length; i++) {
-        const d = calculateDistanceKm(points[i][0], points[i][1], place.lat, place.lng);
+      for (let i = 0; i < points.length - 1; i++) {
+        const d = pointToSegmentDistanceKm(
+          place.lat,
+          place.lng,
+          points[i][0],
+          points[i][1],
+          points[i + 1][0],
+          points[i + 1][1]
+        );
         if (d < minKm) minKm = d;
       }
       if (minKm <= PROTECTION_RADIUS_KM) {
@@ -188,10 +215,17 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
 
   const enriched = parsed.map((p, i) => ({ ...p, idx: i, counts: places ? countAlong(p.points) : null }));
   const fastestIdx = enriched.reduce((b, r) => (r.durationSec < enriched[b].durationSec ? r.idx : b), 0);
+  const fastest = enriched[fastestIdx];
   const others = enriched.filter((r) => r.idx !== fastestIdx);
-  const mostProtected = places && others.length
+  const candidateProtected = places && others.length
     ? others.reduce((b, r) => ((r.counts?.total ?? 0) > (b.counts?.total ?? 0) ? r : b), others[0])
     : null;
+  const mostProtected =
+    candidateProtected &&
+    (candidateProtected.counts?.total ?? 0) > 0 &&
+    (candidateProtected.counts?.total ?? 0) > (fastest.counts?.total ?? 0)
+      ? candidateProtected
+      : null;
 
   const toOption = (r: (typeof enriched)[number], routeType: 'fastest' | 'balanced' | 'safe', name: string, tag: string): SafeRouteOption => {
     const steps: any[] = r.raw.legs?.[0]?.steps || [];
@@ -253,7 +287,10 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
     routes.push(toOption(others[0], 'balanced', 'ALTERNATIVE ROUTE', 'ALTERNATIVE'));
   }
 
-  const nearbyResources: RouteResourcePoint[] = (places || []).slice(0, 8).map((p) => ({
+  const nearbyResources: RouteResourcePoint[] = (places || [])
+    .filter((p) => p.category !== 'UNVERIFIED_GENERAL_PLACE')
+    .slice(0, 8)
+    .map((p) => ({
     id: p.id,
     name: p.name,
     type:

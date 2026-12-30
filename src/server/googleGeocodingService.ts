@@ -2,6 +2,7 @@
  * Google Maps Geocoding Service for ThermaShield 360
  * Hyperlocal location resolution for any coordinate or address in India and worldwide.
  */
+import { DataUnavailableError } from './dataStatus.js';
 
 interface GeocodeResult {
   formattedAddress: string;
@@ -23,6 +24,23 @@ interface GeocodeResult {
 
 const cache = new Map<string, { timestamp: number; data: GeocodeResult }>();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const MAX_CACHE_ENTRIES = 500;
+
+function setCachedGeocode(key: string, data: GeocodeResult): void {
+  const now = Date.now();
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    for (const [k, v] of cache) {
+      if (now - v.timestamp >= CACHE_TTL_MS) {
+        cache.delete(k);
+      }
+    }
+    if (cache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, { timestamp: now, data });
+}
 
 function getApiKey(): string {
   return (
@@ -71,6 +89,10 @@ function parseAddressComponents(components: any[]): {
  * Reverse geocodes latitude/longitude coordinates to human-readable address and administrative context
  */
 export async function reverseGeocodeGoogle(lat: number, lng: number): Promise<GeocodeResult> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    throw new DataUnavailableError('Google Geocoding API', 'INVALID_COORDINATES', 'Invalid latitude/longitude coordinates');
+  }
+
   const cacheKey = `rev_${lat.toFixed(4)}_${lng.toFixed(4)}`;
   const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
@@ -78,7 +100,15 @@ export async function reverseGeocodeGoogle(lat: number, lng: number): Promise<Ge
   }
 
   const key = getApiKey();
-  const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${key}`;
+  if (!key || !key.trim()) {
+    throw new DataUnavailableError(
+      'Google Geocoding API',
+      'NOT_AVAILABLE',
+      'GOOGLE_MAPS_API_KEY is not configured on the server'
+    );
+  }
+
+  const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${encodeURIComponent(key)}`;
 
   try {
     const controller = new AbortController();
@@ -88,7 +118,11 @@ export async function reverseGeocodeGoogle(lat: number, lng: number): Promise<Ge
     clearTimeout(timeoutId);
 
     if (!res.ok) {
-      throw new Error(`Google Geocoding API returned HTTP ${res.status}`);
+      throw new DataUnavailableError(
+        'Google Geocoding API',
+        res.status === 429 ? 'RATE_LIMITED' : 'FAILED',
+        `Google Geocoding API returned HTTP ${res.status}`
+      );
     }
 
     const json = await res.json();
@@ -98,17 +132,17 @@ export async function reverseGeocodeGoogle(lat: number, lng: number): Promise<Ge
 
       const neighborhoodOrSub = parsed.neighborhood || parsed.sublocality || parsed.locality;
       const displayName = neighborhoodOrSub
-        ? `${neighborhoodOrSub}, ${parsed.locality || parsed.administrativeArea}`
+        ? `${neighborhoodOrSub}${parsed.locality || parsed.administrativeArea ? `, ${parsed.locality || parsed.administrativeArea}` : ''}`
         : top.formatted_address.split(',').slice(0, 2).join(', ');
 
       const result: GeocodeResult = {
         formattedAddress: top.formatted_address,
-        locality: parsed.locality || 'Pune',
-        sublocality: parsed.sublocality || parsed.neighborhood || 'Urban Zone',
-        neighborhood: parsed.neighborhood || parsed.sublocality || 'Active Area',
-        administrativeArea: parsed.administrativeArea || 'Maharashtra',
-        postalCode: parsed.postalCode || '',
-        country: parsed.country || 'India',
+        locality: parsed.locality,
+        sublocality: parsed.sublocality || parsed.neighborhood,
+        neighborhood: parsed.neighborhood || parsed.sublocality,
+        administrativeArea: parsed.administrativeArea,
+        postalCode: parsed.postalCode,
+        country: parsed.country,
         lat: top.geometry?.location?.lat ?? lat,
         lng: top.geometry?.location?.lng ?? lng,
         placeId: top.place_id || `place_${lat}_${lng}`,
@@ -121,29 +155,24 @@ export async function reverseGeocodeGoogle(lat: number, lng: number): Promise<Ge
           : undefined,
       };
 
-      cache.set(cacheKey, { timestamp: Date.now(), data: result });
+      setCachedGeocode(cacheKey, result);
       return result;
     }
-  } catch (err) {
+
+    throw new DataUnavailableError(
+      'Google Geocoding API',
+      json.status === 'OVER_QUERY_LIMIT' ? 'RATE_LIMITED' : 'NOT_AVAILABLE',
+      `Google Geocoding API status: ${json.status || 'EMPTY'}`
+    );
+  } catch (err: any) {
+    if (err instanceof DataUnavailableError) throw err;
     console.warn('[Geocoding] Reverse geocode lookup failed:', err);
+    throw new DataUnavailableError(
+      'Google Geocoding API',
+      err?.name === 'AbortError' ? 'TIMEOUT' : 'FAILED',
+      'Reverse geocoding request failed'
+    );
   }
-
-  // Graceful fallback if network drops
-  const fallbackResult: GeocodeResult = {
-    formattedAddress: `Coordinates: ${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E`,
-    locality: lat > 18.3 && lat < 18.7 && lng > 73.7 && lng < 74.0 ? 'Pune' : 'Urban Center',
-    sublocality: 'Local Micro-District',
-    neighborhood: 'Active Neighborhood',
-    administrativeArea: 'India',
-    postalCode: '',
-    country: 'India',
-    lat,
-    lng,
-    placeId: `fallback_${lat}_${lng}`,
-    displayName: `${lat.toFixed(3)}°N, ${lng.toFixed(3)}°E`,
-  };
-
-  return fallbackResult;
 }
 
 /**
@@ -153,9 +182,17 @@ export async function searchAddressGoogle(query: string): Promise<GeocodeResult[
   if (!query || !query.trim()) return [];
 
   const key = getApiKey();
+  if (!key || !key.trim()) {
+    throw new DataUnavailableError(
+      'Google Geocoding API',
+      'NOT_AVAILABLE',
+      'GOOGLE_MAPS_API_KEY is not configured on the server'
+    );
+  }
+
   const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(
     query
-  )}&key=${key}`;
+  )}&key=${encodeURIComponent(key)}`;
 
   try {
     const controller = new AbortController();
@@ -165,16 +202,21 @@ export async function searchAddressGoogle(query: string): Promise<GeocodeResult[
     clearTimeout(timeoutId);
 
     if (!res.ok) {
-      throw new Error(`Google Geocoding API returned HTTP ${res.status}`);
+      throw new DataUnavailableError(
+        'Google Geocoding API',
+        res.status === 429 ? 'RATE_LIMITED' : 'FAILED',
+        `Google Geocoding API returned HTTP ${res.status}`
+      );
     }
 
     const json = await res.json();
+    if (json.status === 'ZERO_RESULTS') return [];
     if (json.status === 'OK' && Array.isArray(json.results)) {
       return json.results.slice(0, 5).map((item: any) => {
         const parsed = parseAddressComponents(item.address_components);
         const neighborhoodOrSub = parsed.neighborhood || parsed.sublocality || parsed.locality;
         const displayName = neighborhoodOrSub
-          ? `${neighborhoodOrSub}, ${parsed.locality || parsed.administrativeArea}`
+          ? `${neighborhoodOrSub}${parsed.locality || parsed.administrativeArea ? `, ${parsed.locality || parsed.administrativeArea}` : ''}`
           : item.formatted_address.split(',').slice(0, 2).join(', ');
 
         return {
@@ -198,9 +240,19 @@ export async function searchAddressGoogle(query: string): Promise<GeocodeResult[
         };
       });
     }
-  } catch (err) {
-    console.warn('[Geocoding] Search address failed:', err);
-  }
 
-  return [];
+    throw new DataUnavailableError(
+      'Google Geocoding API',
+      json.status === 'OVER_QUERY_LIMIT' ? 'RATE_LIMITED' : 'FAILED',
+      `Google Geocoding API status: ${json.status || 'UNKNOWN'}`
+    );
+  } catch (err: any) {
+    if (err instanceof DataUnavailableError) throw err;
+    console.warn('[Geocoding] Search address failed:', err);
+    throw new DataUnavailableError(
+      'Google Geocoding API',
+      err?.name === 'AbortError' ? 'TIMEOUT' : 'FAILED',
+      'Forward geocoding request failed'
+    );
+  }
 }

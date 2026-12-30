@@ -263,7 +263,7 @@ export const InteractiveGisMap: React.FC<InteractiveGisMapProps> = ({
                 strokeLinecap="round"
               />
               <text x="360" y="325" fill="#3B82F6" fontSize="11" fontWeight="600" opacity="0.7">
-                Mutha River Greenway (-3.5°C)
+                Mutha River Greenway
               </text>
             </g>
           )}
@@ -287,7 +287,7 @@ export const InteractiveGisMap: React.FC<InteractiveGisMapProps> = ({
                 strokeLinecap="round"
               />
               <text x="100" y="240" fill="#3B82F6" fontSize="11" fontWeight="600" opacity="0.7">
-                Arabian Sea Marine Inflow (-4.0°C)
+                Arabian Sea Coastal Margin
               </text>
             </g>
           )}
@@ -303,7 +303,7 @@ export const InteractiveGisMap: React.FC<InteractiveGisMapProps> = ({
                 strokeLinecap="round"
               />
               <text x="490" y="280" fill="#3B82F6" fontSize="11" fontWeight="600" opacity="0.7">
-                Yamuna River Ecological Belt (-3.2°C)
+                Yamuna River Ecological Belt
               </text>
             </g>
           )}
@@ -575,13 +575,16 @@ export const InteractiveGisMap: React.FC<InteractiveGisMapProps> = ({
                     isOpen24x7: selectedPoint.operatingHours?.includes('24') ?? false,
                     status: selectedPoint.status || 'Available',
                     emergencyIndicator: selectedPoint.type === 'healthcare' || !!selectedPoint.isEmergencyReady,
-                    emergencyAvailability: selectedPoint.type === 'healthcare' ? 'Emergency Treatment Available' : 'Available',
-                    heatStrokeBedsAvailable: 4,
-                    totalHeatBeds: 8,
+                    emergencyAvailability:
+                      selectedPoint.type === 'healthcare'
+                        ? 'Healthcare facility (availability not live-verified)'
+                        : 'Protection point (hours/availability not live-verified)',
+                    heatStrokeBedsAvailable: undefined,
+                    totalHeatBeds: undefined,
                     directionsUrl: '',
-                    dataSource: 'LIVE/EXTERNAL DATA',
-                    source: 'LIVE/EXTERNAL DATA',
-                    lastUpdated: 'Current',
+                    dataSource: 'CURATED',
+                    source: 'CURATED/ESTIMATED',
+                    lastUpdated: undefined,
                   });
                 }}
                 className="flex-1 py-1 text-center bg-[#0071E3] text-white rounded-lg font-medium text-xs hover:bg-[#005bb5] transition-colors cursor-pointer"

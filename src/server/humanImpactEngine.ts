@@ -37,6 +37,8 @@ export interface PersonalHeatImpactInput {
   nearbyShadeCount?: number;
   /** Real peak-heat hour for the location (from the hourly WBGT series); null/undefined = not available */
   peakRiskPeriod?: string | null;
+  /** Real status of the underlying weather/model inputs */
+  dataStatus?: 'LIVE' | 'MODELLED' | 'STALE' | 'UNAVAILABLE' | 'DEMO';
   // Destination comparison
   destinationContext?: {
     name: string;
@@ -90,7 +92,7 @@ export interface PersonalHeatImpact {
     factors: string[];
     recommendations: string[];
   };
-  dataStatus: 'LIVE' | 'MODELLED' | 'DEMO';
+  dataStatus: 'LIVE' | 'MODELLED' | 'STALE' | 'UNAVAILABLE' | 'DEMO';
 }
 
 /**
@@ -331,6 +333,6 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
     protectionFactors,
     riskReasons,
     destinationComparison,
-    dataStatus: 'LIVE',
+    dataStatus: input.dataStatus ?? 'MODELLED',
   };
 }
