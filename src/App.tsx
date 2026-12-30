@@ -426,7 +426,7 @@ const MainContent: React.FC = () => {
   const { activeMunicipalPage } = useMunicipal();
   const { activeHealthcarePage } = useHealthcare();
   const { activeDisasterPage } = useDisaster();
-  const { isLoading, user } = useAuth();
+  const { isLoading, isAuthenticated, user } = useAuth();
 
   const [isIntelligenceBooted, setIsIntelligenceBooted] = useState<boolean>(() => {
     try {
