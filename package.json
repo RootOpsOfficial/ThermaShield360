@@ -19,7 +19,7 @@
     "test": "tsx src/testPipeline.ts",
     "test:pipeline": "tsx src/testPipeline.ts",
     "test:locations": "tsx src/testLocationVerification.ts",
-    "test:unit": "tsx src/tests/heatwaveAndWeather.test.ts && tsx src/tests/deploymentReadiness.test.ts && tsx src/tests/scientificVectors.test.ts",
+    "test:unit": "tsx src/tests/heatwaveAndWeather.test.ts && tsx src/tests/deploymentReadiness.test.ts && tsx src/tests/scientificVectors.test.ts && tsx src/tests/imdIntegration.test.ts",
     "test:providers": "tsx src/tests/providerAvailabilityAndRecovery.test.ts"
   },
   "dependencies": {

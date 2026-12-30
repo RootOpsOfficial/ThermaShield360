@@ -149,7 +149,7 @@ export async function checkAllProvidersHealth(
   const hGfs = resolveHealthMeta(noaaGfsRes, 503, 'NOAA GFS 0.25° via Open-Meteo proxy', 'https://api.open-meteo.com/v1/gfs');
   const hGefs = resolveHealthMeta(noaaGefsRes, 503, 'NOAA GEFS ensemble via Open-Meteo proxy', 'https://ensemble-api.open-meteo.com/v1/ensemble');
   const hEra5 = resolveHealthMeta(copernicusRes, 503, 'ERA5 recent daily sample (T-7d via Open-Meteo archive proxy)', 'https://archive-api.open-meteo.com/v1/archive');
-  const hImd = resolveHealthMeta(imdRes, 503, 'Official IMD API gateway (authorization pending)', 'https://api.imd.gov.in/public/index.php');
+  const hImd = resolveHealthMeta(imdRes, 503, 'Official IMD API v1 gateway (current_wx, cityforecastloc, districtnowcast)', 'https://api.imd.gov.in/api/v1/current_wx');
   const hNasaPower = resolveHealthMeta(nasaPowerRes, 503, 'Global Horizontal Irradiance (GHI) and surface fluxes active', 'https://power.larc.nasa.gov/api/temporal/hourly/point');
   const hNcei = resolveHealthMeta(noaaNceiRes, 503, 'GHCN station observation records available', 'https://www.ncei.noaa.gov/cdo-web/api/v2/');
   const hFirms = resolveHealthMeta(nasaFirmsRes, 503, 'VIIRS 375m active thermal anomaly scanner online', 'https://firms.modaps.eosdis.nasa.gov/api/area/');

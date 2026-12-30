@@ -86,6 +86,12 @@ import { generateMultiHorizonLadder } from './src/services/earlyWarning/multiHor
 import { checkServerEnv } from './src/server/envCheck.js';
 import { fuseMultiSourceRecords } from './src/services/fusion/multiSourceFusionEngine.js';
 import { fetchSachetAlerts, matchAlertsForLocation } from './src/services/data/sachet/sachetCapClient.js';
+import {
+  getImdGatewayConfigStatus,
+  resolveNearestImdObservation,
+  resolveNearestImdCityForecast,
+  getActiveImdDistrictNowcasts,
+} from './src/services/data/imd/imdApiGateway.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -340,6 +346,7 @@ app.get('/api/health/diagnostics', async (_req: Request, res: Response) => {
         ecmwf: true,
         noaaGfs: true,
         noaaGefs: true,
+        imd: getImdGatewayConfigStatus().configured,
         copernicusEra5: Boolean(process.env.COPERNICUS_CDS_API_KEY),
         copernicusEra5Wired: false,
         nasaFirms: Boolean(process.env.NASA_FIRMS_MAP_KEY),
@@ -544,6 +551,11 @@ app.get('/api/intelligence/readiness', async (req: Request, res: Response) => {
         name: 'Copernicus CDS / ERA5',
         status: mapProbeStatus('copernicusEra5'),
         role: 'ERA5 Reanalysis (via configured source / archive proxy)',
+      },
+      {
+        name: 'IMD (India Meteorological Dept)',
+        status: mapProbeStatus('imd'),
+        role: 'Official Surface Synoptic Obs & 7-Day City Forecasts (api.imd.gov.in)',
       },
       {
         name: 'Supabase PostgreSQL',
@@ -1547,7 +1559,18 @@ app.get('/api/places/nearby', geoPlacesLimiter, async (req: Request, res: Respon
 app.get('/api/weather/current', async (req: Request, res: Response) => {
   const { lat, lng } = parseCoords(req);
   const data = await fetchWeatherData(lat, lng);
-  res.json(data.current);
+  let imdObservation: Awaited<ReturnType<typeof resolveNearestImdObservation>> | null = null;
+  if (getImdGatewayConfigStatus().configured) {
+    try {
+      imdObservation = await Promise.race([
+        resolveNearestImdObservation(lat, lng),
+        new Promise<null>((r) => setTimeout(() => r(null), 4000)),
+      ]);
+    } catch {
+      imdObservation = null;
+    }
+  }
+  res.json(imdObservation?.station ? { ...data.current, imdObservation } : data.current);
 });
 
 // 3. GET /api/weather/hourly
@@ -1803,6 +1826,47 @@ app.get('/api/heatwave/status', async (req: Request, res: Response) => {
   const peakHour = today?.peakHour;
   const riskTrend = peakHour === undefined ? null : localHour < peakHour - 1 ? 'Rising toward daily peak' : localHour <= peakHour + 1 ? 'Peak window active' : 'Easing after daily peak';
 
+  let imdOfficialDeparture: {
+    stationCode: string;
+    stationName: string;
+    distanceKm: number | null;
+    isHyperlocal: boolean;
+    date: string | null;
+    todayMaxTempC: number | null;
+    todayMaxDepartureC: number | null;
+    todayMinTempC: number | null;
+    todayMinDepartureC: number | null;
+    previousDayMaxTempC: number | null;
+    previousDayMaxDepartureC: number | null;
+    source: string;
+  } | null = null;
+  if (getImdGatewayConfigStatus().configured) {
+    try {
+      const fc = await Promise.race([
+        resolveNearestImdCityForecast(lat, lng),
+        new Promise<null>((r) => setTimeout(() => r(null), 4000)),
+      ]);
+      if (fc?.forecast && fc.distanceKm !== null && fc.distanceKm <= 100) {
+        imdOfficialDeparture = {
+          stationCode: fc.forecast.stationCode,
+          stationName: fc.forecast.stationName,
+          distanceKm: fc.distanceKm,
+          isHyperlocal: fc.isHyperlocal,
+          date: fc.forecast.date,
+          todayMaxTempC: fc.forecast.todayMaxTempC,
+          todayMaxDepartureC: fc.forecast.todayMaxDepartureC,
+          todayMinTempC: fc.forecast.todayMinTempC,
+          todayMinDepartureC: fc.forecast.todayMinDepartureC,
+          previousDayMaxTempC: fc.forecast.previousDayMaxTempC,
+          previousDayMaxDepartureC: fc.forecast.previousDayMaxDepartureC,
+          source: 'India Meteorological Department (cityforecastloc)',
+        };
+      }
+    } catch {
+      imdOfficialDeparture = null;
+    }
+  }
+
   res.json({
     status,
     alertCode: meta.alertCode,
@@ -1811,6 +1875,7 @@ app.get('/api/heatwave/status', async (req: Request, res: Response) => {
     thresholdTemp: IMD_HEATWAVE_CRITERIA.minTmaxC[meta.region],
     departureFromNormalDegC: today?.departureC ?? null,
     normalTmaxC: today?.normalTmaxC ?? null,
+    imdOfficialDeparture,
     durationDays: ep?.episodeLengthDays ?? 0,
     dayOfEpisode: ep?.dayOfEpisode ?? 0,
     meetsTwoDayCondition: ep?.meetsTwoDayCondition ?? false,
@@ -2419,6 +2484,54 @@ app.get('/api/alerts/history', async (_req: Request, res: Response) => {
   } catch (err) {
     console.error('Error in /api/alerts/history:', err);
     res.status(503).json({ status: 'NOT AVAILABLE', available: false, message: 'Alert history store unavailable' });
+  }
+});
+
+// 15d. Official IMD API v1 read-only routes (server-side proxy; never exposes credentials)
+app.get('/api/imd/status', (_req: Request, res: Response) => {
+  const status = getImdGatewayConfigStatus();
+  const liveVerifiedCount = status.availableEndpoints.filter((e) => e.gatewayStatus === 'LIVE_VERIFIED').length;
+  res.json({
+    ...status,
+    liveVerifiedEndpointCount: liveVerifiedCount,
+    totalDocumentedEndpoints: status.availableEndpoints.length,
+    attribution: 'India Meteorological Department (IMD), Ministry of Earth Sciences, Government of India',
+  });
+});
+
+app.get('/api/imd/current', dataEndpointRateLimit, async (req: Request, res: Response) => {
+  try {
+    const { lat, lng } = parseCoords(req);
+    const bypassCache = req.query.refresh === 'true';
+    const result = await resolveNearestImdObservation(lat, lng, { bypassCache });
+    res.status(result.status === 'NOT_CONFIGURED' || result.status === 'MISSING_JWT' ? 503 : 200).json(result);
+  } catch (err: any) {
+    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+    res.status(500).json({ error: 'Failed to retrieve IMD synoptic observation.' });
+  }
+});
+
+app.get('/api/imd/forecast', dataEndpointRateLimit, async (req: Request, res: Response) => {
+  try {
+    const { lat, lng } = parseCoords(req);
+    const bypassCache = req.query.refresh === 'true';
+    const result = await resolveNearestImdCityForecast(lat, lng, { bypassCache });
+    res.status(result.status === 'NOT_CONFIGURED' || result.status === 'MISSING_JWT' ? 503 : 200).json(result);
+  } catch (err: any) {
+    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+    res.status(500).json({ error: 'Failed to retrieve IMD city forecast.' });
+  }
+});
+
+app.get('/api/imd/nowcast', dataEndpointRateLimit, async (req: Request, res: Response) => {
+  try {
+    const districtQuery = typeof req.query.district === 'string' ? req.query.district.trim() : undefined;
+    const activeOnly = req.query.activeOnly === 'true';
+    const bypassCache = req.query.refresh === 'true';
+    const result = await getActiveImdDistrictNowcasts({ districtQuery, activeOnly, bypassCache });
+    res.status(result.status === 'NOT_CONFIGURED' || result.status === 'MISSING_JWT' ? 503 : 200).json(result);
+  } catch {
+    res.status(500).json({ error: 'Failed to retrieve IMD district nowcasts.' });
   }
 });
 

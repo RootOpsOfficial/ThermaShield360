@@ -71,9 +71,12 @@ export interface ImdEndpointSpec {
   dataType: 'OBSERVED' | 'FORECAST' | 'OFFICIAL_BULLETIN' | 'METADATA';
   scopeNote: string;
   queryParams?: Array<'id' | 'sid' | 'lat' | 'lon'>;
+  /** Result of live authenticated probe against api.imd.gov.in (2026-12-30). */
+  gatewayStatus: 'LIVE_VERIFIED' | 'UNAVAILABLE_ON_GATEWAY';
+  lastVerifiedNote: string;
 }
 
-/** Exact paths verified from https://api.imd.gov.in/public/api_reference.html */
+/** Exact paths verified from https://api.imd.gov.in/public/api_reference.html + live IPv4 probe (2026-12-30). */
 export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpec> = {
   // A. AWS/ARG & surface synoptic observations
   aws_data: {
@@ -83,6 +86,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     dataType: 'OBSERVED',
     scopeNote: 'AWS/ARG station telemetry (?id=CALL_SIGN e.g. NDL, or ?sid=STATE_ID e.g. 21 for Maharashtra)',
     queryParams: ['id', 'sid'],
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 245ms IPv4)',
   },
   aws_data_mapping: {
     key: 'aws_data_mapping',
@@ -90,14 +95,18 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     defaultPath: '/api/v1/aws_data_mapping',
     dataType: 'METADATA',
     scopeNote: 'AWS/ARG station metadata (ID, call sign, district, state, lat/lng)',
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 220ms IPv4)',
   },
   current_wx: {
     key: 'current_wx',
     category: 'AWS_OBSERVATION',
     defaultPath: '/api/v1/current_wx',
     dataType: 'OBSERVED',
-    scopeNote: 'Synoptic surface observatory (UTC obs time, Temp °C, RH %, MSLP hPa, Wind KMPH & dir, Nebulosity 0-8)',
+    scopeNote: 'Synoptic surface observatory (UTC obs time, Temp °C, RH %, MSLP hPa, Wind KMPH & dir, Nebulosity 0-8). Supports bulk (no ?id=) or ?id=WMO_ID.',
     queryParams: ['id'],
+    gatewayStatus: 'LIVE_VERIFIED',
+    lastVerifiedNote: 'HTTP 200 JSON (443 stations, 224 KB, 901ms IPv4 on 2026-12-30)',
   },
   // B. City forecasts (7 days)
   cityforecast: {
@@ -105,16 +114,20 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     category: 'CITY_FORECAST',
     defaultPath: '/api/v1/cityforecast',
     dataType: 'FORECAST',
-    scopeNote: '7-day city forecast incl. observed Today_Max_temp & official Today_Max_Departure_from_Normal (?id=42182)',
+    scopeNote: '7-day city forecast incl. observed Today_Max_temp & official Today_Max_Departure_from_Normal. Supports bulk or ?id=WMO_ID.',
     queryParams: ['id'],
+    gatewayStatus: 'LIVE_VERIFIED',
+    lastVerifiedNote: 'HTTP 200 JSON (585 cities, 700 KB, 2026-12-30)',
   },
   cityforecastloc: {
     key: 'cityforecastloc',
     category: 'CITY_FORECAST',
     defaultPath: '/api/v1/cityforecastloc',
     dataType: 'FORECAST',
-    scopeNote: '7-day city forecast including station Latitude & Longitude (?id=42182)',
+    scopeNote: '7-day city forecast including station Latitude & Longitude. Supports bulk (581 cities) or ?id=WMO_ID.',
     queryParams: ['id'],
+    gatewayStatus: 'LIVE_VERIFIED',
+    lastVerifiedNote: 'HTTP 200 JSON (581 cities w/ Lat/Lng, 727 KB, 694ms IPv4 on 2026-12-30)',
   },
   cityforecast_mapping: {
     key: 'cityforecast_mapping',
@@ -122,6 +135,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     defaultPath: '/api/v1/cityforecast_mapping',
     dataType: 'METADATA',
     scopeNote: 'WMO station code / city name mapping table',
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 302ms IPv4)',
   },
   // C. District products
   district_nowcast: {
@@ -129,8 +144,10 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     category: 'DISTRICT_PRODUCT',
     defaultPath: '/api/v1/districtnowcast',
     dataType: 'OFFICIAL_BULLETIN',
-    scopeNote: 'District nowcast (Cat1-Cat19, toi/Vupto HHmm, color 1-4 Green/Yellow/Orange/Red)',
+    scopeNote: 'District nowcast (Cat1-Cat19, toi/vupto HHmm, color 1-4 Green/Yellow/Orange/Red). Supports bulk or ?id=OBJ_ID.',
     queryParams: ['id'],
+    gatewayStatus: 'LIVE_VERIFIED',
+    lastVerifiedNote: 'HTTP 200 JSON (138 active districts, 40 KB, 320ms IPv4 on 2026-12-30)',
   },
   district_rainfall: {
     key: 'district_rainfall',
@@ -139,6 +156,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     dataType: 'OBSERVED',
     scopeNote: 'District-wise rainfall statistics (?id=DISTRICT_ID)',
     queryParams: ['id'],
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 250ms IPv4)',
   },
   district_warning: {
     key: 'district_warning',
@@ -147,6 +166,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     dataType: 'OFFICIAL_BULLETIN',
     scopeNote: '5-day district warnings incl. Heat Wave & Warm Night codes, Day1..5_Color (?id=Obj_id)',
     queryParams: ['id'],
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 240ms IPv4)',
   },
   // D. State, station & subdivision products
   state_rainfall: {
@@ -156,6 +177,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     dataType: 'OBSERVED',
     scopeNote: 'State-wise rainfall statistics (?id=state slug e.g. jammu)',
     queryParams: ['id'],
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 209ms IPv4)',
   },
   station_nowcast: {
     key: 'station_nowcast',
@@ -164,6 +187,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     dataType: 'OFFICIAL_BULLETIN',
     scopeNote: 'Station-wise nowcast warning (?id=StationName e.g. Adilabad)',
     queryParams: ['id'],
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 221ms IPv4)',
   },
   state_district_rainfall_forecast: {
     key: 'state_district_rainfall_forecast',
@@ -171,6 +196,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     defaultPath: '/api/v1/state_district_rainfall_forecast',
     dataType: 'FORECAST',
     scopeNote: '5-day state/district rainfall forecast',
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 247ms IPv4)',
   },
   subdivision_rainfall_forecast: {
     key: 'subdivision_rainfall_forecast',
@@ -178,6 +205,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     defaultPath: '/api/v1/subdivision_rainfall_forecast',
     dataType: 'FORECAST',
     scopeNote: '7-day meteorological subdivision rainfall forecast',
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 229ms IPv4)',
   },
   subdivision_warning: {
     key: 'subdivision_warning',
@@ -185,6 +214,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     defaultPath: '/api/v1/subdivisionwarning',
     dataType: 'OFFICIAL_BULLETIN',
     scopeNote: 'Subdivision-wise color-coded warnings',
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 250ms IPv4)',
   },
   // E. National / Marine / Hydrological bulletins
   coastal_bulletin: {
@@ -193,6 +224,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     defaultPath: '/api/v1/coastalbulletin',
     dataType: 'OFFICIAL_BULLETIN',
     scopeNote: 'National coastal area bulletin (ACWC/CWC)',
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 262ms IPv4)',
   },
   port_warning: {
     key: 'port_warning',
@@ -201,6 +234,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     dataType: 'OFFICIAL_BULLETIN',
     scopeNote: 'National port warning bulletin (?id=PortId)',
     queryParams: ['id'],
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 267ms IPv4)',
   },
   basin_qpf: {
     key: 'basin_qpf',
@@ -209,6 +244,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     dataType: 'FORECAST',
     scopeNote: '5-day river basin Quantitative Precipitation Forecast (?id=Obj_Id)',
     queryParams: ['id'],
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 251ms IPv4)',
   },
   sea_bulletin: {
     key: 'sea_bulletin',
@@ -217,6 +254,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     dataType: 'OFFICIAL_BULLETIN',
     scopeNote: 'National sea area bulletin (?id=BulletinId)',
     queryParams: ['id'],
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 250ms IPv4)',
   },
   // F. Astronomical (IST)
   sunmoon: {
@@ -226,6 +265,8 @@ export const IMD_GATEWAY_ENDPOINTS: Record<ImdGatewayEndpointKey, ImdEndpointSpe
     dataType: 'METADATA',
     scopeNote: 'Sunrise/sunset/moonrise/moonset in IST (?lat=&lon=)',
     queryParams: ['lat', 'lon'],
+    gatewayStatus: 'UNAVAILABLE_ON_GATEWAY',
+    lastVerifiedNote: 'HTTP 404 Not Found on live probe (2026-12-30, 1522ms IPv4)',
   },
 };
 
@@ -289,10 +330,36 @@ export interface ImdStationMatch {
 
 const DEFAULT_BASE_URL = 'https://api.imd.gov.in';
 const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000;
+const CURRENT_WX_BULK_TTL_MS = 15 * 60 * 1000;
+const CITY_FORECAST_BULK_TTL_MS = 2 * 60 * 60 * 1000;
+const DISTRICT_NOWCAST_BULK_TTL_MS = 10 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 250;
-const REQUEST_TIMEOUT_MS = 8000;
+const REQUEST_TIMEOUT_MS = (() => {
+  const raw = process.env.IMD_TIMEOUT_MS;
+  const n = raw ? parseInt(raw, 10) : NaN;
+  return Number.isFinite(n) && n >= 2000 && n <= 45000 ? n : 15000;
+})();
 const MAX_RETRIES = 1;
 const JWT_REFRESH_BUFFER_MS = 5 * 60 * 1000; // Refresh 5 minutes before 3600s expiry
+
+/**
+ * Static WMO observatory geographic coordinates ONLY for verified major IMD synoptic stations
+ * absent from `cityforecastloc` (zero weather values stored here).
+ */
+export const KNOWN_IMD_WMO_OBSERVATORY_COORDS: Record<string, { name: string; lat: number; lng: number }> = {
+  '43063': { name: 'Pune-Shivajinagar', lat: 18.53, lng: 73.85 },
+  '43067': { name: 'Pune-Pashan', lat: 18.536, lng: 73.805 },
+  '43069': { name: 'Baramati', lat: 18.15, lng: 74.58 },
+};
+
+const inFlightRequests = new Map<string, Promise<ImdGatewayResult<unknown>>>();
+
+export function clearImdGatewayCaches(): void {
+  gatewayCache.clear();
+  inFlightRequests.clear();
+  cachedJwt = null;
+  inFlightJwtPromise = null;
+}
 
 interface CacheEntry {
   expiresAt: number;
@@ -539,6 +606,13 @@ export async function fetchImdGatewayEndpoint<T = unknown>(
     return { ...(cached.payload as ImdGatewayResult<T>), fromCache: true };
   }
 
+  // Single-flight deduplication for concurrent identical calls (e.g. bulk cityforecastloc / current_wx)
+  const existingFlight = !options.bypassCache ? inFlightRequests.get(cacheKey) : undefined;
+  if (existingFlight) {
+    return (await existingFlight) as ImdGatewayResult<T>;
+  }
+
+  const execute = async (): Promise<ImdGatewayResult<T>> => {
   const jwtRes = await resolveJwtToken(false);
   if (!jwtRes.token) {
     return {
@@ -664,5 +738,511 @@ export async function fetchImdGatewayEndpoint<T = unknown>(
     fromCache: false,
     data: null,
     errorMessage: lastError,
+  };
+  };
+
+  if (options.bypassCache) {
+    return execute();
+  }
+  const promise = execute().finally(() => {
+    inFlightRequests.delete(cacheKey);
+  });
+  inFlightRequests.set(cacheKey, promise as Promise<ImdGatewayResult<unknown>>);
+  return promise;
+}
+
+// ============================================================================
+// Pure Parsers & Nearest-Station Matchers for Verified Live IMD v1 Bulk Feeds
+// ============================================================================
+
+export type ImdObservationFreshness = 'FRESH' | 'AGING' | 'STALE' | 'UNKNOWN';
+
+export interface ParsedImdCurrentWxStation {
+  stationId: string;
+  stationName: string | null;
+  observationDate: string | null;
+  observationHourUtc: string | null;
+  observedAtUtc: string | null;
+  obsAgeMinutes: number | null;
+  freshness: ImdObservationFreshness;
+  temperatureC: number | null;
+  feelLikeC: number | null;
+  relativeHumidityPct: number | null;
+  mslpHpa: number | null;
+  windSpeedKmh: number | null;
+  windDirectionDeg: number | null;
+  nebulosityOktas: number | null;
+  weatherCode: number | null;
+  weatherMessage: string | null;
+  rainfallPast24hMm: number | null;
+  sunrise: string | null;
+  sunset: string | null;
+  lat: number | null;
+  lng: number | null;
+  coordSource: 'IMD_CITYFORECASTLOC' | 'WMO_STATION_REGISTRY' | null;
+}
+
+export interface ParsedImdForecastDay {
+  dayOffset: number;
+  maxTempC: number | null;
+  minTempC: number | null;
+  forecastText: string | null;
+}
+
+export interface ParsedImdCityForecast {
+  stationCode: string;
+  stationName: string;
+  date: string | null;
+  lat: number | null;
+  lng: number | null;
+  todayMaxTempC: number | null;
+  todayMaxDepartureC: number | null;
+  previousDayMaxTempC: number | null;
+  previousDayMaxDepartureC: number | null;
+  todayMinTempC: number | null;
+  todayMinDepartureC: number | null;
+  rainfallPast24hMm: number | null;
+  rh0830Pct: number | null;
+  rh1730Pct: number | null;
+  sunrise: string | null;
+  sunset: string | null;
+  days: ParsedImdForecastDay[];
+}
+
+export interface ParsedImdDistrictNowcast {
+  objId: string;
+  district: string;
+  date: string | null;
+  toi: string | null;
+  vupto: string | null;
+  colorCode: 1 | 2 | 3 | 4;
+  alertColor: 'GREEN' | 'YELLOW' | 'ORANGE' | 'RED';
+  message: string | null;
+  activeCategories: Array<{ key: string; value: number | string }>;
+}
+
+/** Parses numeric IMD strings cleanly; returns null for NIL, --, empty, NaN. */
+export function parseImdNumeric(raw: unknown): number | null {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '--' || trimmed === '--:--' || /^nil$/i.test(trimmed) || /^n\/?a$/i.test(trimmed)) {
+    return null;
+  }
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
+function cleanImdString(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '--' || trimmed === '--:--') return null;
+  return trimmed;
+}
+
+/**
+ * Converts IMD `Date of Observation` ("YYYY-MM-DD") + `Time` (UTC synoptic hour string, e.g. "9", "12", "21")
+ * into an ISO UTC timestamp, age in minutes, and honest freshness label.
+ * Synoptic observations are issued every 3h UTC: <=4h FRESH, <=8h AGING, >8h STALE.
+ */
+export function parseImdCurrentWxTimeUtc(
+  dateRaw: unknown,
+  hourRaw: unknown,
+  nowMs = Date.now()
+): { observedAtUtc: string | null; obsAgeMinutes: number | null; freshness: ImdObservationFreshness } {
+  const dateStr = cleanImdString(dateRaw);
+  const hourStr = hourRaw !== null && hourRaw !== undefined ? String(hourRaw).trim() : '';
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !/^\d{1,2}$/.test(hourStr)) {
+    return { observedAtUtc: null, obsAgeMinutes: null, freshness: 'UNKNOWN' };
+  }
+  const hour = Number(hourStr);
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
+    return { observedAtUtc: null, obsAgeMinutes: null, freshness: 'UNKNOWN' };
+  }
+  const iso = `${dateStr}T${String(hour).padStart(2, '0')}:00:00.000Z`;
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) {
+    return { observedAtUtc: null, obsAgeMinutes: null, freshness: 'UNKNOWN' };
+  }
+  const ageMin = Math.round((nowMs - ts) / 60000);
+  if (ageMin < -60) {
+    return { observedAtUtc: iso, obsAgeMinutes: ageMin, freshness: 'UNKNOWN' };
+  }
+  const effectiveAge = Math.max(0, ageMin);
+  const freshness: ImdObservationFreshness =
+    effectiveAge <= 240 ? 'FRESH' : effectiveAge <= 480 ? 'AGING' : 'STALE';
+  return { observedAtUtc: iso, obsAgeMinutes: effectiveAge, freshness };
+}
+
+export function parseImdCurrentWxList(
+  rawList: unknown,
+  nowMs = Date.now()
+): ParsedImdCurrentWxStation[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: ParsedImdCurrentWxStation[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const stationId = r['Station Id'] !== null && r['Station Id'] !== undefined ? String(r['Station Id']).trim() : '';
+    if (!stationId) continue;
+    const timeInfo = parseImdCurrentWxTimeUtc(r['Date of Observation'], r['Time'], nowMs);
+    out.push({
+      stationId,
+      stationName: cleanImdString(r['Station']),
+      observationDate: cleanImdString(r['Date of Observation']),
+      observationHourUtc: r['Time'] !== null && r['Time'] !== undefined ? String(r['Time']).trim() || null : null,
+      observedAtUtc: timeInfo.observedAtUtc,
+      obsAgeMinutes: timeInfo.obsAgeMinutes,
+      freshness: timeInfo.freshness,
+      temperatureC: parseImdNumeric(r['Temperature']),
+      feelLikeC: parseImdNumeric(r['Feel Like']),
+      relativeHumidityPct: parseImdNumeric(r['Humidity']),
+      mslpHpa: parseImdNumeric(r['Mean Sea Level Pressure']),
+      windSpeedKmh: parseImdNumeric(r['Wind Speed KMPH']),
+      windDirectionDeg: parseImdNumeric(r['Wind Direction']),
+      nebulosityOktas: parseImdNumeric(r['Nebulosity']),
+      weatherCode: parseImdNumeric(r['Weather Code']),
+      weatherMessage: cleanImdString(r['WEATHER_MESSAGE']),
+      rainfallPast24hMm: parseImdNumeric(r['Last 24 hrs Rainfall']),
+      sunrise: cleanImdString(r['Sunrise']),
+      sunset: cleanImdString(r['Sunset']),
+      lat: null,
+      lng: null,
+      coordSource: null,
+    });
+  }
+  return out;
+}
+
+export function parseImdCityForecastList(rawList: unknown): ParsedImdCityForecast[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: ParsedImdCityForecast[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const stationCode = r['Station_Code'] !== null && r['Station_Code'] !== undefined ? String(r['Station_Code']).trim() : '';
+    const stationName = cleanImdString(r['Station_Name']);
+    if (!stationCode || !stationName) continue;
+
+    const days: ParsedImdForecastDay[] = [
+      {
+        dayOffset: 0,
+        maxTempC: parseImdNumeric(r['Todays_Forecast_Max_Temp']),
+        minTempC: parseImdNumeric(r['Todays_Forecast_Min_temp']),
+        forecastText: cleanImdString(r['Todays_Forecast']),
+      },
+    ];
+    for (let d = 2; d <= 7; d++) {
+      days.push({
+        dayOffset: d - 1,
+        maxTempC: parseImdNumeric(r[`Day_${d}_Max_Temp`]),
+        minTempC: parseImdNumeric(r[`Day_${d}_Min_temp`]),
+        forecastText: cleanImdString(r[`Day_${d}_Forecast`]),
+      });
+    }
+
+    const lat = parseImdNumeric(r['Latitude']);
+    const lng = parseImdNumeric(r['Longitude']);
+    out.push({
+      stationCode,
+      stationName,
+      date: cleanImdString(r['Date']),
+      lat: lat !== null && Math.abs(lat) <= 90 ? lat : null,
+      lng: lng !== null && Math.abs(lng) <= 180 ? lng : null,
+      todayMaxTempC: parseImdNumeric(r['Today_Max_temp']),
+      todayMaxDepartureC: parseImdNumeric(r['Today_Max_Departure_from_Normal']),
+      previousDayMaxTempC: parseImdNumeric(r['Previous_Day_Max_temp']),
+      previousDayMaxDepartureC: parseImdNumeric(r['Previous_Day_Max_Departure_from_Normal']),
+      todayMinTempC: parseImdNumeric(r['Today_Min_temp']),
+      todayMinDepartureC: parseImdNumeric(r['Today_Min_Departure_from_Normal']),
+      rainfallPast24hMm: parseImdNumeric(r['Past_24_hrs_Rainfall']),
+      rh0830Pct: parseImdNumeric(r['Relative_Humidity_at_0830']),
+      rh1730Pct: parseImdNumeric(r['Relative_Humidity_at_1730']),
+      sunrise: cleanImdString(r['Sunrise_time']),
+      sunset: cleanImdString(r['Sunset_time']),
+      days,
+    });
+  }
+  return out;
+}
+
+export function parseImdDistrictNowcastList(rawList: unknown): ParsedImdDistrictNowcast[] {
+  if (!Array.isArray(rawList)) return [];
+  const colorMap: Record<number, 'GREEN' | 'YELLOW' | 'ORANGE' | 'RED'> = {
+    1: 'GREEN',
+    2: 'YELLOW',
+    3: 'ORANGE',
+    4: 'RED',
+  };
+  const out: ParsedImdDistrictNowcast[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const district = cleanImdString(r['State_District']);
+    const objId = r['Obj_id'] !== null && r['Obj_id'] !== undefined ? String(r['Obj_id']).trim() : '';
+    if (!district || !objId) continue;
+
+    const rawColor = parseImdNumeric(r['color']);
+    const colorCode = (rawColor === 2 || rawColor === 3 || rawColor === 4 ? rawColor : 1) as 1 | 2 | 3 | 4;
+    const activeCategories: Array<{ key: string; value: number | string }> = [];
+    for (let i = 1; i <= 19; i++) {
+      const val = r[`cat${i}`];
+      if (typeof val === 'number' && val > 0) activeCategories.push({ key: `cat${i}`, value: val });
+      else if (typeof val === 'string' && val.trim() && val.trim() !== '0') activeCategories.push({ key: `cat${i}`, value: val.trim() });
+    }
+
+    out.push({
+      objId,
+      district,
+      date: cleanImdString(r['Date']),
+      toi: cleanImdString(r['toi']),
+      vupto: cleanImdString(r['vupto']),
+      colorCode,
+      alertColor: colorMap[colorCode],
+      message: cleanImdString(r['message']),
+      activeCategories,
+    });
+  }
+  return out;
+}
+
+export interface NearestImdObservationResult {
+  status: ImdGatewayResult['status'];
+  httpStatus: number | null;
+  source: 'India Meteorological Department (IMD)';
+  sourceUrl: string;
+  retrievedAt: string;
+  fromCache: boolean;
+  totalStationsScanned: number;
+  geolocatedStationCount: number;
+  station: ParsedImdCurrentWxStation | null;
+  distanceKm: number | null;
+  isHyperlocal: boolean;
+  errorMessage: string | null;
+}
+
+export interface NearestImdCityForecastResult {
+  status: ImdGatewayResult['status'];
+  httpStatus: number | null;
+  source: 'India Meteorological Department (IMD)';
+  sourceUrl: string;
+  retrievedAt: string;
+  fromCache: boolean;
+  totalCitiesScanned: number;
+  forecast: ParsedImdCityForecast | null;
+  distanceKm: number | null;
+  isHyperlocal: boolean;
+  errorMessage: string | null;
+}
+
+export interface ImdDistrictNowcastResult {
+  status: ImdGatewayResult['status'];
+  httpStatus: number | null;
+  source: 'India Meteorological Department (IMD)';
+  sourceUrl: string;
+  retrievedAt: string;
+  fromCache: boolean;
+  totalDistricts: number;
+  activeWarningCount: number;
+  districts: ParsedImdDistrictNowcast[];
+  errorMessage: string | null;
+}
+
+/**
+ * Resolves the nearest IMD surface synoptic station observation for (lat, lng).
+ * Joins `current_wx` (`Station Id`) with `cityforecastloc` (`Station_Code`) for
+ * IMD-supplied coordinates (267/443 stations verified), plus `KNOWN_IMD_WMO_OBSERVATORY_COORDS`.
+ * Never fabricates missing parameters or masks observation age/distance.
+ */
+export async function resolveNearestImdObservation(
+  targetLat: number,
+  targetLng: number,
+  options: { maxHyperlocalKm?: number; bypassCache?: boolean } = {}
+): Promise<NearestImdObservationResult> {
+  const maxHyperlocalKm = options.maxHyperlocalKm ?? 15;
+  const [wxRes, cfRes] = await Promise.all([
+    fetchImdGatewayEndpoint<unknown[]>('current_wx', {
+      cacheTtlMs: CURRENT_WX_BULK_TTL_MS,
+      bypassCache: options.bypassCache,
+    }),
+    fetchImdGatewayEndpoint<unknown[]>('cityforecastloc', {
+      cacheTtlMs: CITY_FORECAST_BULK_TTL_MS,
+      bypassCache: options.bypassCache,
+    }),
+  ]);
+
+  if (wxRes.status !== 'VERIFIED' && wxRes.status !== 'STALE') {
+    return {
+      status: wxRes.status,
+      httpStatus: wxRes.httpStatus,
+      source: 'India Meteorological Department (IMD)',
+      sourceUrl: wxRes.sourceUrl,
+      retrievedAt: wxRes.retrievedAt,
+      fromCache: wxRes.fromCache,
+      totalStationsScanned: 0,
+      geolocatedStationCount: 0,
+      station: null,
+      distanceKm: null,
+      isHyperlocal: false,
+      errorMessage: wxRes.errorMessage,
+    };
+  }
+
+  const stations = parseImdCurrentWxList(wxRes.data);
+  const coordMap = new Map<string, { lat: number; lng: number; name: string; source: 'IMD_CITYFORECASTLOC' | 'WMO_STATION_REGISTRY' }>();
+  if (cfRes.data) {
+    for (const c of parseImdCityForecastList(cfRes.data)) {
+      if (c.lat !== null && c.lng !== null) {
+        coordMap.set(c.stationCode, { lat: c.lat, lng: c.lng, name: c.stationName, source: 'IMD_CITYFORECASTLOC' });
+      }
+    }
+  }
+  for (const [id, meta] of Object.entries(KNOWN_IMD_WMO_OBSERVATORY_COORDS)) {
+    if (!coordMap.has(id)) {
+      coordMap.set(id, { lat: meta.lat, lng: meta.lng, name: meta.name, source: 'WMO_STATION_REGISTRY' });
+    }
+  }
+
+  const geolocated: ParsedImdCurrentWxStation[] = [];
+  let best: ParsedImdCurrentWxStation | null = null;
+  let bestDist = Infinity;
+
+  for (const s of stations) {
+    const coord = coordMap.get(s.stationId);
+    if (!coord) continue;
+    s.lat = coord.lat;
+    s.lng = coord.lng;
+    s.coordSource = coord.source;
+    if (!s.stationName) s.stationName = coord.name;
+    geolocated.push(s);
+    const d = calculateDistanceKm(targetLat, targetLng, coord.lat, coord.lng);
+    if (d < bestDist) {
+      bestDist = d;
+      best = s;
+    }
+  }
+
+  const roundedDist = best ? Math.round(bestDist * 100) / 100 : null;
+  return {
+    status: wxRes.status,
+    httpStatus: wxRes.httpStatus,
+    source: 'India Meteorological Department (IMD)',
+    sourceUrl: wxRes.sourceUrl,
+    retrievedAt: wxRes.retrievedAt,
+    fromCache: wxRes.fromCache,
+    totalStationsScanned: stations.length,
+    geolocatedStationCount: geolocated.length,
+    station: best,
+    distanceKm: roundedDist,
+    isHyperlocal: roundedDist !== null && roundedDist <= maxHyperlocalKm,
+    errorMessage: best ? null : 'No geolocated IMD station matched from current_wx/cityforecastloc join.',
+  };
+}
+
+/**
+ * Resolves the nearest IMD 7-day city forecast (`cityforecastloc`, 581 cities w/ Lat/Lng)
+ * including official `Today_Max_Departure_from_Normal` & `Today_Min_Departure_from_Normal`.
+ */
+export async function resolveNearestImdCityForecast(
+  targetLat: number,
+  targetLng: number,
+  options: { maxHyperlocalKm?: number; bypassCache?: boolean } = {}
+): Promise<NearestImdCityForecastResult> {
+  const maxHyperlocalKm = options.maxHyperlocalKm ?? 25;
+  const cfRes = await fetchImdGatewayEndpoint<unknown[]>('cityforecastloc', {
+    cacheTtlMs: CITY_FORECAST_BULK_TTL_MS,
+    bypassCache: options.bypassCache,
+  });
+
+  if (cfRes.status !== 'VERIFIED' && cfRes.status !== 'STALE') {
+    return {
+      status: cfRes.status,
+      httpStatus: cfRes.httpStatus,
+      source: 'India Meteorological Department (IMD)',
+      sourceUrl: cfRes.sourceUrl,
+      retrievedAt: cfRes.retrievedAt,
+      fromCache: cfRes.fromCache,
+      totalCitiesScanned: 0,
+      forecast: null,
+      distanceKm: null,
+      isHyperlocal: false,
+      errorMessage: cfRes.errorMessage,
+    };
+  }
+
+  const cities = parseImdCityForecastList(cfRes.data);
+  let best: ParsedImdCityForecast | null = null;
+  let bestDist = Infinity;
+  for (const c of cities) {
+    if (c.lat === null || c.lng === null) continue;
+    const d = calculateDistanceKm(targetLat, targetLng, c.lat, c.lng);
+    if (d < bestDist) {
+      bestDist = d;
+      best = c;
+    }
+  }
+  const roundedDist = best ? Math.round(bestDist * 100) / 100 : null;
+  return {
+    status: cfRes.status,
+    httpStatus: cfRes.httpStatus,
+    source: 'India Meteorological Department (IMD)',
+    sourceUrl: cfRes.sourceUrl,
+    retrievedAt: cfRes.retrievedAt,
+    fromCache: cfRes.fromCache,
+    totalCitiesScanned: cities.length,
+    forecast: best,
+    distanceKm: roundedDist,
+    isHyperlocal: roundedDist !== null && roundedDist <= maxHyperlocalKm,
+    errorMessage: best ? null : 'No geolocated city returned by IMD cityforecastloc.',
+  };
+}
+
+/**
+ * Fetches active IMD district nowcasts (`districtnowcast`, bulk 138 districts).
+ * Optionally filters by case-insensitive district name substring.
+ */
+export async function getActiveImdDistrictNowcasts(
+  options: { districtQuery?: string; activeOnly?: boolean; bypassCache?: boolean } = {}
+): Promise<ImdDistrictNowcastResult> {
+  const res = await fetchImdGatewayEndpoint<unknown[]>('district_nowcast', {
+    cacheTtlMs: DISTRICT_NOWCAST_BULK_TTL_MS,
+    bypassCache: options.bypassCache,
+  });
+
+  if (res.status !== 'VERIFIED' && res.status !== 'STALE') {
+    return {
+      status: res.status,
+      httpStatus: res.httpStatus,
+      source: 'India Meteorological Department (IMD)',
+      sourceUrl: res.sourceUrl,
+      retrievedAt: res.retrievedAt,
+      fromCache: res.fromCache,
+      totalDistricts: 0,
+      activeWarningCount: 0,
+      districts: [],
+      errorMessage: res.errorMessage,
+    };
+  }
+
+  const all = parseImdDistrictNowcastList(res.data);
+  const activeWarningCount = all.filter((d) => d.colorCode > 1 || Boolean(d.message)).length;
+  const q = options.districtQuery?.trim().toLowerCase() || '';
+  const filtered = all.filter((d) => {
+    if (options.activeOnly && d.colorCode <= 1 && !d.message) return false;
+    if (q && !d.district.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  return {
+    status: res.status,
+    httpStatus: res.httpStatus,
+    source: 'India Meteorological Department (IMD)',
+    sourceUrl: res.sourceUrl,
+    retrievedAt: res.retrievedAt,
+    fromCache: res.fromCache,
+    totalDistricts: all.length,
+    activeWarningCount,
+    districts: filtered,
+    errorMessage: null,
   };
 }

@@ -1,12 +1,39 @@
 # Phase 6 — IMD & Official Alert Integration Report
 
 > Branch: `feat/thermashield-remediation` (from `main` @ `0c85196`)  
-> Scope: `sachetCapClient.ts`, `imdTypes.ts`, `imdClient.ts`, and official IMD integration readiness assessment.  
-> Verification date: 2026-12-30
+> Scope: `imdApiGateway.ts`, `imdClient.ts`, `imdTypes.ts`, `sachetCapClient.ts`, `server.ts` `/api/imd/*`, and official IMD live verification.  
+> Last updated: **2026-12-30** (live authenticated `api.imd.gov.in` probe PASSED!)
 
 ---
 
-## 1. Executive Summary
+## 0. Live Authenticated IMD API Probe Results (2026-12-30)
+
+### Credentials & Authentication
+- Outbound IPv4 verified via `https://api.imd.gov.in/public/ip.php`: **`152.59.63.85`** (local device public IP bound to local `.env` `IMD_API_KEY`, 64-char hex).
+- Render deployment holds its own separate API key bound to Render's outbound IP (not overwritten).
+- **`POST /api/oauth/token.php`** (`X-API-KEY` + `{email, password}`): **`HTTP 200`**, **`291ms`** (IPv4), returns `access_token`, `token_type`, `expires_in: 3600`.
+- **Latency note:** Initial dual-stack probes took ~35s due to sandbox IPv6 fallback; forcing IPv4 yielded **209–901 ms** per call.
+
+### Exact Live Endpoint Matrix (19 documented `api_reference.html` paths)
+
+| Endpoint | Status | Latency (IPv4) | Size / Count | Integrated |
+|---|---|---|---|---|
+| `GET /api/v1/current_wx` | **HTTP 200 (`LIVE_VERIFIED`)** | `901 ms` | `224 KB` / **443 stations** | Yes (`resolveNearestImdObservation`, `/api/imd/current`, `imdClient.ts`, `/api/weather/current`) |
+| `GET /api/v1/cityforecastloc` | **HTTP 200 (`LIVE_VERIFIED`)** | `694 ms` | `727 KB` / **581 cities w/ Lat/Lng** | Yes (`resolveNearestImdCityForecast`, `/api/imd/forecast`, `/api/heatwave/status`) |
+| `GET /api/v1/cityforecast` | **HTTP 200 (`LIVE_VERIFIED`)** | `~600 ms` | `700 KB` / **585 cities** | Gateway supported (`LIVE_VERIFIED`) |
+| `GET /api/v1/districtnowcast` | **HTTP 200 (`LIVE_VERIFIED`)** | `320 ms` | `40 KB` / **138 districts** | Yes (`getActiveImdDistrictNowcasts`, `/api/imd/nowcast`) |
+| `aws_data`, `aws_data_mapping`, `cityforecast_mapping`, `districtrainfall`, `districtwarning`, `staterainfall`, `stationnowcast`, `state_district_rainfall_forecast`, `subdivision_rainfall_forecast`, `subdivisionwarning`, `coastalbulletin`, `portwarning`, `basinqpf`, `seabulletin`, `sunmoon` (15 paths) | **HTTP 404 (`UNAVAILABLE_ON_GATEWAY`)** | `209–1522 ms` | Apache 404 | Marked honestly `UNAVAILABLE_ON_GATEWAY`; report to IMD API support / portal toggles |
+
+### Verified Key Findings
+- **Direct station join:** **267 / 443** `current_wx` stations match `cityforecastloc` on `Station Id === Station_Code`, giving **exact IMD-supplied Lat/Lng** without hardcoding.
+- **Major city observations captured (`2026-12-30`):** Mumbai-Santacruz `43003` (`27°C`, `62% RH`, `21Z`, `Tmax=33.6°C`, `dep=+2.0°C`), Ahmedabad `42647` (`17°C`, `32% RH`, `21Z`), Nagpur `42867` (`18°C`, `77% RH`, `21Z`), Nashik `42921` (`21.6°C`, `78% RH`, `18Z`), Hyderabad `43128` (`20.8°C`, `89% RH`, `21Z`), Bengaluru-City `43295` (`20°C`, `91% RH`, `21Z`), New Delhi-Safdarjung `42182` (`10°C`, `84% RH`, `21Z`, `Tmax=18.5°C`, `dep=-1.9°C`).
+- **Freshness guardrail proved critical:** `43063 Pune-Shivajinagar` reported `31.4°C / 41% RH` at **`2026-12-30 09Z` (~13h old at 03:20 IST)**, and `43067 Pune-Pashan` reported **`03Z` (~19h old)**. The integration strictly computes `obsAgeMinutes` and tags `FRESH (<=4h)` / `AGING (4–8h)` / `STALE (>8h)` — marking stale obs `DEGRADED`, never silently presenting them as "live right now".
+- **Static WMO coordinates** (`KNOWN_IMD_WMO_OBSERVATORY_COORDS`) exist solely for `43063`, `43067`, and `43069` (absent from `cityforecastloc`), explicitly tagged `coordSource: 'WMO_STATION_REGISTRY'` — zero weather values stored.
+- **Offline unit tests:** `src/tests/imdIntegration.test.ts` covers real response shapes, UTC age/staleness, `NIL`/`--` null handling, `districtnowcast` color/cat parsing, nearest-station `isHyperlocal`, and `firmsClient.ts` `MAP_KEY` redaction.
+
+---
+
+## 1. Original Pre-Key Assessment (Historical Context — Superseded by §0 Above)
 
 - **Direct `api.imd.gov.in` station/forecast API remains honestly disabled (`NOT_AVAILABLE`)** in [`imdClient.ts`](src/services/data/imd/imdClient.ts). Official access requires formal portal registration, dual authentication (API key + JWT Bearer token), and a **whitelisted static outbound IPv4 address** — none of which are available on Render Free tier or in this environment.
 - **Official public heatwave alerts are now supported via a new zero-dependency NDMA SACHET CAP v1.2 client** in [`sachetCapClient.ts`](src/services/data/sachet/sachetCapClient.ts). A live read-only probe succeeded with **HTTP 200** from this sandbox.

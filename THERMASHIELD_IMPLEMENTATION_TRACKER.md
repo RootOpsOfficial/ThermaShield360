@@ -2,7 +2,12 @@
 
 > **Branch:** `feat/thermashield-remediation` (base `0c85196` on `main`, untouched; pushed to `origin/feat/thermashield-remediation`)
 > **Last Updated:** 2026-12-31 (Real Node `v22.24.0` Vercel Sandbox build, typecheck, unit tests & production server smoke test executed!)
-> **Total Tracked Audit Findings:** 77 original (`VER-1..8`, `FE-1..14`, `BE-1..9`, `DB-1..10`, `IMD-1..6`, `MET-1..9`, `SCI-1..10`, `GIS-1..11`) + 7 post-implementation verifier findings (`VER-W-1..7`)
+> **Total Tracked Audit Findings:** 77 original (`VER-1..8`, `FE-1..14`, `BE-1..9`, `DB-1..10`, `IMD-1..6`, `MET-1..9`, `SCI-1..10`, `GIS-1..11`) + 7 post-implementation verifier findings (`VER-W-1..7`) + 2 live-audit findings (`SEC-FIRMS-1`, `IMD-LIVE-1`)
+
+### Latest Live-Integration Checkpoint (`2026-12-30`)
+- **IMD API v1 Live Authenticated Integration (`IMD-6` → `LIVE_VERIFIED` 4/19):** `POST /api/oauth/token.php` HTTP 200 (`291ms` IPv4, `expires_in=3600`). Bulk feeds live: `current_wx` (443 stations, `901ms`), `cityforecastloc` (581 cities w/ Lat/Lng, `694ms`), `cityforecast` (585 cities), `districtnowcast` (138 districts, `320ms`). Remaining 15/19 documented paths returned Apache HTTP 404 (tracked honestly as `UNAVAILABLE_ON_GATEWAY`). Wired into `imdApiGateway.ts`, `imdClient.ts`, `providerHealthService.ts`, and `server.ts` (`/api/imd/status`, `/api/imd/current`, `/api/imd/forecast`, `/api/imd/nowcast`, plus non-blocking enrichment on `/api/weather/current`, `/api/heatwave/status`, `/api/intelligence/readiness`). Added `src/tests/imdIntegration.test.ts`.
+- **Other `.env` Live Provider Verification (IPv4, 2026-12-30):** OpenAQ v3 (`HTTP 200`), NASA FIRMS (`HTTP 200`, `transaction_limit: 5000`), NOAA NCEI CDO v2 (`HTTP 200`), Google Maps Geocoding (`HTTP 200 OK`), Supabase REST (`HTTP 200`), NDMA SACHET RSS (`HTTP 200`), Open-Meteo (`HTTP 200`), NASA POWER (`HTTP 200`), CARTO anonymous tile (`HTTP 200`). `data.gov.in` returned **`HTTP 403 Key not authorised`** (not wired in code).
+- **Security Fix (`SEC-FIRMS-1`):** `src/services/data/nasa/firms/firmsClient.ts` previously returned raw `NASA_FIRMS_MAP_KEY` inside `sourceUrl` / `rawData.sourceUrl` (exposed via `/api/data/health` and `/api/data/provenance`). Replaced with `publicSourceUrl` containing `[REDACTED]`. Covered by unit test.
 > **Live Node 22 Verification (Vercel Sandbox `sin1`, commit `1c35e5c`):**
 > - `npm run lint` (`tsc --noEmit` frontend): **PASS (`EXIT=0`, 0 errors)**
 > - `npx tsc -p tsconfig.server.json --noEmit` (backend): **PASS (`EXIT=0`, 0 errors)**
