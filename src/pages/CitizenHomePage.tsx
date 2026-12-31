@@ -96,6 +96,7 @@ export const CitizenHomePage: React.FC = () => {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Asia/Kolkata',
   }).format(new Date());
 
   const currentRisk = riskCurrent?.overallRiskLevel ?? null; // null = no validated assessment (never defaulted to Moderate)
@@ -297,21 +298,23 @@ export const CitizenHomePage: React.FC = () => {
   const block1Style = getBlock1BackgroundStyle();
 
   const [currentTime, setCurrentTime] = useState<string>(() =>
-    new Intl.DateTimeFormat('en-IN', {
+    `${new Intl.DateTimeFormat('en-IN', {
       hour: 'numeric',
       minute: '2-digit',
       hour12: true,
-    }).format(new Date())
+      timeZone: 'Asia/Kolkata',
+    }).format(new Date())} IST`
   );
 
   useEffect(() => {
     const timer = setInterval(() => {
       setCurrentTime(
-        new Intl.DateTimeFormat('en-IN', {
+        `${new Intl.DateTimeFormat('en-IN', {
           hour: 'numeric',
           minute: '2-digit',
           hour12: true,
-        }).format(new Date())
+          timeZone: 'Asia/Kolkata',
+        }).format(new Date())} IST`
       );
     }, 30000);
     return () => clearInterval(timer);

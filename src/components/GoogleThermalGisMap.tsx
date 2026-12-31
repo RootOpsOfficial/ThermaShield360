@@ -408,22 +408,33 @@ const GoogleThermalGisMapInner: React.FC<GoogleThermalGisMapProps & { apiKey: st
                     'Water & Hydration',
                     'Canopy & Tree Shade',
                   ] as GisLayerType[]
-                ).map((layer) => (
-                  <button
-                    key={layer}
-                    onClick={() => setActiveLayer(layer)}
-                    className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-all ${
-                      activeLayer === layer
-                        ? 'bg-blue-600 text-white shadow-xs font-semibold'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {layer === 'Cooling Shelters' && '❄️ '}
-                    {layer === 'Water & Hydration' && '💧 '}
-                    {layer === 'Canopy & Tree Shade' && '🌳 '}
-                    {layer}
-                  </button>
-                ))}
+                ).map((layer) => {
+                  const isUnavailableOverlay =
+                    layer === 'Thermal Stress (WBGT)' || layer === 'Heat Risk Composite';
+                  return (
+                    <button
+                      key={layer}
+                      type="button"
+                      disabled={isUnavailableOverlay}
+                      title={isUnavailableOverlay ? 'Overlay unavailable' : undefined}
+                      onClick={() => {
+                        if (!isUnavailableOverlay) setActiveLayer(layer);
+                      }}
+                      className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-all ${
+                        isUnavailableOverlay
+                          ? 'text-slate-400 bg-slate-100/70 cursor-not-allowed opacity-70'
+                          : activeLayer === layer
+                          ? 'bg-blue-600 text-white shadow-xs font-semibold'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {layer === 'Cooling Shelters' && '❄️ '}
+                      {layer === 'Water & Hydration' && '💧 '}
+                      {layer === 'Canopy & Tree Shade' && '🌳 '}
+                      {layer}
+                    </button>
+                  );
+                })}
               </div>
             </MapControl>
           )}

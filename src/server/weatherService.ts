@@ -10,6 +10,7 @@ import {
 import { fetchClimatologyBaseline } from '../services/earlyWarning/climatologyBaseline.js';
 import {
   classifyHeatwaveDay,
+  classifyWarmNight,
   detectHeatwaveEpisode,
   heatwaveAlertCode,
   interpolateMonthlyNormal,
@@ -17,6 +18,7 @@ import {
   HeatwaveAlertCode,
   HeatwaveEpisode,
   HeatwaveRegion,
+  WarmNightAssessment,
   DatedAssessment,
 } from './heatwaveClassifier.js';
 import { DataUnavailableError, freshnessStatus, STALE_MAX_AGE_MS, DataStatus } from './dataStatus.js';
@@ -34,6 +36,7 @@ const OPEN_METEO_URL = 'https://api.open-meteo.com/v1/forecast';
 const PROVIDER_NAME = 'Open-Meteo';
 const REQUEST_TIMEOUT_MS = 8000;
 const CACHE_TTL_MS = 5 * 60 * 1000; // provider "current" interval is 15 min; 5 min is safe
+const PARTIAL_CACHE_TTL_MS = 30 * 1000; // short TTL when climatology normals timed out / unavailable
 const PAST_DAYS = 3; // for episode day-count; not shown as forecast days
 const HEATWAVE_CLIMATOLOGY_THRESHOLD_C = 40;
 const CLIMATOLOGY_WAIT_MS = 3500;
@@ -43,6 +46,7 @@ export interface HeatwaveMeta {
   regionBasis: string;
   episode: HeatwaveEpisode | null;
   alertCode: HeatwaveAlertCode;
+  warmNight?: WarmNightAssessment | null;
   normalsAvailable: boolean;
   normalsSource: string | null;
   normalsReferencePeriod: string | null;
@@ -254,6 +258,10 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
   ]);
   const monthlyMax: Array<number | null> | null =
     clim && clim.available ? clim.monthlyNormals.map((m) => m.normalMaxTempC) : null;
+  const monthlyMin: Array<number | null> | null =
+    clim && clim.available && clim.monthlyNormals.some((m) => m.normalMinTempC != null)
+      ? clim.monthlyNormals.map((m) => m.normalMinTempC ?? null)
+      : null;
 
   // ---- current: validated Open-Meteo values, optionally replaced by fused model consensus ----
   let fused: ReturnType<typeof fuseMultiSourceRecords> | null = null;
@@ -299,6 +307,8 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
   const code = p.currentRaw.code;
   const current: WeatherCurrent = {
     temp: round1(temp),
+    // NOTE: WeatherCurrent.feelsLike is typed as non-nullable `number` in src/server/types.ts;
+    // keep temp fallback until the shared contract allows `number | null` (SCI-06).
     feelsLike: hi !== null ? round1(hi) : round1(temp),
     humidity: Math.round(rh),
     windSpeed: round1(windKmh),
@@ -398,6 +408,11 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
 
   const episode = detectHeatwaveEpisode(assessments, p.todayIso);
   const normalsAvailable = !!monthlyMax && daily.some((x) => x.normalTmaxC !== null && x.normalTmaxC !== undefined);
+  const todayRaw = p.dailyRaw.get(p.todayIso);
+  const todayNormalMin = monthlyMin ? interpolateMonthlyNormal(monthlyMin, p.todayIso) : null;
+  const warmNight: WarmNightAssessment | null = todayRaw
+    ? classifyWarmNight(todayRaw.tMin, todayNormalMin, todayRaw.tMax, region)
+    : null;
 
   const heatwave: HeatwaveMeta = {
     region,
@@ -409,6 +424,7 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
         : 'Plains criteria applied (default; pass explicit isCoastal flag for unlisted coastal locations)',
     episode,
     alertCode: episode ? heatwaveAlertCode(episode) : 'GREEN',
+    warmNight,
     normalsAvailable,
     normalsSource: clim && clim.available ? `${clim.provider} — ${clim.dataset}` : null,
     normalsReferencePeriod: clim && clim.available ? clim.referencePeriod : null,
@@ -444,9 +460,14 @@ export async function fetchWeatherData(lat: number, lng: number): Promise<Weathe
   const cached = cacheGet(cacheKey);
   const now = Date.now();
 
-  if (cached && now - cached.fetchedAtMs < CACHE_TTL_MS) {
-    const fresh = withStale(cached, now);
-    if (fresh) return fresh;
+  if (cached) {
+    // Use a short TTL when climatology normals were unavailable (e.g. cold-start NASA POWER timeout)
+    // so transient timeouts recover rapidly instead of sticking INDETERMINATE for 5 minutes.
+    const ttl = cached.result.heatwave.normalsAvailable ? CACHE_TTL_MS : PARTIAL_CACHE_TTL_MS;
+    if (now - cached.fetchedAtMs < ttl) {
+      const fresh = withStale(cached, now);
+      if (fresh) return fresh;
+    }
   }
 
   const existing = inFlight.get(cacheKey);

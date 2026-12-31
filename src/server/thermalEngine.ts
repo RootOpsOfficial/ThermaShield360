@@ -220,16 +220,32 @@ export function calculateSaturationVapourPressureHpa(tempC: number): number {
  * LIMITATIONS: Not a 6-directional shortwave/longwave radiation balance (e.g., RayMan/SOLWEIG).
  * Nighttime approximation assumes MRT = Ta when shortwave radiation <= 0 and no longwave
  * dataset is available. Daytime heating uses an empirical GHI-and-wind factor.
+ * Converts 10 m meteorological wind speed to 2 m chest height via `wind10mTo2m`
+ * (consistent with `estimateGlobeTemp`; UTCI polynomial itself still uses 10 m wind).
+ * Returns NaN if solar irradiance exceeds 1500 W/m² (matching `estimateGlobeTemp`).
  */
 export function estimateMeanRadiantTemperature(
   tempC: number,
   solarIrradianceW: number,
-  windSpeedMs: number = 1.0
+  windSpeedMs: number = 1.0,
+  options?: WbgtOptions
 ): number {
-  if (!Number.isFinite(tempC) || !Number.isFinite(solarIrradianceW) || solarIrradianceW <= 0) {
+  if (!Number.isFinite(tempC) || !Number.isFinite(solarIrradianceW)) {
+    return NaN;
+  }
+  if (solarIrradianceW > 1500) {
+    return NaN;
+  }
+  if (solarIrradianceW <= 0) {
     return tempC;
   }
-  const safeWind = Number.isFinite(windSpeedMs) ? Math.max(0.5, windSpeedMs) : 1.0;
+  const wind2m =
+    !Number.isFinite(windSpeedMs) || windSpeedMs <= 0
+      ? 1.0
+      : options?.windHeightM === 2
+      ? windSpeedMs
+      : wind10mTo2m(windSpeedMs, options?.roughnessLengthM);
+  const safeWind = Math.max(0.5, wind2m);
   const deltaMrt = (solarIrradianceW * 0.02) / (1 + 0.08 * safeWind);
   return Math.round((tempC + deltaMrt) * 10) / 10;
 }

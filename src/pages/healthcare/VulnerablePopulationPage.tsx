@@ -12,9 +12,28 @@ import {
 } from 'lucide-react';
 
 export const VulnerablePopulationPage: React.FC = () => {
-  const { summary, setActiveHealthcarePage } = useHealthcare();
+  const { summary, isLoading, apiError, setActiveHealthcarePage } = useHealthcare();
 
-  if (!summary) return null;
+  if (isLoading) {
+    return (
+      <div className="bg-white/80 backdrop-blur-xl border border-black/5 rounded-3xl p-8 shadow-xs flex flex-col items-center justify-center min-h-[320px] text-center gap-3">
+        <div className="w-7 h-7 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm font-bold text-slate-800">Loading vulnerable population data...</p>
+      </div>
+    );
+  }
+
+  if (!summary) {
+    return (
+      <div className="bg-white/80 backdrop-blur-xl border border-black/5 rounded-3xl p-8 shadow-xs flex flex-col items-center justify-center min-h-[320px] text-center gap-3">
+        <Info className="w-6 h-6 text-amber-500" />
+        <p className="text-sm font-bold text-slate-900">Vulnerable population data unavailable</p>
+        <p className="text-xs text-slate-500 max-w-md">
+          {apiError || 'Select a monitoring location to view demographic vulnerability breakdowns.'}
+        </p>
+      </div>
+    );
+  }
 
   const areas = summary.highRiskAreas || [];
   const totalVulnerable = areas.reduce((acc, a) => acc + (a.vulnerablePopulation ?? 0), 0);

@@ -61,10 +61,10 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [isLocatingGps, setIsLocatingGps] = useState<boolean>(false);
 
   const [currentLocation, setCurrentLocation] = useState<ActiveLocationState>({
-    name: 'Gangapur Road, Canada Corner, Nashik',
-    shortName: 'Gangapur Road, Nashik',
-    lat: 20.0082,
-    lng: 73.7691,
+    name: 'No location selected',
+    shortName: 'Select location',
+    lat: NaN,
+    lng: NaN,
     isUserLocation: false,
   });
 
@@ -87,6 +87,18 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const lat = targetLat !== undefined ? targetLat : currentLocation.lat;
       const lng = targetLng !== undefined ? targetLng : currentLocation.lng;
       const q = locationQuery !== undefined ? locationQuery : currentLocation.name;
+
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        const [profRes, settRes] = await Promise.all([
+          fetch('/api/healthcare/workspace/profile'),
+          fetch('/api/healthcare/workspace/settings'),
+        ]);
+        if (profRes.ok) setFacilityProfile(await profRes.json());
+        if (settRes.ok) setSettings(await settRes.json());
+        setSummary(null);
+        setSelectedRiskArea(null);
+        return;
+      }
 
       const summaryUrl = `/api/healthcare/workspace/summary?lat=${lat}&lng=${lng}&q=${encodeURIComponent(q)}&isUserLocation=${isUserLocation ? 'true' : 'false'}`;
 
@@ -146,7 +158,7 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   useEffect(() => {
     if (!isAuthenticated || workspace !== 'healthcare') return;
-    fetchHealthcareData(false, 20.0082, 73.7691, 'Gangapur Road, Canada Corner, Nashik', false);
+    fetchHealthcareData(false);
   }, [isAuthenticated, workspace]);
 
   const setLocation = useCallback(async (loc: {

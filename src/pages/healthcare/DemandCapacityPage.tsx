@@ -18,13 +18,42 @@ import {
 export const DemandCapacityPage: React.FC = () => {
   const {
     summary,
+    isLoading,
+    apiError,
     setActiveHealthcarePage,
     currentLocation,
     detectUserGpsLocation,
     isLocatingGps,
   } = useHealthcare();
 
-  if (!summary) return null;
+  if (isLoading) {
+    return (
+      <div className="bg-white/80 backdrop-blur-xl border border-black/5 rounded-3xl p-8 shadow-xs flex flex-col items-center justify-center min-h-[320px] text-center gap-3">
+        <div className="w-7 h-7 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm font-bold text-slate-800">Loading demand & capacity data...</p>
+      </div>
+    );
+  }
+
+  if (!summary) {
+    return (
+      <div className="bg-white/80 backdrop-blur-xl border border-black/5 rounded-3xl p-8 shadow-xs flex flex-col items-center justify-center min-h-[320px] text-center gap-3">
+        <AlertTriangle className="w-6 h-6 text-amber-500" />
+        <p className="text-sm font-bold text-slate-900">Demand & capacity data unavailable</p>
+        <p className="text-xs text-slate-500 max-w-md">
+          {apiError || 'Select a monitoring location or use GPS to load demand and capacity intelligence.'}
+        </p>
+        <button
+          type="button"
+          onClick={detectUserGpsLocation}
+          disabled={isLocatingGps}
+          className="mt-1 px-4 py-2 rounded-2xl bg-slate-900 hover:bg-black text-white text-xs font-bold transition-all disabled:opacity-50"
+        >
+          {isLocatingGps ? 'Locating...' : 'Use My GPS Location'}
+        </button>
+      </div>
+    );
+  }
 
   const demandCapacity = summary.demandCapacity;
   const isEntered = demandCapacity.isCapacityEntered && demandCapacity.availableCapacityBeds !== null;

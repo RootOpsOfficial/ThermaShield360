@@ -28,6 +28,7 @@ export const HealthCommandCenterPage: React.FC = () => {
     summary,
     isLoading,
     isRefreshing,
+    apiError,
     refreshHealthcareData,
     setActiveHealthcarePage,
     setSelectedRiskArea,
@@ -39,12 +40,32 @@ export const HealthCommandCenterPage: React.FC = () => {
 
   const [showValidationCenter, setShowValidationCenter] = useState(false);
 
-  if (isLoading || !summary) {
+  if (isLoading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[460px] text-slate-500 text-sm gap-3">
         <div className="w-8 h-8 border-3 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
         <p className="font-bold text-slate-700 text-base">Connecting to Health Command Center Feed...</p>
         <p className="text-xs text-slate-400">Loading weather data & modelled healthcare impact</p>
+      </div>
+    );
+  }
+
+  if (!summary) {
+    return (
+      <div className="bg-white/80 backdrop-blur-xl border border-black/5 rounded-3xl p-8 shadow-xs flex flex-col items-center justify-center min-h-[380px] text-center gap-3">
+        <AlertTriangle className="w-7 h-7 text-amber-500" />
+        <p className="font-bold text-slate-900 text-base">No monitoring location selected</p>
+        <p className="text-xs text-slate-500 max-w-md">
+          {apiError || 'Select a location from the header selector or use your GPS coordinates to load health command center telemetry.'}
+        </p>
+        <button
+          type="button"
+          onClick={detectUserGpsLocation}
+          disabled={isLocatingGps}
+          className="mt-1 px-4 py-2 rounded-2xl bg-slate-900 hover:bg-black text-white text-xs font-bold transition-all disabled:opacity-50"
+        >
+          {isLocatingGps ? 'Locating...' : 'Use My GPS Location'}
+        </button>
       </div>
     );
   }
@@ -508,28 +529,28 @@ export const HealthCommandCenterPage: React.FC = () => {
                     <div className="bg-white/80 p-1.5 rounded-xl border border-slate-100">
                       <span className="text-[9px] text-slate-400 font-bold uppercase block">Total Vuln</span>
                       <span className="text-xs font-black text-rose-700 block">
-                        {(area.totalVulnerable || area.vulnerablePopulation || 0).toLocaleString()}
+                        {(area.totalVulnerable ?? area.vulnerablePopulation) != null ? fmtInt(area.totalVulnerable ?? area.vulnerablePopulation) : '—'}
                       </span>
                     </div>
 
                     <div className="bg-white/80 p-1.5 rounded-xl border border-slate-100">
                       <span className="text-[9px] text-slate-400 font-bold uppercase block">Seniors 65+</span>
                       <span className="text-xs font-bold text-slate-800 block">
-                        {(area.seniors65Plus || area.vulnerabilityBreakdown?.elderly65Plus || 0).toLocaleString()}
+                        {(area.seniors65Plus ?? area.vulnerabilityBreakdown?.elderly65Plus) != null ? fmtInt(area.seniors65Plus ?? area.vulnerabilityBreakdown?.elderly65Plus) : '—'}
                       </span>
                     </div>
 
                     <div className="bg-white/80 p-1.5 rounded-xl border border-slate-100">
                       <span className="text-[9px] text-slate-400 font-bold uppercase block">Outdoor Wrk</span>
                       <span className="text-xs font-bold text-slate-800 block">
-                        {(area.outdoorWorkers || area.vulnerabilityBreakdown?.outdoorWorkers || 0).toLocaleString()}
+                        {(area.outdoorWorkers ?? area.vulnerabilityBreakdown?.outdoorWorkers) != null ? fmtInt(area.outdoorWorkers ?? area.vulnerabilityBreakdown?.outdoorWorkers) : '—'}
                       </span>
                     </div>
 
                     <div className="bg-white/80 p-1.5 rounded-xl border border-slate-100">
                       <span className="text-[9px] text-slate-400 font-bold uppercase block">Chronic Comorb</span>
                       <span className="text-xs font-bold text-slate-800 block">
-                        {(area.chronicComorbidities || area.vulnerabilityBreakdown?.chronicConditions || 0).toLocaleString()}
+                        {(area.chronicComorbidities ?? area.vulnerabilityBreakdown?.chronicConditions) != null ? fmtInt(area.chronicComorbidities ?? area.vulnerabilityBreakdown?.chronicConditions) : '—'}
                       </span>
                     </div>
 

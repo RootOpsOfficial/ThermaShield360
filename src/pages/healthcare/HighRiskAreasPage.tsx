@@ -389,7 +389,7 @@ export const HighRiskAreasPage: React.FC = () => {
                   <InfoTooltip text="Estimated number of people belonging to one or more configured heat-vulnerable groups. Overlap between groups is accounted for where possible." />
                 </span>
                 <span className="text-lg font-black text-rose-700 my-1 block">
-                  {(activeArea.totalVulnerable || activeArea.vulnerablePopulation || 0).toLocaleString()}
+                  {(activeArea.totalVulnerable ?? activeArea.vulnerablePopulation) != null ? fmtInt(activeArea.totalVulnerable ?? activeArea.vulnerablePopulation) : '—'}
                 </span>
                 <span className="text-[9px] font-bold text-rose-800 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
                   {activeArea.sources?.totalVulnerable || 'THERMASHIELD ESTIMATED'}
@@ -401,7 +401,7 @@ export const HighRiskAreasPage: React.FC = () => {
                   Seniors (65+)
                 </span>
                 <span className="text-lg font-black text-slate-900 my-1 block">
-                  {(activeArea.seniors65Plus || activeArea.vulnerabilityBreakdown?.elderly65Plus || 0).toLocaleString()}
+                  {(activeArea.seniors65Plus ?? activeArea.vulnerabilityBreakdown?.elderly65Plus) != null ? fmtInt(activeArea.seniors65Plus ?? activeArea.vulnerabilityBreakdown?.elderly65Plus) : '—'}
                 </span>
                 <span className="text-[9px] font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
                   {activeArea.sources?.seniors65Plus || 'OFFICIAL CENSUS 2011'}
@@ -414,7 +414,7 @@ export const HighRiskAreasPage: React.FC = () => {
                   <InfoTooltip text="Estimated from available occupational/workforce data when direct ward-level outdoor-worker records are unavailable." />
                 </span>
                 <span className="text-lg font-black text-slate-900 my-1 block">
-                  {(activeArea.outdoorWorkers || activeArea.vulnerabilityBreakdown?.outdoorWorkers || 0).toLocaleString()}
+                  {(activeArea.outdoorWorkers ?? activeArea.vulnerabilityBreakdown?.outdoorWorkers) != null ? fmtInt(activeArea.outdoorWorkers ?? activeArea.vulnerabilityBreakdown?.outdoorWorkers) : '—'}
                 </span>
                 <span className="text-[9px] font-bold text-blue-800 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
                   {activeArea.sources?.outdoorWorkers || 'ESTIMATED OUTDOOR-EXPOSED WORKERS'}
@@ -427,7 +427,7 @@ export const HighRiskAreasPage: React.FC = () => {
                   <InfoTooltip text="Source-dependent health estimate. Ward-level values are used when authorized data is available; otherwise an appropriately labelled geographic estimate is shown." />
                 </span>
                 <span className="text-lg font-black text-slate-900 my-1 block">
-                  {(activeArea.chronicComorbidities || activeArea.vulnerabilityBreakdown?.chronicConditions || 0).toLocaleString()}
+                  {(activeArea.chronicComorbidities ?? activeArea.vulnerabilityBreakdown?.chronicConditions) != null ? fmtInt(activeArea.chronicComorbidities ?? activeArea.vulnerabilityBreakdown?.chronicConditions) : '—'}
                 </span>
                 <span className="text-[9px] font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
                   {activeArea.sources?.chronicComorbidities || 'DISTRICT HEALTH ESTIMATE'}
@@ -552,10 +552,10 @@ export const HighRiskAreasPage: React.FC = () => {
           {areas.length > 0 ? (
             areas.map((ward, idx) => {
               const isSelected = activeArea?.wardId === ward.wardId;
-              const totalVuln = ward.totalVulnerable || ward.vulnerablePopulation || 0;
-              const seniors = ward.seniors65Plus || ward.vulnerabilityBreakdown?.elderly65Plus || 0;
-              const outdoor = ward.outdoorWorkers || ward.vulnerabilityBreakdown?.outdoorWorkers || 0;
-              const chronic = ward.chronicComorbidities || ward.vulnerabilityBreakdown?.chronicConditions || 0;
+              const totalVuln = ward.totalVulnerable ?? ward.vulnerablePopulation ?? null;
+              const seniors = ward.seniors65Plus ?? ward.vulnerabilityBreakdown?.elderly65Plus ?? null;
+              const outdoor = ward.outdoorWorkers ?? ward.vulnerabilityBreakdown?.outdoorWorkers ?? null;
+              const chronic = ward.chronicComorbidities ?? ward.vulnerabilityBreakdown?.chronicConditions ?? null;
 
               return (
                 <div
@@ -614,7 +614,7 @@ export const HighRiskAreasPage: React.FC = () => {
                         <InfoTooltip text="Estimated number of people belonging to one or more configured heat-vulnerable groups. Overlap between groups is accounted for where possible." />
                       </span>
                       <span className="text-base sm:text-lg font-black text-rose-700 my-0.5 block">
-                        {totalVuln.toLocaleString()}
+                        {totalVuln != null ? fmtInt(totalVuln) : '—'}
                       </span>
                       <span className="text-[9px] font-bold text-rose-800 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 truncate">
                         {ward.sources?.totalVulnerable || 'THERMASHIELD ESTIMATED'}
@@ -627,7 +627,7 @@ export const HighRiskAreasPage: React.FC = () => {
                         SENIORS (65+)
                       </span>
                       <span className="text-base sm:text-lg font-black text-slate-900 my-0.5 block">
-                        {seniors.toLocaleString()}
+                        {seniors != null ? fmtInt(seniors) : '—'}
                       </span>
                       <span className="text-[9px] font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 truncate">
                         {ward.sources?.seniors65Plus || 'OFFICIAL CENSUS 2011'}
@@ -641,7 +641,7 @@ export const HighRiskAreasPage: React.FC = () => {
                         <InfoTooltip text="Estimated from available occupational/workforce data when direct ward-level outdoor-worker records are unavailable." />
                       </span>
                       <span className="text-base sm:text-lg font-black text-slate-900 my-0.5 block">
-                        {outdoor.toLocaleString()}
+                        {outdoor != null ? fmtInt(outdoor) : '—'}
                       </span>
                       <span className="text-[9px] font-bold text-blue-800 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 truncate">
                         {ward.sources?.outdoorWorkers || 'ESTIMATED OUTDOOR-EXPOSED WORKERS'}
@@ -655,7 +655,7 @@ export const HighRiskAreasPage: React.FC = () => {
                         <InfoTooltip text="Source-dependent health estimate. Ward-level values are used when authorized data is available; otherwise an appropriately labelled geographic estimate is shown." />
                       </span>
                       <span className="text-base sm:text-lg font-black text-slate-900 my-0.5 block">
-                        {chronic.toLocaleString()}
+                        {chronic != null ? fmtInt(chronic) : '—'}
                       </span>
                       <span className="text-[9px] font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 truncate">
                         {ward.sources?.chronicComorbidities || 'DISTRICT HEALTH ESTIMATE'}

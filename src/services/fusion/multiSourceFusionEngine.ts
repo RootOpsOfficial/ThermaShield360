@@ -66,7 +66,11 @@ export interface GroundObservationTruth {
   windSpeedMs: number | null;
   observedAt: string | null;
   nwpBiasDegC: number | null;
+  biasNote?: string | null;
 }
+
+const MAX_BIAS_TIME_DIFF_MS = 60 * 60 * 1000; // 60 minutes
+const MAX_BIAS_DISTANCE_KM = 25;
 
 export interface FusedConsensusMeteorology {
   fusedTemperatureC: number | null;
@@ -338,16 +342,52 @@ export function fuseMultiSourceRecords(
   const climatologicalAnomalyDegC: number | null = null;
 
   // Ground Observation Truth & Bias Offset (Obs - Fused NWP)
-  const groundObservation: GroundObservationTruth | null = liveObs && typeof liveObs.temperatureC === 'number'
-    ? {
-        source: liveObs.source,
-        temperatureC: liveObs.temperatureC,
-        relativeHumidityPercent: liveObs.relativeHumidityPercent,
-        windSpeedMs: liveObs.windSpeedMs,
-        observedAt: liveObs.validTime,
-        nwpBiasDegC: Math.round((liveObs.temperatureC - fusedTemp) * 10) / 10,
-      }
-    : null;
+  // Gate bias strictly on aligned valid time (|Δt| <= 60 min) and spatial proximity (<= 25 km).
+  const activeValidTimes = activeRecords
+    .map((r) => (r.validTime ? Date.parse(r.validTime) : NaN))
+    .filter((ms) => Number.isFinite(ms));
+  const consensusValidTimeMs =
+    activeValidTimes.length > 0
+      ? activeValidTimes.reduce((a, b) => a + b, 0) / activeValidTimes.length
+      : null;
+
+  let groundObservation: GroundObservationTruth | null = null;
+  if (liveObs && typeof liveObs.temperatureC === 'number') {
+    const obsTimeMs = liveObs.validTime ? Date.parse(liveObs.validTime) : NaN;
+    const obsDistKm =
+      typeof liveObs.spatialDistanceKm === 'number' && Number.isFinite(liveObs.spatialDistanceKm)
+        ? liveObs.spatialDistanceKm
+        : null;
+    const timeDiffMin =
+      Number.isFinite(obsTimeMs) && consensusValidTimeMs !== null
+        ? Math.round(Math.abs(obsTimeMs - consensusValidTimeMs) / 60_000)
+        : null;
+    const timeAligned = timeDiffMin !== null && timeDiffMin * 60_000 <= MAX_BIAS_TIME_DIFF_MS;
+    const distAligned = obsDistKm !== null && obsDistKm <= MAX_BIAS_DISTANCE_KM;
+
+    let nwpBiasDegC: number | null = null;
+    let biasNote: string | null = null;
+    if (timeAligned && distAligned) {
+      nwpBiasDegC = Math.round((liveObs.temperatureC - fusedTemp) * 10) / 10;
+    } else {
+      const reasons: string[] = [];
+      if (timeDiffMin === null) reasons.push('observation/consensus valid time unavailable');
+      else if (!timeAligned) reasons.push(`valid-time gap ${timeDiffMin}m > 60m`);
+      if (obsDistKm === null) reasons.push('station distance unknown');
+      else if (!distAligned) reasons.push(`station distance ${obsDistKm} km > ${MAX_BIAS_DISTANCE_KM} km`);
+      biasNote = `NWP bias withheld (${reasons.join('; ')})`;
+    }
+
+    groundObservation = {
+      source: liveObs.source,
+      temperatureC: liveObs.temperatureC,
+      relativeHumidityPercent: liveObs.relativeHumidityPercent,
+      windSpeedMs: liveObs.windSpeedMs,
+      observedAt: liveObs.validTime,
+      nwpBiasDegC,
+      biasNote,
+    };
+  }
 
   const agreementMatrix: InterModelAgreementMatrix = {
     spreadTempDegC: spreadTemp,

@@ -69,30 +69,58 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
         return res.json();
       };
-      const [sumRes, wardsRes, actRes, resRes, alertRes] = await Promise.all([
-        fetch('/api/municipal/summary').then(parseOkJson),
-        fetch('/api/municipal/wards').then(parseOkJson),
-        fetch('/api/municipal/actions').then(parseOkJson),
-        fetch('/api/municipal/resources').then(parseOkJson),
-        fetch('/api/municipal/alerts').then(parseOkJson),
-      ]);
+      const endpoints = [
+        { name: 'summary', url: '/api/municipal/summary' },
+        { name: 'wards', url: '/api/municipal/wards' },
+        { name: 'actions', url: '/api/municipal/actions' },
+        { name: 'resources', url: '/api/municipal/resources' },
+        { name: 'alerts', url: '/api/municipal/alerts' },
+      ];
+      const [sumSettled, wardsSettled, actSettled, resSettled, alertSettled] = await Promise.allSettled(
+        endpoints.map((ep) => fetch(ep.url).then(parseOkJson))
+      );
 
-      if (sumRes && !sumRes.error) {
-        setSummary(sumRes);
+      const failures: string[] = [];
+
+      if (sumSettled.status === 'fulfilled') {
+        if (sumSettled.value && !sumSettled.value.error) {
+          setSummary(sumSettled.value);
+        } else {
+          failures.push('summary');
+        }
+      } else {
+        failures.push('summary');
       }
-      if (Array.isArray(wardsRes)) {
+
+      if (wardsSettled.status === 'fulfilled' && Array.isArray(wardsSettled.value)) {
+        const wardsRes = wardsSettled.value;
         setWards(wardsRes);
         // Default selected ward to highest risk if not selected
         setSelectedWard((prev) => prev || (wardsRes.length > 0 ? wardsRes[0] : null));
+      } else {
+        failures.push('wards');
       }
-      if (Array.isArray(actRes)) {
-        setActions(actRes);
+
+      if (actSettled.status === 'fulfilled' && Array.isArray(actSettled.value)) {
+        setActions(actSettled.value);
+      } else {
+        failures.push('actions');
       }
-      if (Array.isArray(resRes)) {
-        setResources(resRes);
+
+      if (resSettled.status === 'fulfilled' && Array.isArray(resSettled.value)) {
+        setResources(resSettled.value);
+      } else {
+        failures.push('resources');
       }
-      if (Array.isArray(alertRes)) {
-        setAlerts(alertRes);
+
+      if (alertSettled.status === 'fulfilled' && Array.isArray(alertSettled.value)) {
+        setAlerts(alertSettled.value);
+      } else {
+        failures.push('alerts');
+      }
+
+      if (failures.length > 0) {
+        setApiError(`Some municipal feeds are unavailable: ${failures.join(', ')}.`);
       }
     } catch (err: any) {
       console.error('Failed to load municipal data:', err);

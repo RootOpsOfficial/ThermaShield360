@@ -373,7 +373,7 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (coreFailure) setApiError(coreFailure);
       const now = new Date();
       setLastUpdatedTime(
-        now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        `${now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} IST`
       );
     } catch (err: any) {
       if (err?.name === 'AbortError' || signal.aborted) return;

@@ -111,6 +111,10 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
   if (process.env.NODE_ENV === 'production') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src 'self' https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self';"
+    );
   }
   next();
 });
@@ -359,7 +363,8 @@ app.get('/api/health/diagnostics', async (_req: Request, res: Response) => {
     });
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-    res.status(500).json({ status: 'degraded', error: err?.message || 'Diagnostic error' });
+    console.error('Error in /api/health/diagnostics:', err);
+    res.status(500).json({ status: 'degraded', error: 'Diagnostic error' });
   }
 });
 
@@ -801,7 +806,7 @@ app.get('/api/citizen/heat-impact', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/citizen/heat-impact:', err);
-    res.status(500).json({ error: err?.message || 'Failed to evaluate human heat impact' });
+    res.status(500).json({ error: 'Failed to evaluate human heat impact' });
   }
 });
 
@@ -1807,7 +1812,7 @@ app.get('/api/risk/long-range-warning', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('[ThermaShield] /api/risk/long-range-warning failed:', err?.message || err);
-    res.status(500).json({ error: err?.message || 'Failed to generate early warning report' });
+    res.status(500).json({ error: 'Failed to generate early warning report' });
   }
 });
 
@@ -1889,6 +1894,7 @@ app.get('/api/heatwave/status', async (req: Request, res: Response) => {
     thresholdTemp: IMD_HEATWAVE_CRITERIA.minTmaxC[meta.region],
     departureFromNormalDegC: today?.departureC ?? null,
     normalTmaxC: today?.normalTmaxC ?? null,
+    warmNight: meta.warmNight ?? null,
     imdOfficialDeparture,
     durationDays: ep?.episodeLengthDays ?? 0,
     dayOfEpisode: ep?.dayOfEpisode ?? 0,
@@ -2896,7 +2902,8 @@ app.get('/api/db/status', async (_req: Request, res: Response) => {
     });
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-    res.status(500).json({ error: err?.message || 'Database check failed' });
+    console.error('Error in /api/db/status:', err);
+    res.status(500).json({ error: 'Database check failed' });
   }
 });
 
@@ -2948,7 +2955,7 @@ app.get('/api/wards/:id', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error(`Error in /api/wards/${req.params.id}:`, err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch ward' });
+    res.status(500).json({ error: 'Failed to fetch ward' });
   }
 });
 
@@ -2961,7 +2968,7 @@ app.get('/api/wards/:id/demographics', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error(`Error in /api/wards/${req.params.id}/demographics:`, err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch ward demographics' });
+    res.status(500).json({ error: 'Failed to fetch ward demographics' });
   }
 });
 
@@ -2975,7 +2982,7 @@ app.get('/api/protection-assets', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/protection-assets:', err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch protection assets' });
+    res.status(500).json({ error: 'Failed to fetch protection assets' });
   }
 });
 
@@ -2988,7 +2995,7 @@ app.get('/api/healthcare', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/healthcare:', err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch healthcare facilities' });
+    res.status(500).json({ error: 'Failed to fetch healthcare facilities' });
   }
 });
 
@@ -3001,7 +3008,7 @@ app.get('/api/municipal/risk', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/municipal/risk:', err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch municipal risk snapshots' });
+    res.status(500).json({ error: 'Failed to fetch municipal risk snapshots' });
   }
 });
 
@@ -3019,7 +3026,7 @@ app.get('/api/weather/observations', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/weather/observations:', err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch weather observations' });
+    res.status(500).json({ error: 'Failed to fetch weather observations' });
   }
 });
 
@@ -3037,7 +3044,7 @@ app.get('/api/weather/forecasts', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/weather/forecasts:', err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch weather forecasts' });
+    res.status(500).json({ error: 'Failed to fetch weather forecasts' });
   }
 });
 

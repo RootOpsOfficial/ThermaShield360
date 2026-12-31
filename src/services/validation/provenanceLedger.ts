@@ -64,22 +64,29 @@ export interface ProvenanceLedgerState {
   auditResults: Record<string, ValidationAuditResult>;
 }
 
-let activeLedger: ProvenanceLedgerState | null = null;
-let lastIngestTime = 0;
-let lastIngestKey = '';
+interface LedgerCacheEntry {
+  ledger: ProvenanceLedgerState;
+  timestamp: number;
+}
+
 const LEDGER_TTL_MS = 60 * 1000; // 60 seconds cache
+const MAX_LEDGER_CACHE_ENTRIES = 20;
+const ledgerCache = new Map<string, LedgerCacheEntry>();
+const ledgerInFlight = new Map<string, Promise<ProvenanceLedgerState>>();
 
 export function clearProvenanceCache(): void {
-  activeLedger = null;
-  lastIngestTime = 0;
-  lastIngestKey = '';
+  ledgerCache.clear();
+  ledgerInFlight.clear();
 }
 
 export function getCachedProvenanceLedger(lat: number, lng: number): ProvenanceLedgerState | null {
   const locationKey = `${lat.toFixed(4)}:${lng.toFixed(4)}`;
   const now = Date.now();
-  if (activeLedger && now - lastIngestTime < LEDGER_TTL_MS && lastIngestKey === locationKey) {
-    return activeLedger;
+  const cached = ledgerCache.get(locationKey);
+  if (cached && now - cached.timestamp < LEDGER_TTL_MS) {
+    ledgerCache.delete(locationKey);
+    ledgerCache.set(locationKey, cached);
+    return cached.ledger;
   }
   return null;
 }
@@ -89,12 +96,23 @@ export async function ingestAndAuditAllSources(
   lng: number,
   forceRefresh = false
 ): Promise<ProvenanceLedgerState> {
-  // Location-keyed cache — changing location always invalidates
+  // Location-keyed bounded LRU cache with single-flight deduplication
   const locationKey = `${lat.toFixed(4)}:${lng.toFixed(4)}`;
   const now = Date.now();
-  if (!forceRefresh && activeLedger && now - lastIngestTime < LEDGER_TTL_MS && lastIngestKey === locationKey) {
-    return activeLedger;
+  if (!forceRefresh) {
+    const cached = ledgerCache.get(locationKey);
+    if (cached && now - cached.timestamp < LEDGER_TTL_MS) {
+      ledgerCache.delete(locationKey);
+      ledgerCache.set(locationKey, cached);
+      return cached.ledger;
+    }
+    const existingFlight = ledgerInFlight.get(locationKey);
+    if (existingFlight) {
+      return existingFlight;
+    }
   }
+
+  const runIngest = async (): Promise<ProvenanceLedgerState> => {
 
   // Stagger all Open-Meteo-domain providers sequentially (including ERA5 archive proxy)
   // to avoid burst IP rate-limits. Never clear IP-wide cooldown on location changes.
@@ -230,15 +248,29 @@ export async function ingestAndAuditAllSources(
     .filter((e) => records.some((r) => r.id === e.rec.id))
     .map((e) => buildEntry(e.rec, e.variable, e.val, e.unit, e.type, e.details));
 
-  activeLedger = {
+  const ledger: ProvenanceLedgerState = {
     lastUpdated: new Date().toISOString(),
     location: { lat, lng },
     entries,
     records,
     auditResults,
   };
-  lastIngestTime = now;
-  lastIngestKey = locationKey;
+  ledgerCache.delete(locationKey);
+  ledgerCache.set(locationKey, { ledger, timestamp: Date.now() });
+  while (ledgerCache.size > MAX_LEDGER_CACHE_ENTRIES) {
+    const oldestKey = ledgerCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    ledgerCache.delete(oldestKey);
+  }
+  return ledger;
+  };
 
-  return activeLedger;
+  if (forceRefresh) {
+    return runIngest();
+  }
+  const promise = runIngest().finally(() => {
+    ledgerInFlight.delete(locationKey);
+  });
+  ledgerInFlight.set(locationKey, promise);
+  return promise;
 }

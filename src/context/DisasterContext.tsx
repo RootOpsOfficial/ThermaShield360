@@ -364,13 +364,13 @@ export const DisasterProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const count = (r: string) => live.filter((a) => a.heatRisk === r).length;
       setAffectedAreas(hydrated);
       setSelectedArea((prev) => (prev ? hydrated.find((a) => a.id === prev.id) ?? prev : prev));
-      setDataStatus(live.length > 0 ? 'LIVE' : 'UNAVAILABLE');
+      setDataStatus(live.length > 0 ? 'MODELLED' : 'UNAVAILABLE');
       const t = body.dataTime ? new Date(body.dataTime) : null;
       setSummary((prev) => ({
         ...prev,
-        currentDateTime: new Date().toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
-        dataStatus: live.length > 0 ? 'LIVE' : 'UNAVAILABLE',
-        lastUpdated: `Open-Meteo model analysis${t ? ` • data time ${t.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''} • ${body.withData}/${body.requested} points`,
+        currentDateTime: `${new Date().toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} IST`,
+        dataStatus: live.length > 0 ? 'MODELLED' : 'UNAVAILABLE',
+        lastUpdated: `Open-Meteo model analysis${t ? ` • data time ${t.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} IST` : ''} • ${body.withData}/${body.requested} points`,
         regionalHeatStatus: {
           ...prev.regionalHeatStatus,
           currentPeakTempC: peak,
@@ -425,7 +425,7 @@ export const DisasterProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const updateTaskStatus = useCallback((taskId: string, status: ResponseStatusType) => {
-    const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+    const nowTime = `${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} IST`;
     setResponseTasks((prev) =>
       prev.map((t) =>
         t.id === taskId

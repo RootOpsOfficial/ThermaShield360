@@ -11,9 +11,9 @@
  *  • climatological baseline ......... NASA POWER 20-year monthly climatology
  *                                       (Jan 2001 – Dec 2020, MERRA-2 assimilated)
  *
- * IMD is **never** fabricated. The official IMD Mausam programmatic feed requires
- * authorization that is not available in this environment, so IMD is reported strictly
- * as NOT AVAILABLE in `dataBasis.unavailableSources` and never contributes a number.
+ * IMD is **never** fabricated. When IMD backend credentials are configured and live,
+ * status is reported dynamically from the provenance ledger; otherwise IMD is reported
+ * strictly as NOT AVAILABLE in `dataBasis.unavailableSources` and never contributes a number.
  *
  * Long-lead (1 – 12 month) horizons carry no operational forecast skill. Instead of
  * inventing an "arrival window", those horizons report the location's REAL
@@ -21,6 +21,7 @@
  */
 
 import { classifyHeatwaveDay } from './heatwaveClassifier.js';
+import { getImdGatewayConfigStatus } from '../services/data/imd/imdApiGateway.js';
 import {
   EarlyWarningHorizon,
   EvidenceBasis,
@@ -98,6 +99,18 @@ function monthLabelFromIndex(monthIndex: number): string {
   return MONTH_LABELS[((monthIndex % 12) + 12) % 12];
 }
 
+/** Calendar year and 0-based month index in Asia/Kolkata (prevents UTC midnight 1st-of-month drift). */
+function istYearMonth(date: Date): { year: number; monthIndex: number } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(date);
+  const year = Number(parts.find((p) => p.type === 'year')?.value ?? date.getUTCFullYear());
+  const month = Number(parts.find((p) => p.type === 'month')?.value ?? date.getUTCMonth() + 1);
+  return { year, monthIndex: month - 1 };
+}
+
 /** '2026-10-05' -> 'Oct 05' */
 function shortDate(isoDate: string): string {
   const parts = isoDate.split('-');
@@ -161,7 +174,7 @@ function fullNameForSource(source: string): string {
     case 'Open-Meteo':
       return 'Open-Meteo gridded operational mesh (ICON / ECMWF hybrid)';
     case 'ERA5':
-      return 'Copernicus ERA5 reanalysis (WMO 1991–2020 baseline)';
+      return 'Copernicus ERA5 recent daily mean (T-7d via Open-Meteo archive proxy — NOT 1991–2020 baseline)';
     case 'NASA POWER':
       return 'NASA POWER / MERRA-2 assimilated climatology';
     case 'IMD':
@@ -456,8 +469,8 @@ export async function generateLongRangeEarlyWarning(
     episode === null
       ? null
       : episode.startIndex === episode.endIndex
-      ? `${shortDate(preparedDays[episode.startIndex].date)}, ${new Date(preparedDays[episode.startIndex].date).getFullYear()} (1 day)`
-      : `${shortDate(preparedDays[episode.startIndex].date)} – ${shortDate(preparedDays[episode.endIndex].date)}, ${new Date(preparedDays[episode.startIndex].date).getFullYear()}`;
+      ? `${shortDate(preparedDays[episode.startIndex].date)}, ${preparedDays[episode.startIndex].date.slice(0, 4)} (1 day)`
+      : `${shortDate(preparedDays[episode.startIndex].date)} – ${shortDate(preparedDays[episode.endIndex].date)}, ${preparedDays[episode.startIndex].date.slice(0, 4)}`;
 
   // ---------------------------------------------------------------------------
   // 2. Real ensemble summary (NOAA GEFS)
@@ -523,8 +536,9 @@ export async function generateLongRangeEarlyWarning(
     };
   });
 
+  const istNow = istYearMonth(now);
   const currentMonthNormal =
-    climatology?.monthlyNormals.find((m) => m.monthIndex === now.getMonth()) ?? null;
+    climatology?.monthlyNormals.find((m) => m.monthIndex === istNow.monthIndex) ?? null;
 
   const allRecords = ledger?.records ?? [];
   const unavailableSources = Array.from(
@@ -538,11 +552,15 @@ export async function generateLongRangeEarlyWarning(
     unavailableSources.push(`NOAA GEFS (${gefsPayload?.availability ?? 'NOT_AVAILABLE'})`);
   }
   const imdRecord = allRecords.find((r) => r.source === 'IMD');
-  if (
-    (!imdRecord || (imdRecord.availability !== 'LIVE' && imdRecord.availability !== 'DEGRADED')) &&
-    !unavailableSources.some((s) => s.startsWith('IMD'))
-  ) {
-    unavailableSources.push('IMD (NOT_AVAILABLE — official Mausam programmatic feed requires authorization)');
+  const imdConfigured = getImdGatewayConfigStatus().configured;
+  const imdLive = Boolean(imdRecord && (imdRecord.availability === 'LIVE' || imdRecord.availability === 'DEGRADED'));
+  const imdStatusSummary = imdLive
+    ? `IMD official gateway ${imdRecord!.availability} (api.imd.gov.in — station obs kept separate from NWP forecast average)`
+    : imdConfigured
+    ? `IMD official gateway configured (${imdRecord?.availability ?? 'UNAVAILABLE'} — currently unreachable or awaiting fresh synoptic obs)`
+    : 'IMD official feed: NOT_AVAILABLE (backend credentials not configured)';
+  if (!imdLive && !unavailableSources.some((s) => s.startsWith('IMD'))) {
+    unavailableSources.push(imdStatusSummary);
   }
 
   const consensusSources = fusion ? Array.from(new Set(fusion.sourceComparison.map((s) => s.source))) : [];
@@ -577,7 +595,7 @@ export async function generateLongRangeEarlyWarning(
   const lastDate = preparedDays[preparedDays.length - 1]?.date ?? null;
   const operationalWindow =
     firstDate && lastDate
-      ? `${shortDate(firstDate)} – ${shortDate(lastDate)} ${new Date(lastDate).getFullYear()}`
+      ? `${shortDate(firstDate)} – ${shortDate(lastDate)} ${lastDate.slice(0, 4)}`
       : 'Live forecast unavailable';
 
   const operationalHorizon: EarlyWarningHorizon = {
@@ -656,9 +674,9 @@ export async function generateLongRangeEarlyWarning(
 
   const seasonalHorizons: EarlyWarningHorizon[] = seasonalDescriptors.map((descriptor) => {
     const windows = descriptor.offsets.map((offset) => {
-      const absoluteMonth = now.getMonth() + offset;
+      const absoluteMonth = istNow.monthIndex + offset;
       const monthIndex = ((absoluteMonth % 12) + 12) % 12;
-      const year = now.getFullYear() + Math.floor(absoluteMonth / 12);
+      const year = istNow.year + Math.floor(absoluteMonth / 12);
       const normal = climatology?.monthlyNormals.find((m) => m.monthIndex === monthIndex) ?? null;
       return { monthIndex, year, label: `${monthLabelFromIndex(monthIndex)} ${year}`, normal };
     });
@@ -849,8 +867,8 @@ export async function generateLongRangeEarlyWarning(
 
   const methodology =
     overallBasis === 'CLIMATOLOGICAL'
-      ? `Long-lead horizon (beyond operational NWP skill): real 20-year monthly climatology from ${climatology?.source ?? 'NASA POWER'} (${climatology?.referencePeriod ?? 'reference period unavailable'}) for the requested grid cell. Operational cores carry no heatwave skill at this lead time and are not used. IMD official feed: NOT AVAILABLE (authorization required) — never substituted.`
-      : `Skill-weighted multi-source fusion across ${fusion?.contributingModels.length ?? 0} independent NWP core(s) (ECMWF IFS 0.55 / NOAA GFS 0.45, Open-Meteo aggregator de-duplicated) with the NOAA GEFS ${gefs?.memberCount ?? 0}-member ensemble reported separately as per-day heat-wave probability. ERA5 reanalysis and NASA POWER 20-year climatology supply the anomaly baseline. IMD official feed: NOT AVAILABLE (authorization required) — never substituted.`;
+      ? `Long-lead horizon (beyond operational NWP skill): real 20-year monthly climatology from ${climatology?.source ?? 'NASA POWER'} (${climatology?.referencePeriod ?? 'reference period unavailable'}) for the requested grid cell. Operational cores carry no heatwave skill at this lead time and are not used. ${imdStatusSummary} — never substituted.`
+      : `Skill-weighted multi-source fusion across ${fusion?.contributingModels.length ?? 0} NWP core(s) (ECMWF IFS 0.55 / NOAA GFS 0.45 via Open-Meteo proxy, Open-Meteo aggregator de-duplicated) with the NOAA GEFS ${gefs?.memberCount ?? 0}-member ensemble reported separately as per-day heat-wave probability. ERA5 recent daily mean (T-7d proxy) and NASA POWER 20-year climatology supply baseline context. ${imdStatusSummary} — never substituted.`;
 
   const primaryGuidance = isHeatwaveComing
     ? overallBasis === 'CLIMATOLOGICAL'
@@ -916,7 +934,7 @@ export async function generateLongRangeEarlyWarning(
     'ECMWF IFS 0.25° global dynamic core',
     'NOAA GFS 0.25° operational NWP',
     'NOAA GEFS 31-member global ensemble',
-    'Copernicus ERA5 reanalysis (WMO 1991–2020 baseline)',
+    'Copernicus ERA5 recent daily mean (T-7d via Open-Meteo archive proxy — NOT 1991–2020 baseline)',
     'NASA POWER / MERRA-2 20-year monthly climatology',
   ];
 

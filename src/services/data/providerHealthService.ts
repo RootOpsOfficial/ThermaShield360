@@ -12,15 +12,19 @@ import { fetchOpenAqRaw } from './openaq/openaqClient.js';
 import { fetchImdRaw } from './imd/imdClient.js';
 import { fetchGoogleMapsGisStatus } from './google/googleMapsClient.js';
 
-let cachedHealth: ProviderHealthReport[] | null = null;
-let lastHealthCheckTime = 0;
-let lastHealthCheckKey = '';
+interface HealthCacheEntry {
+  reports: ProviderHealthReport[];
+  timestamp: number;
+}
+
 const HEALTH_CACHE_TTL_MS = 60 * 1000; // 1 minute probe cache
+const MAX_HEALTH_CACHE_ENTRIES = 20;
+const healthCache = new Map<string, HealthCacheEntry>();
+const healthInFlight = new Map<string, Promise<ProviderHealthReport[]>>();
 
 export function clearProviderHealthCache(): void {
-  cachedHealth = null;
-  lastHealthCheckTime = 0;
-  lastHealthCheckKey = '';
+  healthCache.clear();
+  healthInFlight.clear();
 }
 
 let healthMonitoringInterval: NodeJS.Timeout | null = null;
@@ -98,9 +102,20 @@ export async function checkAllProvidersHealth(
 ): Promise<ProviderHealthReport[]> {
   const locationKey = `${lat.toFixed(4)}:${lng.toFixed(4)}`;
   const now = Date.now();
-  if (!forceRefresh && cachedHealth && now - lastHealthCheckTime < HEALTH_CACHE_TTL_MS && lastHealthCheckKey === locationKey) {
-    return cachedHealth;
+  if (!forceRefresh) {
+    const cached = healthCache.get(locationKey);
+    if (cached && now - cached.timestamp < HEALTH_CACHE_TTL_MS) {
+      healthCache.delete(locationKey);
+      healthCache.set(locationKey, cached);
+      return cached.reports;
+    }
+    const existingFlight = healthInFlight.get(locationKey);
+    if (existingFlight) {
+      return existingFlight;
+    }
   }
+
+  const runProbe = async (): Promise<ProviderHealthReport[]> => {
 
   // Probe Open-Meteo domain models sequentially (including ERA5 archive proxy) with stagger to avoid IP burst 429
   const openMeteoRes: PromiseSettledResult<any> = await fetchOpenMeteoRaw(lat, lng)
@@ -329,8 +344,22 @@ export async function checkAllProvidersHealth(
     },
   ];
 
-  cachedHealth = reports;
-  lastHealthCheckTime = now;
-  lastHealthCheckKey = locationKey;
+  healthCache.delete(locationKey);
+  healthCache.set(locationKey, { reports, timestamp: Date.now() });
+  while (healthCache.size > MAX_HEALTH_CACHE_ENTRIES) {
+    const oldestKey = healthCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    healthCache.delete(oldestKey);
+  }
   return reports;
+  };
+
+  if (forceRefresh) {
+    return runProbe();
+  }
+  const promise = runProbe().finally(() => {
+    healthInFlight.delete(locationKey);
+  });
+  healthInFlight.set(locationKey, promise);
+  return promise;
 }

@@ -42,6 +42,7 @@ export interface MonthlyClimatologicalNormal {
   monthIndex: number;    // 0 = January
   monthLabel: string;    // 'January'
   normalMaxTempC: number | null;
+  normalMinTempC?: number | null;
   normalMeanTempC: number | null;
   normalRhPct: number | null;
 }
@@ -121,6 +122,7 @@ export function buildEmptyClimatologyBaseline(lat: number, lng: number, message:
       monthIndex,
       monthLabel: MONTH_LABELS[monthIndex],
       normalMaxTempC: null,
+      normalMinTempC: null,
       normalMeanTempC: null,
       normalRhPct: null,
     })),
@@ -154,7 +156,7 @@ export async function fetchClimatologyBaseline(
 
   const endpoint =
     `https://power.larc.nasa.gov/api/temporal/climatology/point` +
-    `?parameters=T2M,T2M_MAX,RH2M&community=RE` +
+    `?parameters=T2M,T2M_MAX,T2M_MIN,RH2M&community=RE` +
     `&longitude=${lng}&latitude=${lat}&format=JSON`;
 
   const store = (baseline: ClimatologyBaseline): ClimatologyBaseline => lruSet(cacheKey, baseline);
@@ -184,11 +186,13 @@ export async function fetchClimatologyBaseline(
       );
     }
 
+    const t2mMin = params?.T2M_MIN || {};
     const t2m = params?.T2M || {};
     const rh2m = params?.RH2M || {};
 
     const monthlyNormals: MonthlyClimatologicalNormal[] = MONTH_KEYS.map((monthKey, monthIndex) => {
       const rawMax = numOrNull(t2mMax[monthKey]);
+      const rawMin = numOrNull(t2mMin[monthKey]);
       const rawMean = numOrNull(t2m[monthKey]);
       const rawRh = numOrNull(rh2m[monthKey]);
       return {
@@ -196,6 +200,7 @@ export async function fetchClimatologyBaseline(
         monthIndex,
         monthLabel: MONTH_LABELS[monthIndex],
         normalMaxTempC: rawMax !== null ? round1(rawMax) : null,
+        normalMinTempC: rawMin !== null ? round1(rawMin) : null,
         normalMeanTempC: rawMean !== null ? round1(rawMean) : null,
         normalRhPct: rawRh !== null && rawRh >= 0 ? Math.round(rawRh) : null,
       };

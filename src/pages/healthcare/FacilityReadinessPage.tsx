@@ -15,11 +15,30 @@ import {
 } from 'lucide-react';
 
 export const FacilityReadinessPage: React.FC = () => {
-  const { summary, toggleChecklistItem, setActiveHealthcarePage } = useHealthcare();
+  const { summary, isLoading, apiError, toggleChecklistItem, setActiveHealthcarePage } = useHealthcare();
   const [isUpdating, setIsUpdating] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  if (!summary) return null;
+  if (isLoading) {
+    return (
+      <div className="bg-white/80 backdrop-blur-xl border border-black/5 rounded-3xl p-8 shadow-xs flex flex-col items-center justify-center min-h-[320px] text-center gap-3">
+        <div className="w-7 h-7 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm font-bold text-slate-800">Loading facility readiness...</p>
+      </div>
+    );
+  }
+
+  if (!summary) {
+    return (
+      <div className="bg-white/80 backdrop-blur-xl border border-black/5 rounded-3xl p-8 shadow-xs flex flex-col items-center justify-center min-h-[320px] text-center gap-3">
+        <AlertTriangle className="w-6 h-6 text-amber-500" />
+        <p className="text-sm font-bold text-slate-900">Facility readiness data unavailable</p>
+        <p className="text-xs text-slate-500 max-w-md">
+          {apiError || 'Select a monitoring location to load readiness metrics for your facility.'}
+        </p>
+      </div>
+    );
+  }
 
   const readiness = summary.facilityReadiness;
   const metrics = readiness.metrics;

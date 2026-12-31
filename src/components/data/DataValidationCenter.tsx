@@ -251,7 +251,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
               className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition-all shadow-md active:scale-95 disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoadingHealth ? 'animate-spin' : ''}`} />
-              <span>Re-Probe All 11 Providers</span>
+              <span>{providers.length > 0 ? `Re-Probe All ${providers.length} Providers` : 'Re-Probe Providers'}</span>
             </button>
             {isModal && onClose && (
               <button
@@ -271,7 +271,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
       {/* Tabs */}
       <div className="flex items-center gap-2 border-b border-black/5 pb-2 overflow-x-auto text-xs font-semibold">
         {[
-          { id: 'providers', label: '11 External Data Providers', icon: Server },
+          { id: 'providers', label: providers.length > 0 ? `${providers.length} External Data Providers` : 'External Data Providers', icon: Server },
           { id: 'provenance', label: 'Variable Provenance Ledger', icon: Database },
           { id: 'fusion', label: 'Multi-Source Agreement & Consensus', icon: Layers },
           { id: 'ladder', label: 'Multi-Horizon Ladder (0d to 12m)', icon: Activity },
@@ -295,7 +295,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
         })}
       </div>
 
-      {/* TAB 1: 11 DATA PROVIDERS GRID */}
+      {/* TAB 1: DATA PROVIDERS GRID */}
       {activeTab === 'providers' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

@@ -12,6 +12,7 @@ import {
 
 const OPENAQ_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const OPENAQ_NEGATIVE_CACHE_TTL_MS = 15_000; // 15s max for transient errors
+const OPENAQ_STALE_MAX_AGE_MS = 48 * 60 * 60 * 1000; // 48 hours: older station readings are not LIVE
 const OPENAQ_MAX_CACHE_ENTRIES = 200;
 
 interface OpenAqCacheEntry {
@@ -148,7 +149,8 @@ export async function fetchOpenAqRaw(
     const json = parseResult.data;
     const results: any[] = Array.isArray(json?.results) ? json.results : [];
 
-    // Sort candidate stations: prefer ones with sensors, then closest distance, then freshest UTC timestamp
+    // Sort candidate stations: prefer ones with sensors, then fresh (<=48h), then closest distance, then freshest UTC timestamp
+    const nowMs = Date.now();
     const ranked = results
       .map((r) => {
         const sLat = typeof r?.coordinates?.latitude === 'number' ? r.coordinates.latitude : null;
@@ -160,11 +162,16 @@ export async function fetchOpenAqRaw(
             ? calculateHaversineDistanceKm(lat, lng, sLat, sLng)
             : Number.POSITIVE_INFINITY;
         const hasSensors = Array.isArray(r?.sensors) && r.sensors.length > 0;
-        const lastUtcMs = parseUtcEpochMs(r?.datetimeLast?.utc) ?? 0;
-        return { station: r, distKm: dist, hasSensors, lastUtcMs };
+        const lastUtcMs = parseUtcEpochMs(r?.datetimeLast?.utc);
+        const isFresh =
+          lastUtcMs !== null &&
+          nowMs - lastUtcMs >= -60 * 60 * 1000 &&
+          nowMs - lastUtcMs <= OPENAQ_STALE_MAX_AGE_MS;
+        return { station: r, distKm: dist, hasSensors, lastUtcMs: lastUtcMs ?? 0, isFresh };
       })
       .sort((a, b) => {
         if (a.hasSensors !== b.hasSensors) return a.hasSensors ? -1 : 1;
+        if (a.isFresh !== b.isFresh) return a.isFresh ? -1 : 1;
         if (Math.abs(a.distKm - b.distKm) > 0.5) return a.distKm - b.distKm;
         return b.lastUtcMs - a.lastUtcMs;
       });
@@ -252,8 +259,16 @@ export async function fetchOpenAqRaw(
       }
     }
 
+    const obsAgeMs = observedAtMs !== null ? Date.now() - observedAtMs : null;
+    const isFreshObs =
+      obsAgeMs !== null &&
+      obsAgeMs >= -60 * 60 * 1000 &&
+      obsAgeMs <= OPENAQ_STALE_MAX_AGE_MS;
+
+    // Never surface stale (>48h) or undated readings as LIVE current air quality
+    const activeMeasurements = isFreshObs ? measurements : [];
     const pick = (name: string): number | null => {
-      const m = measurements.find((x) => x.parameter === name);
+      const m = activeMeasurements.find((x) => x.parameter === name);
       return m && typeof m.value === 'number' && !isNaN(m.value) ? m.value : null;
     };
 
@@ -264,6 +279,12 @@ export async function fetchOpenAqRaw(
     const so2 = pick('so2');
     const co = pick('co');
 
+    const staleWarning = !isFreshObs
+      ? observedAt
+        ? `Nearest OpenAQ station reading is stale (last updated ${observedAt.slice(0, 10)}, ${Math.max(0, Math.round((obsAgeMs ?? 0) / 3600000))}h old; >48h threshold)`
+        : 'Nearest OpenAQ station missing observation timestamp'
+      : null;
+
     const rawData: OpenAqRawData = {
       locationId: locationId !== undefined ? locationId : 'unknown',
       locationName: firstResult.name || 'Unnamed monitoring station',
@@ -272,7 +293,7 @@ export async function fetchOpenAqRaw(
       reportingProvider: firstResult.provider?.name || null,
       timezone: firstResult.timezone || null,
       coordinates: { latitude: sensorLat, longitude: sensorLng },
-      measurements,
+      measurements: activeMeasurements,
       pm25,
       pm10,
       o3,
@@ -285,6 +306,15 @@ export async function fetchOpenAqRaw(
       stationDistanceKm: distKm,
       dataSemantics: 'AIR_QUALITY_SURFACE_MEASUREMENT',
     };
+
+    const availability: DataAvailabilityStatus = activeMeasurements.length > 0 ? 'LIVE' : 'DEGRADED';
+    const errorMessage = staleWarning
+      ? latestFetchWarning
+        ? `${staleWarning}; ${latestFetchWarning}`
+        : staleWarning
+      : measurements.length > 0
+      ? latestFetchWarning
+      : latestFetchWarning || 'Station found but no recent measurements returned';
 
     const payload: RawProviderPayload<OpenAqRawData> = {
       provider: 'OpenAQ',
@@ -309,12 +339,9 @@ export async function fetchOpenAqRaw(
       responseTimeMs,
       dataType: 'OBSERVED',
       sourceRole: 'DERIVED_ENVIRONMENTAL',
-      availability: measurements.length > 0 ? 'LIVE' : 'DEGRADED',
+      availability,
       isFallback: false,
-      errorMessage:
-        measurements.length > 0
-          ? latestFetchWarning
-          : latestFetchWarning || 'Station found but no recent measurements returned',
+      errorMessage,
       rawData,
     };
 
