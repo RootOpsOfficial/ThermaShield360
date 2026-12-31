@@ -804,7 +804,12 @@ const clamp100 = (v: number) => Math.min(100, Math.max(0, v));
 /**
  * Exact additive terms of the composite score (before the 5..100 bound), so the
  * explanation shown to users is the real arithmetic of the score and not a story about it.
- * Weightings: 50% thermal hazard (WBGT incl. ward UHI offset), 30% ward vulnerability, 20% time-of-day exposure.
+ *
+ * Weightings:
+ *   - 50% thermal hazard (WBGT normalized over 22°C = 0 to 34°C = 100, incl. ward UHI offset)
+ *   - 30% ward vulnerability (0–100; omitted & re-normalised by /0.7 when unavailable)
+ *   - 20% time-of-day exposure, scaled multiplicatively by hazardFrac = clamp01(hazardWithUhi / 100)
+ *         so a mild winter afternoon (e.g. 1 PM at WBGT 25.8°C) does not receive +20 free danger points.
  */
 export function compositeRiskBreakdown(
   wbgt: number | null,
@@ -823,6 +828,9 @@ export function compositeRiskBreakdown(
   // Base hazard normalized from WBGT (22C = 0, 34C = 100)
   const hazardBase = wbgt !== null ? clamp100(((wbgt - 22) / (34 - 22)) * 100) : 0;
   const hazardWithUhi = wbgt !== null ? clamp100(((wbgt + uhi - 22) / (34 - 22)) * 100) : 0;
+  // Scale time-of-day exposure multiplicatively by thermal hazard fraction (0..1)
+  const hazardFrac = Math.min(1, Math.max(0, hazardWithUhi / 100));
+  const scaledExposure = exposureFactor * hazardFrac;
   if (vulnerabilityIndex === null) {
     const k = 1 / 0.7;
     return {
@@ -831,7 +839,7 @@ export function compositeRiskBreakdown(
       components: [
         { key: 'thermal_hazard', points: hazardBase * 0.5 * k },
         { key: 'uhi_offset', points: (hazardWithUhi - hazardBase) * 0.5 * k },
-        { key: 'exposure', points: exposureFactor * 100 * 0.2 * k },
+        { key: 'exposure', points: scaledExposure * 100 * 0.2 * k },
       ],
     };
   }
@@ -842,7 +850,7 @@ export function compositeRiskBreakdown(
       { key: 'thermal_hazard', points: hazardBase * 0.5 },
       { key: 'uhi_offset', points: (hazardWithUhi - hazardBase) * 0.5 },
       { key: 'vulnerability', points: vulnerabilityIndex * 0.3 },
-      { key: 'exposure', points: exposureFactor * 100 * 0.2 },
+      { key: 'exposure', points: scaledExposure * 100 * 0.2 },
     ],
   };
 }

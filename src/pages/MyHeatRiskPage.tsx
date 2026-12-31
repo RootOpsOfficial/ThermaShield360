@@ -57,6 +57,10 @@ export const MyHeatRiskPage: React.FC = () => {
   const lowestPeriod: string = heatRiskData?.lowestRiskPeriod ?? 'Not available';
   const riskIncreasingTime: string = heatRiskData?.riskIncreasingTime ?? 'Not available';
   const riskDecreasingTime: string = heatRiskData?.riskDecreasingTime ?? 'Not available';
+  // Keep top risk card, timeline, and Risk Explanation locked to the exact same authoritative ward
+  // snapshot returned alongside the score/explanation (avoids split-brain e.g. Ward 21 vs Ward 14
+  // while a newly selected ward's API request is still resolving or resolved to GPS ward).
+  const displayWard = heatRiskData?.ward ?? location.ward;
   const dataStatus = heatRiskData?.dataStatus || 'NOT AVAILABLE';
   const lastUpdated = heatRiskData?.lastUpdated || lastUpdatedTime || 'Not available';
   const confidence = heatRiskData?.confidence || 'Confidence not available';
@@ -294,8 +298,8 @@ export const MyHeatRiskPage: React.FC = () => {
                 <span className="text-slate-400 font-semibold block text-[10px] uppercase">
                   Current Ward
                 </span>
-                <span className="font-bold text-slate-800 truncate block mt-0.5" title={location.ward.name}>
-                  {location.ward.name.split(':')[0]}
+                <span className="font-bold text-slate-800 truncate block mt-0.5" title={displayWard.name}>
+                  {displayWard.name.split(':')[0]}
                 </span>
               </div>
 
@@ -304,7 +308,7 @@ export const MyHeatRiskPage: React.FC = () => {
                   City & Zone
                 </span>
                 <span className="font-bold text-slate-800 truncate block mt-0.5">
-                  {location.ward.zone}
+                  {displayWard.zone}
                 </span>
               </div>
 
@@ -673,7 +677,9 @@ export const MyHeatRiskPage: React.FC = () => {
         </p>
 
         <p className="text-xs text-slate-500 leading-relaxed pt-1">
-          {location.ward.profileAvailable ? `Calculated from model weather data plus the curated ward profile (built density ${location.ward.builtDensityPct}%, UHI offset +${location.ward.uhiOffsetDegC}°C).` : 'Calculated from model weather data and time-of-day exposure only: no ward profile is available for this location.'}
+          {displayWard.profileAvailable
+            ? `Calculated for ${displayWard.name.split(':')[0]} from model weather data plus the curated ward profile (built density ${displayWard.builtDensityPct}%, UHI offset +${displayWard.uhiOffsetDegC}°C).`
+            : `Calculated for ${displayWard.name.split(':')[0]} from model weather data and time-of-day exposure only: no ward profile is available for this location.`}
         </p>
       </section>
 

@@ -11,6 +11,9 @@ import {
   MunicipalAlertItem,
 } from '../types/municipal.js';
 
+export const MUNICIPAL_READ_ONLY_NOTICE =
+  'Judge Preview is read-only — sign in with an approved municipal account to save changes.';
+
 interface MunicipalContextType {
   activeMunicipalPage: MunicipalNavPage;
   setActiveMunicipalPage: (page: MunicipalNavPage) => void;
@@ -19,13 +22,16 @@ interface MunicipalContextType {
   selectedWard: MunicipalWardData | null;
   setSelectedWard: (ward: MunicipalWardData | null) => void;
   actions: MunicipalActionItem[];
-  updateActionStatus: (id: string, status: MunicipalActionItem['status']) => Promise<void>;
+  updateActionStatus: (id: string, status: MunicipalActionItem['status']) => Promise<boolean>;
   resources: ProtectionResourceItem[];
   alerts: MunicipalAlertItem[];
-  broadcastAlert: (alert: Omit<MunicipalAlertItem, 'id'>) => Promise<void>;
+  broadcastAlert: (alert: Omit<MunicipalAlertItem, 'id'>) => Promise<boolean>;
   isDetailModalOpen: boolean;
   setIsDetailModalOpen: (open: boolean) => void;
   isRefreshing: boolean;
+  isJudgePreview: boolean;
+  readOnlyNotice: string | null;
+  clearReadOnlyNotice: () => void;
   apiError?: string | null;
   refreshMunicipalData: () => Promise<void>;
 }
@@ -33,7 +39,7 @@ interface MunicipalContextType {
 const MunicipalContext = createContext<MunicipalContextType | undefined>(undefined);
 
 export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isJudgePreview } = useAuth();
   const { workspace } = useWorkspace();
   const [activeMunicipalPage, setActiveMunicipalPage] = useState<MunicipalNavPage>('command-center');
   const [summary, setSummary] = useState<MunicipalSummary | null>(null);
@@ -44,7 +50,16 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [alerts, setAlerts] = useState<MunicipalAlertItem[]>([]);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [readOnlyNotice, setReadOnlyNotice] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+
+  const clearReadOnlyNotice = useCallback(() => setReadOnlyNotice(null), []);
+
+  useEffect(() => {
+    if (!isJudgePreview) {
+      setReadOnlyNotice(null);
+    }
+  }, [isJudgePreview]);
 
   const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
     if (!supabase) return { 'Content-Type': 'application/json' };
@@ -135,8 +150,13 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     fetchMunicipalData();
   }, [isAuthenticated, workspace, fetchMunicipalData]);
 
-  const updateActionStatus = useCallback(async (id: string, status: MunicipalActionItem['status']) => {
+  const updateActionStatus = useCallback(async (id: string, status: MunicipalActionItem['status']): Promise<boolean> => {
     setApiError(null);
+    if (isJudgePreview) {
+      setReadOnlyNotice(MUNICIPAL_READ_ONLY_NOTICE);
+      return false;
+    }
+    setReadOnlyNotice(null);
     const headers = await getAuthHeaders();
     const res = await fetch(`/api/municipal/actions/${id}/status`, {
       method: 'POST',
@@ -151,10 +171,16 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
     const updated = await res.json();
     setActions((prev) => prev.map((a) => (a.id === id ? updated : a)));
-  }, [getAuthHeaders]);
+    return true;
+  }, [getAuthHeaders, isJudgePreview]);
 
-  const broadcastAlert = useCallback(async (alert: Omit<MunicipalAlertItem, 'id'>) => {
+  const broadcastAlert = useCallback(async (alert: Omit<MunicipalAlertItem, 'id'>): Promise<boolean> => {
     setApiError(null);
+    if (isJudgePreview) {
+      setReadOnlyNotice(MUNICIPAL_READ_ONLY_NOTICE);
+      return false;
+    }
+    setReadOnlyNotice(null);
     const headers = await getAuthHeaders();
     const res = await fetch('/api/municipal/alerts', {
       method: 'POST',
@@ -169,7 +195,8 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
     const created = await res.json();
     setAlerts((prev) => [created, ...prev]);
-  }, [getAuthHeaders]);
+    return true;
+  }, [getAuthHeaders, isJudgePreview]);
 
   const contextValue = useMemo<MunicipalContextType>(
     () => ({
@@ -187,6 +214,9 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       isDetailModalOpen,
       setIsDetailModalOpen,
       isRefreshing,
+      isJudgePreview,
+      readOnlyNotice,
+      clearReadOnlyNotice,
       apiError,
       refreshMunicipalData: fetchMunicipalData,
     }),
@@ -202,6 +232,9 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       broadcastAlert,
       isDetailModalOpen,
       isRefreshing,
+      isJudgePreview,
+      readOnlyNotice,
+      clearReadOnlyNotice,
       apiError,
       fetchMunicipalData,
     ]

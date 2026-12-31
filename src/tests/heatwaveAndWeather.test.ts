@@ -449,6 +449,18 @@ async function riskTests() {
       assert.equal(score, Math.min(100, Math.max(5, sum)));
     }
   });
+  await test('exposure scales multiplicatively with hazard: mild winter midday stays below High, extreme heat is Extreme', () => {
+    const mild = calculateCompositeRiskScore(25.8, null, 58, 13, 1.8);
+    assert.equal(mild.available, true);
+    assert.ok(mild.score < 55 && mild.level !== 'High' && mild.level !== 'Extreme', `expected <55 / non-High, got ${mild.score} (${mild.level})`);
+    const extreme = calculateCompositeRiskScore(34.5, null, 70, 14, 0);
+    assert.equal(extreme.available, true);
+    assert.equal(extreme.level, 'Extreme');
+    assert.equal(extreme.score, 91);
+    const coolPartial = compositeRiskBreakdown(22, null, 13, 0);
+    const expPts = coolPartial.components.find((c) => c.key === 'exposure')?.points ?? -1;
+    assert.equal(expPts, 0);
+  });
 }
 
 async function engineTests() {

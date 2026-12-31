@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 
 export const HealthForecastPage: React.FC = () => {
-  const { summary, isLoading, apiError, setActiveHealthcarePage } = useHealthcare();
+  const { summary, isLoading, apiError, currentLocation, setActiveHealthcarePage } = useHealthcare();
   const [selectedDayIndex, setSelectedDayIndex] = useState<number>(0);
 
   if (isLoading) {
@@ -41,6 +41,55 @@ export const HealthForecastPage: React.FC = () => {
   const outlook = summary.fiveDayOutlook || [];
   const selectedDay = outlook[selectedDayIndex] || outlook[0];
 
+  // Real diurnal hourly WBGT series merged from RiskTrendPage
+  const DIURNAL_LABELS: Record<string, { label: string; color: string }> = {
+    Low: { label: 'Low', color: 'bg-emerald-500' },
+    Moderate: { label: 'Moderate', color: 'bg-amber-400' },
+    High: { label: 'High', color: 'bg-orange-500' },
+    Extreme: { label: 'Extreme', color: 'bg-rose-600' },
+  };
+  const hourLabel = (h: number) => `${((h + 11) % 12) + 1}:00 ${h < 12 ? 'AM' : 'PM'}`;
+  const diurnalHours = (summary.diurnal || [])
+    .filter((h): h is typeof h & { wbgt: number } => h.wbgt !== null)
+    .map((h) => ({
+      time: hourLabel(h.hour),
+      temp: h.temp,
+      wbgt: Math.round(h.wbgt * 10) / 10,
+      label: DIURNAL_LABELS[h.riskLevel]?.label ?? h.riskLevel,
+      color: DIURNAL_LABELS[h.riskLevel]?.color ?? 'bg-slate-400',
+      alert: `Calculated heat-stress category: ${h.riskLevel}`,
+      peak: false,
+    }));
+  const maxWbgt = diurnalHours.reduce((m, h) => Math.max(m, h.wbgt), -Infinity);
+  diurnalHours.forEach((h) => { h.peak = h.wbgt === maxWbgt; });
+
+  const clinicalStages = [
+    {
+      stage: 'Stage 1: Heat Rash & Cramps',
+      wbgt: '26.0°C – 28.5°C',
+      symptoms: 'Prickly heat, heavy perspiration, painful muscle spasms in calves/abdomen.',
+      intervention: 'Rest in shade, oral fluids with sodium/electrolytes.',
+      urgency: 'Outpatient Triage',
+      color: 'border-amber-300 bg-amber-50/60 text-amber-900',
+    },
+    {
+      stage: 'Stage 2: Heat Exhaustion',
+      wbgt: '28.5°C – 30.5°C',
+      symptoms: 'Profuse sweating, weakness, cold pale clammy skin, tachycardia, dizziness.',
+      intervention: 'Active fan misting, elevate legs, cold oral rehydration, core temp check.',
+      urgency: 'Immediate ER Bed',
+      color: 'border-orange-300 bg-orange-50/60 text-orange-950',
+    },
+    {
+      stage: 'Stage 3: Clinical Heatstroke',
+      wbgt: '> 30.5°C Sustained',
+      symptoms: 'Core body temp > 40°C (104°F), altered mental status, confusion, hot dry or wet skin, seizure/coma.',
+      intervention: 'Medical emergency! Rapid ice-water immersion or cold saline IV infusion.',
+      urgency: 'Resuscitation Bay',
+      color: 'border-rose-400 bg-rose-50/70 text-rose-950',
+    },
+  ];
+
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
       {/* Header */}
@@ -55,18 +104,18 @@ export const HealthForecastPage: React.FC = () => {
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            3–5 Day Health Impact Forecast
+            Forecast &amp; Trend
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-            Forward clinical risk trajectory combining Open-Meteo model weather, thermal stress (WBGT/UTCI), and demographic vulnerability.
+            3–5 day health impact outlook &amp; diurnal risk trajectory combining Open-Meteo model weather, WBGT/UTCI, and demographic vulnerability.
           </p>
         </div>
 
         <button
-          onClick={() => setActiveHealthcarePage('demand-capacity')}
+          onClick={() => setActiveHealthcarePage('facility-readiness')}
           className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition-all shrink-0 self-start sm:self-center"
         >
-          <span>Evaluate Capacity Gap</span>
+          <span>Readiness &amp; Capacity</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
@@ -255,12 +304,12 @@ export const HealthForecastPage: React.FC = () => {
 
                 <div className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 border border-slate-100">
                   <span className="text-slate-600 font-medium">Confidence Score</span>
-                  <span className="font-bold text-emerald-700">High (92%)</span>
+                  <span className="font-bold text-slate-500">Not available</span>
                 </div>
 
                 <div className="flex justify-between items-center p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                  <span className="text-slate-600 font-medium">Target Population</span>
-                  <span className="font-bold text-slate-900">Pune Urban Metropole</span>
+                  <span className="text-slate-600 font-medium">Target Location</span>
+                  <span className="font-bold text-slate-900">{currentLocation?.shortName || 'Selected location'}</span>
                 </div>
               </div>
 
@@ -281,6 +330,102 @@ export const HealthForecastPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Diurnal Heat Exposure Curve (merged from RiskTrendPage) */}
+      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between pb-3 border-b border-slate-100 mb-4 gap-2">
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-wider text-orange-600">
+              OPERATIONAL WINDOW
+            </span>
+            <h3 className="text-base font-bold text-slate-900 mt-0.5">
+              Today&apos;s Diurnal Heat Exposure Curve
+            </h3>
+          </div>
+          <span className="text-xs font-bold text-rose-700 bg-rose-50 px-3 py-1 rounded-xl border border-rose-200">
+            {diurnalHours.length ? `Peak calculated WBGT: ${diurnalHours.find((h) => h.peak)?.time}` : 'Hourly data not available'}
+          </span>
+        </div>
+
+        {diurnalHours.length === 0 ? (
+          <p className="text-sm text-slate-500 font-medium">NOT AVAILABLE — no validated hourly forecast for this location.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-7 gap-3">
+            {diurnalHours.map((h, i) => (
+              <div
+                key={i}
+                className={`p-3.5 rounded-2xl border text-left flex flex-col justify-between transition-all ${
+                  h.peak
+                    ? 'bg-rose-50/60 border-rose-200 ring-1 ring-rose-400/30'
+                    : 'bg-slate-50/80 border-slate-100'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center gap-1 text-xs font-bold mb-1 text-slate-600">
+                    <Clock className="w-3 h-3 text-slate-400" />
+                    {h.time}
+                  </div>
+                  <div className="my-1">
+                    <span className="text-lg font-black text-slate-900">{h.temp}°C</span>
+                    <span className="text-[10px] text-slate-400 block font-medium">WBGT {h.wbgt}°C</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 my-1.5">
+                    <span className={`w-2 h-2 rounded-full ${h.color}`} />
+                    <span className="text-[10px] font-extrabold text-slate-700">{h.label}</span>
+                  </div>
+                </div>
+                <p className="text-[10px] text-slate-500 leading-snug mt-2 pt-2 border-t border-black/5">
+                  {h.alert}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Clinical Heat-Illness Escalation Hierarchy */}
+      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs">
+        <div className="pb-3 border-b border-slate-100 mb-4">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            TRIAGE STANDARDS
+          </span>
+          <h3 className="text-base font-bold text-slate-900 mt-0.5">
+            Clinical Heat-Illness Escalation Hierarchy
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            General physiological reference thresholds for hospital triage planning.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {clinicalStages.map((stage, idx) => (
+            <div
+              key={idx}
+              className={`p-5 rounded-3xl border flex flex-col justify-between shadow-xs ${stage.color}`}
+            >
+              <div>
+                <div className="flex items-center justify-between pb-2 border-b border-black/5 mb-3">
+                  <span className="text-[11px] font-black uppercase tracking-wider">{stage.urgency}</span>
+                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white/70 border border-black/5">
+                    {stage.wbgt}
+                  </span>
+                </div>
+                <h4 className="text-base font-extrabold text-slate-900 mb-2">{stage.stage}</h4>
+                <div className="space-y-2 text-xs">
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-wider opacity-70 block">Signs &amp; Symptoms:</span>
+                    <p className="font-medium mt-0.5">{stage.symptoms}</p>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-wider opacity-70 block">Emergency Intervention:</span>
+                    <p className="font-bold mt-0.5">{stage.intervention}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 };

@@ -4,7 +4,6 @@ import { MunicipalNavPage } from '../types/municipal.js';
 import {
   LayoutDashboard,
   Map,
-  ShieldAlert,
   ListChecks,
   Bell,
   Settings,
@@ -14,6 +13,7 @@ import {
 interface SidebarItem {
   id: MunicipalNavPage;
   label: string;
+  shortLabel: string;
   category: string;
   icon: React.ElementType;
   badge?: string | number;
@@ -24,36 +24,32 @@ export const MunicipalSidebar: React.FC = () => {
   const { activeMunicipalPage, setActiveMunicipalPage, summary, actions, alerts } = useMunicipal();
 
   const highRiskCount = summary?.highRiskWardsCount ?? null;
-  const totalGap = summary?.totalProtectionGap ?? null;
-  const pendingActionsCount = actions.filter((a) => a.status === 'Approved' || a.status === 'Review' || a.status === 'In Progress').length;
+  const pendingActionsCount = actions.filter(
+    (a) => a.status === 'Approved' || a.status === 'Review' || a.status === 'In Progress'
+  ).length;
   const activeAlertsCount = alerts.filter((a) => a.status === 'Active').length;
 
   const items: SidebarItem[] = [
     {
       id: 'command-center',
       label: 'Command Center',
+      shortLabel: 'Command',
       category: 'HOME',
       icon: LayoutDashboard,
     },
     {
       id: 'ward-risk-map',
-      label: 'Ward Risk Map',
-      category: 'RISK',
+      label: 'Ward Risk & Capacity',
+      shortLabel: 'Wards',
+      category: 'RISK & CAPACITY',
       icon: Map,
-      badge: highRiskCount !== null ? `${highRiskCount} High` : '—',
+      badge: highRiskCount !== null && highRiskCount > 0 ? `${highRiskCount} High` : undefined,
       badgeColor: 'bg-rose-500/10 text-rose-600 border border-rose-200',
-    },
-    {
-      id: 'protection-gap',
-      label: 'Protection Gap',
-      category: 'PROTECTION',
-      icon: ShieldAlert,
-      badge: totalGap !== null ? (totalGap > 0 ? 'Deficit' : 'None') : 'N/A',
-      badgeColor: 'bg-amber-500/10 text-amber-700 border border-amber-200',
     },
     {
       id: 'recommended-actions',
       label: 'Recommended Actions',
+      shortLabel: 'Actions',
       category: 'ACTION',
       icon: ListChecks,
       badge: pendingActionsCount > 0 ? pendingActionsCount : undefined,
@@ -62,6 +58,7 @@ export const MunicipalSidebar: React.FC = () => {
     {
       id: 'municipal-alerts',
       label: 'Municipal Alerts',
+      shortLabel: 'Alerts',
       category: 'ALERTS',
       icon: Bell,
       badge: activeAlertsCount > 0 ? activeAlertsCount : undefined,
@@ -70,13 +67,14 @@ export const MunicipalSidebar: React.FC = () => {
     {
       id: 'settings',
       label: 'Settings',
+      shortLabel: 'Settings',
       category: 'SETTINGS',
       icon: Settings,
     },
   ];
 
-  // Exactly the 6 categories requested in Phase 5
-  const categories = ['HOME', 'RISK', 'PROTECTION', 'ACTION', 'ALERTS', 'SETTINGS'];
+  // Streamlined 5-item navigation
+  const categories = ['HOME', 'RISK & CAPACITY', 'ACTION', 'ALERTS', 'SETTINGS'];
 
   return (
     <>
@@ -145,7 +143,7 @@ export const MunicipalSidebar: React.FC = () => {
         <div className="mt-4 pt-3 border-t border-slate-100 text-[11px] bg-slate-50 rounded-xl p-2.5 border border-black/5">
           <div className="flex items-center gap-1.5 text-slate-700 font-bold mb-1">
             <Flame className="w-3.5 h-3.5 text-orange-600" />
-            <span>{summary?.currentHeatRisk ? `Heat Risk • ${summary.currentHeatRisk}` : 'Heat Risk • N/A'}</span>
+            <span>{summary?.currentHeatRisk ? `Heat Risk • ${summary.currentHeatRisk}` : 'Heat Risk Pending'}</span>
           </div>
           <p className="text-[10px] text-slate-500 leading-snug">
             {highRiskCount !== null
@@ -174,7 +172,7 @@ export const MunicipalSidebar: React.FC = () => {
                   <span className="absolute -top-1 -right-2 w-2 h-2 rounded-full bg-red-500"></span>
                 )}
               </div>
-              <span className="truncate max-w-[58px]">{item.label.split(' ')[0]}</span>
+              <span className="truncate max-w-[60px]">{item.shortLabel}</span>
             </button>
           );
         })}

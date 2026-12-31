@@ -1,10 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 
-export const isDemoLoginEnabled = Boolean(
-  (import.meta as any).env?.DEV &&
-  (import.meta as any).env?.VITE_ENABLE_DEMO_LOGIN === 'true'
-);
+export const isJudgePreviewEnabled =
+  (import.meta as any).env?.VITE_ENABLE_JUDGE_PREVIEW !== 'false';
+
+// Kept as alias for backward compatibility across existing imports.
+export const isDemoLoginEnabled = isJudgePreviewEnabled;
 
 export type UserRole = 'citizen' | 'worker' | 'municipal' | 'healthcare' | 'disaster_management';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'disabled';
@@ -64,6 +65,7 @@ export interface OnboardingPayload {
 interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
+  isJudgePreview: boolean;
   isLoading: boolean;
   isInitializing: boolean;
   isPasswordRecovery: boolean;
@@ -94,6 +96,27 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const AUTH_STORAGE_KEY = 'thermashield_session';
+const JUDGE_PREVIEW_STORAGE_KEY = 'thermashield_judge_preview';
+
+function readStoredJudgePreview(): UserProfile | null {
+  if (!isJudgePreviewEnabled) return null;
+  try {
+    const raw = sessionStorage.getItem(JUDGE_PREVIEW_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.id === 'string' &&
+      parsed.id.startsWith('judge_') &&
+      typeof parsed.role === 'string'
+    ) {
+      return parsed as UserProfile;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Never trust unverified localStorage profile before getSession() confirms a real session.
@@ -235,6 +258,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(profile);
     try {
       if (profile) {
+        sessionStorage.removeItem(JUDGE_PREVIEW_STORAGE_KEY);
         localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(profile));
       } else {
         localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -253,8 +277,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (!isSupabaseConfigured || !supabase) {
         if (mounted) {
-          saveLocalUser(null);
-          setError('Authentication service is not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+          const storedPreview = readStoredJudgePreview();
+          if (storedPreview) {
+            setUser(storedPreview);
+          } else {
+            saveLocalUser(null);
+            setError('Authentication service is not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+          }
           setIsLoading(false);
           setIsInitializing(false);
         }
@@ -325,6 +354,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         if (data?.session?.user && mounted) {
+          try {
+            sessionStorage.removeItem(JUDGE_PREVIEW_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
           const authUser = data.session.user;
           const profile = await fetchProfileForUser(
             authUser.id,
@@ -335,8 +369,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             saveLocalUser(profile);
           }
         } else if (mounted) {
-          // If no active Supabase session exists, clear any stale cached session
-          saveLocalUser(null);
+          // Restore same-tab Judge Preview ONLY if no real Supabase session exists
+          const storedPreview = readStoredJudgePreview();
+          if (storedPreview) {
+            try {
+              localStorage.removeItem(AUTH_STORAGE_KEY);
+            } catch {
+              // ignore
+            }
+            setUser(storedPreview);
+          } else {
+            // If no active Supabase session exists, clear any stale cached session
+            saveLocalUser(null);
+          }
         }
       } catch (err: any) {
         console.warn('[AuthContext] init error:', err);
@@ -375,7 +420,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               setIsLoading(false);
             }
           } else if (event === 'SIGNED_OUT') {
-            if (mounted) {
+            if (mounted && !readStoredJudgePreview()) {
               saveLocalUser(null);
               setIsLoading(false);
             }
@@ -390,7 +435,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [fetchProfileForUser, saveLocalUser]);
 
   const refreshProfile = useCallback(async () => {
-    if (!user) return;
+    if (!user || user.id.startsWith('judge_')) return;
     try {
       const updated = await fetchProfileForUser(user.id, user.email);
       saveLocalUser(updated);
@@ -799,6 +844,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { success: false, error: 'No authenticated user session found.' };
       }
 
+      if (user.id.startsWith('judge_')) {
+        return {
+          success: false,
+          error: 'Judge Preview is read-only — sign in with an approved institutional account to save changes.',
+        };
+      }
+
       setError(null);
       setIsLoading(true);
 
@@ -855,78 +907,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [user, getAuthToken, saveLocalUser]
   );
 
-  // Instant Demo Switcher (strictly gated to local dev with VITE_ENABLE_DEMO_LOGIN=true)
+  // Read-only Judge Preview switcher (enabled unless VITE_ENABLE_JUDGE_PREVIEW=false)
   const demoLogin = useCallback(
     async (role: UserRole): Promise<boolean> => {
-      if (!isDemoLoginEnabled) {
-        setError('Demo login is disabled in this environment.');
+      if (!isJudgePreviewEnabled) {
+        setError('Judge Preview is disabled in this environment.');
         return false;
       }
 
       setIsLoading(true);
       setError(null);
 
-      let displayName = 'Authorized Citizen';
-      let email = 'citizen@thermashield.org';
-      let org = 'Community Climate Grid';
-      let dept = 'Public Safety';
-      let approval: ApprovalStatus = 'approved';
-
+      let label = 'Citizen';
       switch (role) {
         case 'citizen':
-          displayName = 'Aarav Sharma';
-          email = 'citizen.aarav@thermashield.org';
-          org = 'Citizen Heat Watch';
-          dept = 'Resident Member';
-          approval = 'approved';
+          label = 'Citizen';
           break;
         case 'worker':
-          displayName = 'Rajesh Pawar';
-          email = 'worker.rajesh@thermashield.org';
-          org = 'Urban Infrastructure Works';
-          dept = 'Civil Construction Field Crew';
-          approval = 'approved';
+          label = 'Outdoor Worker';
           break;
         case 'municipal':
-          displayName = 'Suresh Patil (Addl. Commissioner)';
-          email = 'director@pmc.gov.in';
-          org = 'Pune Municipal Corporation';
-          dept = 'Disaster Management & Climate Resilience Cell';
-          approval = 'approved';
+          label = 'Municipal';
           break;
         case 'healthcare':
-          displayName = 'Dr. Sunita Kulkarni (CMO)';
-          email = 'cmo@sgh-hospital.org';
-          org = 'Sassoon General Hospital';
-          dept = 'Department of Emergency Medicine';
-          approval = 'approved';
+          label = 'Healthcare';
           break;
         case 'disaster_management':
-          displayName = 'Commander R. V. Deshmukh';
-          email = 'commander@ddma-eoc.gov.in';
-          org = 'District Disaster Management Authority';
-          dept = 'Emergency Operations Command Center (EOC)';
-          approval = 'approved';
+          label = 'Disaster EOC';
           break;
       }
 
-      const demoUser: UserProfile = {
-        id: 'demo_' + role + '_' + Date.now().toString(36),
-        name: displayName,
-        email,
+      const previewUser: UserProfile = {
+        id: 'judge_' + role + '_' + Date.now().toString(36),
+        name: 'Judge Preview (' + label + ')',
+        email: 'preview-' + role + '@thermashield360.local',
         role,
-        approval_status: approval,
-        onboarding_completed: true, // demo users are pre-onboarded
-        organization: org,
-        department: dept,
+        approval_status: 'approved',
+        onboarding_completed: true,
+        organization: 'Read-Only Live Data Preview',
+        department: 'Evaluation Sandbox',
         city: 'Pune',
       };
 
-      saveLocalUser(demoUser);
+      try {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+        sessionStorage.setItem(JUDGE_PREVIEW_STORAGE_KEY, JSON.stringify(previewUser));
+      } catch {
+        // ignore storage errors
+      }
+
+      setUser(previewUser);
       setIsLoading(false);
       return true;
     },
-    [saveLocalUser]
+    []
   );
 
   const logout = useCallback(async () => {
@@ -944,6 +978,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       localStorage.removeItem(AUTH_STORAGE_KEY);
       localStorage.removeItem('thermashield_workspace');
+      sessionStorage.removeItem(JUDGE_PREVIEW_STORAGE_KEY);
       sessionStorage.removeItem('thermashield_booted');
       if (typeof window !== 'undefined' && window.history?.replaceState) {
         window.history.replaceState(null, '', '#login');
@@ -954,11 +989,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(false);
   }, [saveLocalUser]);
 
+  const isJudgePreview = Boolean(user?.id?.startsWith('judge_'));
+
   return (
     <AuthContext.Provider
       value={{
         user,
         isAuthenticated: !!user,
+        isJudgePreview,
         isLoading,
         isInitializing,
         isPasswordRecovery,

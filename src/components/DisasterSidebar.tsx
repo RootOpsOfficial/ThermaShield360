@@ -5,8 +5,6 @@ import {
   ShieldAlert,
   Flame,
   MapPin,
-  HeartPulse,
-  Scale,
   BellRing,
   Activity,
   Settings,
@@ -16,7 +14,8 @@ import {
 interface SidebarItem {
   id: DisasterNavPage;
   label: string;
-  category: 'HOME' | 'REGIONAL RISK' | 'IMPACT' | 'COORDINATION' | 'SETTINGS';
+  shortLabel: string;
+  category: 'HOME' | 'REGIONAL RISK' | 'COORDINATION' | 'SETTINGS';
   icon: React.ElementType;
   badge?: string | number;
   badgeColor?: string;
@@ -28,18 +27,20 @@ export const DisasterSidebar: React.FC = () => {
   const criticalCount = summary?.highRiskAreas?.criticalCount ?? null;
   const activeAlertsCount = alerts?.length ?? 0;
   const activeTasksCount = responseTasks?.filter((t) => t.status === 'Active Response').length ?? 0;
-  const shortfallPct = summary?.protectionShortfall?.overallShortfallPct ?? null;
+  const escalationLevel = summary?.currentEscalation?.level ?? null;
 
   const items: SidebarItem[] = [
     {
       id: 'command',
       label: 'Emergency Command',
+      shortLabel: 'Command',
       category: 'HOME',
       icon: ShieldAlert,
     },
     {
       id: 'heat-situation',
-      label: 'Heat Situation',
+      label: 'Heat Situation & Impact',
+      shortLabel: 'Heat',
       category: 'REGIONAL RISK',
       icon: Flame,
       badge: summary?.regionalHeatStatus?.tier ?? undefined,
@@ -47,31 +48,17 @@ export const DisasterSidebar: React.FC = () => {
     },
     {
       id: 'high-risk-areas',
-      label: 'High-Risk Areas',
+      label: 'High-Risk Areas Map',
+      shortLabel: 'Map',
       category: 'REGIONAL RISK',
       icon: MapPin,
-      badge: criticalCount !== null ? `${criticalCount} Critical` : 'N/A',
+      badge: criticalCount !== null && criticalCount > 0 ? `${criticalCount} Critical` : undefined,
       badgeColor: 'bg-red-500/10 text-red-700 border border-red-200',
-    },
-    {
-      id: 'health-impact',
-      label: 'Health Impact',
-      category: 'IMPACT',
-      icon: HeartPulse,
-      badge: summary?.healthImpact?.hospitalizationSurgeEstimate ?? undefined,
-      badgeColor: 'bg-rose-500/10 text-rose-700 border border-rose-200',
-    },
-    {
-      id: 'protection-shortfall',
-      label: 'Protection Shortfall',
-      category: 'IMPACT',
-      icon: Scale,
-      badge: shortfallPct !== null ? `${shortfallPct}% Gap` : 'N/A',
-      badgeColor: 'bg-amber-500/10 text-amber-700 border border-amber-200',
     },
     {
       id: 'alerts-escalation',
       label: 'Alerts & Escalation',
+      shortLabel: 'Alerts',
       category: 'COORDINATION',
       icon: BellRing,
       badge: activeAlertsCount > 0 ? activeAlertsCount : undefined,
@@ -80,23 +67,24 @@ export const DisasterSidebar: React.FC = () => {
     {
       id: 'response-tracking',
       label: 'Response Tracking',
+      shortLabel: 'Tracking',
       category: 'COORDINATION',
       icon: Activity,
-      badge: activeTasksCount > 0 ? `${activeTasksCount} Active` : '—',
+      badge: activeTasksCount > 0 ? `${activeTasksCount} Active` : undefined,
       badgeColor: 'bg-blue-500/10 text-blue-700 border border-blue-200',
     },
     {
       id: 'settings',
       label: 'Settings',
+      shortLabel: 'Settings',
       category: 'SETTINGS',
       icon: Settings,
     },
   ];
 
-  const categories: Array<'HOME' | 'REGIONAL RISK' | 'IMPACT' | 'COORDINATION' | 'SETTINGS'> = [
+  const categories: Array<SidebarItem['category']> = [
     'HOME',
     'REGIONAL RISK',
-    'IMPACT',
     'COORDINATION',
     'SETTINGS',
   ];
@@ -156,7 +144,7 @@ export const DisasterSidebar: React.FC = () => {
                         <span className="truncate">{item.label}</span>
                       </div>
 
-                      {item.badge && (
+                      {item.badge !== undefined && (
                         <span
                           className={`text-[9px] font-black px-1.5 py-0.5 rounded-md shrink-0 shadow-2xs ${
                             item.badgeColor || 'bg-slate-200 text-slate-700'
@@ -176,16 +164,18 @@ export const DisasterSidebar: React.FC = () => {
         {/* Command Center Status Pill */}
         <div className="mt-auto pt-3 border-t border-slate-100">
           <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-600">
                 POSTURE
               </span>
-              <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 shadow-2xs">
-                {summary?.currentEscalation?.level ?? 'N/A'}
-              </span>
+              {escalationLevel && (
+                <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-red-100 text-red-800 border border-red-200 shadow-2xs truncate max-w-[130px]">
+                  {escalationLevel}
+                </span>
+              )}
             </div>
             <p className="text-[11px] font-bold text-slate-800 mt-1">
-              {summary?.responseStatusCompact?.overallPosture ?? 'No validated escalation feed'}
+              {summary?.responseStatusCompact?.overallPosture ?? 'Live Weather Monitoring'}
             </p>
             <p className="text-[9px] text-slate-500 font-medium">Heat • Health • Civil Defense</p>
           </div>
@@ -193,20 +183,20 @@ export const DisasterSidebar: React.FC = () => {
       </aside>
 
       {/* Mobile Bottom Navigation Bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-black/5 px-2 py-1.5 flex items-center justify-around overflow-x-auto shadow-lg">
-        {items.slice(0, 5).map((item) => {
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-black/5 px-1.5 py-1.5 flex items-center justify-around overflow-x-auto shadow-lg">
+        {items.map((item) => {
           const isActive = activeDisasterPage === item.id;
           const Icon = item.icon;
           return (
             <button
               key={item.id}
               onClick={() => setActiveDisasterPage(item.id)}
-              className={`flex flex-col items-center justify-center p-1.5 rounded-xl min-w-[60px] text-[10px] font-semibold transition-all ${
+              className={`flex flex-col items-center justify-center p-1.5 rounded-xl min-w-[52px] text-[10px] font-semibold transition-all ${
                 isActive ? 'text-red-700 font-black' : 'text-slate-500'
               }`}
             >
               <Icon className={`w-4 h-4 mb-0.5 ${isActive ? 'text-red-700' : 'text-slate-400'}`} />
-              <span className="truncate max-w-[64px] text-[9px]">{item.label.split(' ')[0]}</span>
+              <span className="truncate max-w-[56px] text-[9px]">{item.shortLabel}</span>
             </button>
           );
         })}

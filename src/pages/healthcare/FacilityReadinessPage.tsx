@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useHealthcare } from '../../context/HealthcareContext.js';
+import { useAuth } from '../../context/AuthContext.js';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -12,12 +13,16 @@ import {
   Check,
   ArrowRight,
   Info,
+  Scale,
+  Users,
 } from 'lucide-react';
 
 export const FacilityReadinessPage: React.FC = () => {
+  const { isJudgePreview } = useAuth();
   const { summary, isLoading, apiError, toggleChecklistItem, setActiveHealthcarePage } = useHealthcare();
   const [isUpdating, setIsUpdating] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
 
   if (isLoading) {
     return (
@@ -43,8 +48,16 @@ export const FacilityReadinessPage: React.FC = () => {
   const readiness = summary.facilityReadiness;
   const metrics = readiness.metrics;
   const isEntered = readiness.isEntered;
+  const demandCapacity = summary.demandCapacity;
+  const isCapacityEntered = demandCapacity.isCapacityEntered && demandCapacity.availableCapacityBeds !== null;
+  const projections = demandCapacity.projected3DayDemand || [];
 
   const handleToggleCheck = async (id: string, currentVal: boolean) => {
+    if (isJudgePreview) {
+      setPreviewNotice('Judge Preview is read-only — sign in with an approved institutional account to save changes.');
+      return;
+    }
+    setPreviewNotice(null);
     await toggleChecklistItem(id, !currentVal);
   };
 
@@ -68,7 +81,7 @@ export const FacilityReadinessPage: React.FC = () => {
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Hospital Facility Readiness
+            Readiness &amp; Capacity
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
             {readiness.facilityName} • {readiness.organization}
@@ -331,8 +344,179 @@ export const FacilityReadinessPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Demand vs Capacity Summary (merged from DemandCapacityPage) */}
+      <div className="space-y-4">
+        {!isCapacityEntered && (
+          <div className="p-4 rounded-3xl bg-amber-50/80 border border-amber-200 text-amber-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+              <div>
+                <span className="font-extrabold text-sm text-amber-950">CAPACITY NOT YET PROVIDED</span>
+                <p className="text-amber-800 text-xs mt-0.5">
+                  Hospital operational beds have not been entered by authorized personnel. Expected demand is modelled from synoptic heat risk; available capacity requires facility entry.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setActiveHealthcarePage('facility-profile')}
+              className="px-4 py-2 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 self-start sm:self-auto transition-all shadow-xs"
+            >
+              Enter Facility Capacity
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-xs font-bold text-slate-400 uppercase">
+                <span>Expected Patient Demand</span>
+                <span className="p-2 rounded-xl bg-blue-50 text-blue-600"><Users className="w-4 h-4" /></span>
+              </div>
+              <div className="my-2">
+                <span className="text-3xl font-black text-blue-700 tracking-tight">
+                  {demandCapacity.expectedDemandPatients ?? '—'}
+                </span>
+                <span className="text-xs font-bold text-slate-400"> patients / day</span>
+              </div>
+              <p className="text-xs text-slate-500 font-medium">
+                Surge Status: <span className="font-bold text-blue-800">{demandCapacity.expectedDemandLevel || 'Not available'}</span>
+              </p>
+            </div>
+            <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">Source</span>
+              <span className="font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">MODELLED</span>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-xs font-bold text-slate-400 uppercase">
+                <span>Available Emergency Beds</span>
+                <span className="p-2 rounded-xl bg-emerald-50 text-emerald-700"><ShieldCheck className="w-4 h-4" /></span>
+              </div>
+              <div className="my-2">
+                {isCapacityEntered ? (
+                  <>
+                    <span className="text-3xl font-black text-emerald-700 tracking-tight">
+                      {demandCapacity.availableCapacityBeds}
+                    </span>
+                    <span className="text-xs font-bold text-slate-400"> beds</span>
+                  </>
+                ) : (
+                  <span className="text-lg font-bold text-amber-700 tracking-tight block">Not Entered</span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 font-medium">
+                {isCapacityEntered
+                  ? `Updated ${demandCapacity.lastCapacityUpdate || '—'} by ${demandCapacity.updatedBy || 'Staff'}`
+                  : 'Awaiting entry from hospital clinical roster'}
+              </p>
+            </div>
+            <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">Source</span>
+              <span
+                className={`font-bold px-2 py-0.5 rounded-md border ${
+                  isCapacityEntered
+                    ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                    : 'text-amber-700 bg-amber-50 border-amber-200'
+                }`}
+              >
+                {demandCapacity.capacityProvenance}
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-xs font-bold text-slate-400 uppercase">
+                <span>Capacity Gap</span>
+                <span className="p-2 rounded-xl bg-rose-50 text-rose-600"><Scale className="w-4 h-4" /></span>
+              </div>
+              <div className="my-2">
+                {demandCapacity.capacityGapPatients !== null ? (
+                  <>
+                    <span
+                      className={`text-3xl font-black tracking-tight ${
+                        demandCapacity.capacityGapPatients > 0 ? 'text-rose-600' : 'text-emerald-700'
+                      }`}
+                    >
+                      {demandCapacity.capacityGapPatients > 0 ? `-${demandCapacity.capacityGapPatients}` : 'Balanced'}
+                    </span>
+                    <span className="text-xs font-bold text-slate-400">
+                      {demandCapacity.capacityGapPatients > 0 ? ' patient deficit' : ''}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-lg font-bold text-amber-700 tracking-tight block">Not Entered</span>
+                )}
+              </div>
+              <p className="text-xs font-semibold text-slate-600">{demandCapacity.capacityGapStatus}</p>
+            </div>
+            <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">Calculation</span>
+              <span className="font-semibold text-slate-600">Demand vs Capacity</span>
+            </div>
+          </div>
+        </div>
+
+        {projections.length > 0 && (
+          <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between pb-2 border-b border-slate-100 gap-2">
+              <h3 className="text-sm font-bold text-slate-900">Demand vs Capacity Projection</h3>
+              <span className="text-[11px] text-slate-400 font-medium">Modelled Demand vs Facility Capacity</span>
+            </div>
+            <div className="space-y-3">
+              {projections.map((p, idx) => {
+                const demandPct = Math.min(100, p.demand === null ? 0 : Math.round((p.demand / 150) * 100));
+                const hasCap = p.capacity !== null;
+                const capacityPct = hasCap ? Math.min(100, Math.round(((p.capacity as number) / 150) * 100)) : 0;
+                const hasDeficit = p.gap !== null && p.gap > 0;
+                return (
+                  <div key={idx} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between mb-2 gap-2 text-xs">
+                      <span className="font-bold text-slate-800">{p.day}</span>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="text-blue-700 font-bold">Demand: {p.demand ?? '—'}</span>
+                        <span className="text-emerald-700 font-bold">Capacity: {hasCap ? `${p.capacity} beds` : 'Not Entered'}</span>
+                        <span
+                          className={`font-black px-2 py-0.5 rounded-full text-[10px] ${
+                            !hasCap ? 'bg-amber-100 text-amber-800' : hasDeficit ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {!hasCap ? 'NOT ENTERED' : hasDeficit ? `Deficit: -${p.gap}` : 'Balanced'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-[10px] text-slate-500">
+                        <span className="w-16">Demand:</span>
+                        <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
+                          <div className="h-full bg-blue-600 rounded-full" style={{ width: `${demandPct}%` }} />
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 text-[10px] text-slate-500">
+                        <span className="w-16">Capacity:</span>
+                        <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
+                          <div className={`h-full rounded-full ${hasCap ? 'bg-emerald-600' : 'bg-slate-300'}`} style={{ width: `${capacityPct}%` }} />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Interactive Protocol Verification Checklist */}
       <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs">
+        {previewNotice && (
+          <div className="mb-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
+            {previewNotice}
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 mb-4 gap-2">
           <div>
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">

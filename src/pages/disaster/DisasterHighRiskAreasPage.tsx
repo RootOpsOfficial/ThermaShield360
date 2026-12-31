@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useDisaster } from '../../context/DisasterContext.js';
 import { DisasterRegionSelector } from '../../components/disaster/DisasterRegionSelector.js';
-import { RealGoogleRegionalMap } from '../../components/disaster/RealGoogleRegionalMap.js';
+import { ThermalRiskMap } from '../../components/maps/ThermalRiskMap.js';
 import { AreaDetailDrawer } from '../../components/disaster/AreaDetailDrawer.js';
 import { ActiveLocationSpotlightBar } from '../../components/disaster/ActiveLocationSpotlightBar.js';
 import { DisasterAffectedArea } from '../../types/disaster.js';
@@ -52,14 +52,14 @@ export const DisasterHighRiskAreasPage: React.FC = () => {
               PRIORITY INCIDENT SITES
             </span>
             <span className="text-xs font-bold text-slate-400">
-              {selectedRegion.name} • Real GIS Spatial Mapping
+              {selectedRegion.name} • Pan-India Live Heat Grid
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-            High-Risk Areas
+            High-Risk Areas Map
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-            Where should attention be focused? GIS spatial mapping, affected area directory & side panel details
+            Pan-India smooth thermal grid, affected area directory &amp; side panel details
           </p>
         </div>
 
@@ -77,9 +77,27 @@ export const DisasterHighRiskAreasPage: React.FC = () => {
       {/* Active Location Spotlight Bar */}
       <ActiveLocationSpotlightBar onInspectArea={handleAreaClick} />
 
-      {/* 1. Real Google Regional Map (Phase 9) */}
-      <div>
-        <RealGoogleRegionalMap onSelectArea={handleAreaClick} />
+      {/* 1. Free Pan-India Live Thermal Risk Map */}
+      <div className="bg-white rounded-3xl p-3 sm:p-4 border border-black/5 shadow-xs space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2">
+          <div>
+            <span className="text-xs font-black uppercase tracking-wider text-slate-800 block">
+              Pan-India Live Thermal Grid
+            </span>
+            <p className="text-[11px] text-slate-400 font-medium">
+              Smooth spatial heat field from live Open-Meteo gridded telemetry • Light, Satellite &amp; Dark basemaps
+            </p>
+          </div>
+          <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+            Open Basemap • No API Key Required
+          </span>
+        </div>
+        <ThermalRiskMap
+          role="disaster"
+          initialZoom={5}
+          heightClass="h-[440px]"
+          showWards={false}
+        />
       </div>
 
       {/* 2. Affected-Area List */}

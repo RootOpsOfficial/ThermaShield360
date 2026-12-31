@@ -57,7 +57,6 @@ import {
   getHealthcareSummary,
   getFacilityProfile,
   updateFacilityProfile,
-  toggleDemoMode,
   toggleChecklistItem,
   getHealthcareSettings,
   updateHealthcareSettings,
@@ -2689,20 +2688,8 @@ app.post(
   '/api/healthcare/workspace/demo-toggle',
   requireAuth,
   requireApprovedRole(['healthcare', 'disaster_management']),
-  (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const { enableDemo } = req.body || {};
-      // Demo facility capacity data is synthetic: only allowed when explicitly enabled outside production (ALLOW_DEMO_DATA=true).
-      if (Boolean(enableDemo) && process.env.ALLOW_DEMO_DATA !== 'true') {
-        return res.status(403).json({ error: 'Demo data is disabled on this deployment. Enter real facility capacity instead.' });
-      }
-      const updated = toggleDemoMode(Boolean(enableDemo));
-      res.json(updated);
-    } catch (err) {
-      if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-      console.error('Error in /api/healthcare/workspace/demo-toggle:', err);
-      res.status(500).json({ error: 'Failed to toggle demo mode' });
-    }
+  (_req: AuthenticatedRequest, res: Response) => {
+    return res.status(410).json({ error: 'Demo simulation mode has been removed; enter real facility data.' });
   }
 );
 

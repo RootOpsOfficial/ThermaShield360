@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useHealthcare } from '../../context/HealthcareContext.js';
+import { useAuth } from '../../context/AuthContext.js';
 import {
   Building,
   Save,
@@ -15,15 +16,14 @@ import {
   Lock,
   Unlock,
   RefreshCw,
-  Sparkles,
   Info,
 } from 'lucide-react';
 
 export const FacilityProfilePage: React.FC = () => {
+  const { isJudgePreview, user } = useAuth();
   const {
     facilityProfile,
     updateFacilityProfile,
-    toggleDemoMode,
     userRole,
     setUserRole,
     setActiveHealthcarePage,
@@ -57,7 +57,7 @@ export const FacilityProfilePage: React.FC = () => {
     coolingSupportReadinessStatus: 'NOT ENTERED',
   });
 
-  const [editorName, setEditorName] = useState('Dr. A. Deshmukh (Medical Superintendent)');
+  const [editorName, setEditorName] = useState(user?.name || 'Authorized Medical Officer');
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
@@ -106,7 +106,7 @@ export const FacilityProfilePage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRole === 'readonly') return;
+    if (isJudgePreview || userRole === 'readonly') return;
 
     setIsSaving(true);
     const parseNum = (val: string): number | null => {
@@ -150,7 +150,7 @@ export const FacilityProfilePage: React.FC = () => {
     setTimeout(() => setSaveSuccess(false), 3000);
   };
 
-  const isReadOnly = userRole === 'readonly';
+  const isReadOnly = isJudgePreview || userRole === 'readonly';
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -163,16 +163,12 @@ export const FacilityProfilePage: React.FC = () => {
             </span>
             <span
               className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
-                facilityProfile?.isDemoMode
-                  ? 'bg-purple-50 text-purple-700 border-purple-200'
-                  : facilityProfile?.isEntered
+                facilityProfile?.isEntered
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                   : 'bg-amber-50 text-amber-700 border-amber-200'
               }`}
             >
-              {facilityProfile?.isDemoMode
-                ? 'DEMO / MODELLED SIMULATION'
-                : facilityProfile?.isEntered
+              {facilityProfile?.isEntered
                 ? 'OPERATIONAL DATA ENTERED'
                 : 'CAPACITY NOT YET PROVIDED'}
             </span>
@@ -186,33 +182,28 @@ export const FacilityProfilePage: React.FC = () => {
           </p>
         </div>
 
-        {/* Role & Demo Controls */}
+        {/* Role Controls */}
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          {/* Permission Mode Toggle */}
-          <button
-            type="button"
-            onClick={() => setUserRole(isReadOnly ? 'authorized' : 'readonly')}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-bold transition-all border ${
-              isReadOnly
-                ? 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
-                : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
-            }`}
-            title="Toggle editing authorization"
-          >
-            {isReadOnly ? <Lock className="w-3.5 h-3.5 text-amber-600" /> : <Unlock className="w-3.5 h-3.5 text-emerald-600" />}
-            <span>{isReadOnly ? 'Read-Only Mode' : 'Authorized Editor'}</span>
-          </button>
-
-          {/* Quick Demo Mode Toggle */}
-          <button
-            type="button"
-            onClick={() => toggleDemoMode(!facilityProfile?.isDemoMode)}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-all border border-slate-200"
-            title="Toggle sample simulation values"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-purple-600" />
-            <span>{facilityProfile?.isDemoMode ? 'Clear Sample Data' : 'Load Demo Simulation'}</span>
-          </button>
+          {isJudgePreview ? (
+            <span className="flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-bold bg-amber-50 text-amber-900 border border-amber-200">
+              <Lock className="w-3.5 h-3.5 text-amber-600" />
+              <span>Judge Preview (Read-Only)</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setUserRole(isReadOnly ? 'authorized' : 'readonly')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-bold transition-all border ${
+                isReadOnly
+                  ? 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                  : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+              }`}
+              title="Toggle editing authorization"
+            >
+              {isReadOnly ? <Lock className="w-3.5 h-3.5 text-amber-600" /> : <Unlock className="w-3.5 h-3.5 text-emerald-600" />}
+              <span>{isReadOnly ? 'Read-Only Mode' : 'Authorized Editor'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -222,18 +213,28 @@ export const FacilityProfilePage: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <Lock className="w-4 h-4 text-amber-600 shrink-0" />
             <div>
-              <span className="font-bold">Viewing in Read-Only Observer Mode.</span>
-              <p className="text-amber-800 text-[11px] mt-0.5">
-                Hospital operational capacity modifications require Authorized Medical Officer credentials.
-              </p>
+              {isJudgePreview ? (
+                <span className="font-bold">
+                  Judge Preview is read-only — sign in with an approved institutional account to save changes.
+                </span>
+              ) : (
+                <>
+                  <span className="font-bold">Viewing in Read-Only Observer Mode.</span>
+                  <p className="text-amber-800 text-[11px] mt-0.5">
+                    Hospital operational capacity modifications require Authorized Medical Officer credentials.
+                  </p>
+                </>
+              )}
             </div>
           </div>
-          <button
-            onClick={() => setUserRole('authorized')}
-            className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 self-start sm:self-auto transition-all"
-          >
-            Switch to Authorized Editor
-          </button>
+          {!isJudgePreview && (
+            <button
+              onClick={() => setUserRole('authorized')}
+              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 self-start sm:self-auto transition-all"
+            >
+              Switch to Authorized Editor
+            </button>
+          )}
         </div>
       )}
 

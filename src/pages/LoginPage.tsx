@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useAuth, UserRole, InstitutionalRequestPayload, isDemoLoginEnabled } from '../context/AuthContext.js';
+import { useAuth, UserRole, InstitutionalRequestPayload, isJudgePreviewEnabled } from '../context/AuthContext.js';
 import { useWorkspace } from '../context/WorkspaceContext.js';
 import { useCitizen } from '../context/CitizenContext.js';
 import { useMunicipal } from '../context/MunicipalContext.js';
@@ -1456,11 +1456,11 @@ export const LoginPage: React.FC = () => {
               </div>
             )}
 
-            {/* Quick Demo Profiles (strictly gated to local dev with VITE_ENABLE_DEMO_LOGIN=true) */}
-            {isDemoLoginEnabled && (
+            {/* Judge Preview — Explore All 5 Roles (Live Data, Read-Only) */}
+            {isJudgePreviewEnabled && (
             <div className="mt-4 pt-3 border-t border-slate-100">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1.5">
-                Instant Demo Access (All 5 Roles):
+                JUDGE PREVIEW — EXPLORE ALL 5 ROLES (LIVE DATA, READ-ONLY):
               </span>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                 <button

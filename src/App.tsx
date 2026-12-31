@@ -43,29 +43,23 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage.js').then((m) => ({
 // Municipal Pages
 const MunicipalCommandCenterPage = lazy(() => import('./pages/municipal/MunicipalCommandCenterPage.js').then((m) => ({ default: m.MunicipalCommandCenterPage })));
 const WardRiskMapPage = lazy(() => import('./pages/municipal/WardRiskMapPage.js').then((m) => ({ default: m.WardRiskMapPage })));
-const ProtectionGapPage = lazy(() => import('./pages/municipal/ProtectionGapPage.js').then((m) => ({ default: m.ProtectionGapPage })));
 const RecommendedActionsPage = lazy(() => import('./pages/municipal/RecommendedActionsPage.js').then((m) => ({ default: m.RecommendedActionsPage })));
 const MunicipalAlertsPage = lazy(() => import('./pages/municipal/MunicipalAlertsPage.js').then((m) => ({ default: m.MunicipalAlertsPage })));
 const MunicipalSettingsPage = lazy(() => import('./pages/municipal/MunicipalSettingsPage.js').then((m) => ({ default: m.MunicipalSettingsPage })));
 
-// Healthcare Workspace Pages
+// Healthcare Workspace Pages (consolidated 10 -> 7)
 const HealthCommandCenterPage = lazy(() => import('./pages/healthcare/HealthCommandCenterPage.js').then((m) => ({ default: m.HealthCommandCenterPage })));
 const HealthForecastPage = lazy(() => import('./pages/healthcare/HealthForecastPage.js').then((m) => ({ default: m.HealthForecastPage })));
-const RiskTrendPage = lazy(() => import('./pages/healthcare/RiskTrendPage.js').then((m) => ({ default: m.RiskTrendPage })));
 const HighRiskAreasPage = lazy(() => import('./pages/healthcare/HighRiskAreasPage.js').then((m) => ({ default: m.HighRiskAreasPage })));
-const VulnerablePopulationPage = lazy(() => import('./pages/healthcare/VulnerablePopulationPage.js').then((m) => ({ default: m.VulnerablePopulationPage })));
 const FacilityReadinessPage = lazy(() => import('./pages/healthcare/FacilityReadinessPage.js').then((m) => ({ default: m.FacilityReadinessPage })));
 const FacilityProfilePage = lazy(() => import('./pages/healthcare/FacilityProfilePage.js').then((m) => ({ default: m.FacilityProfilePage })));
-const DemandCapacityPage = lazy(() => import('./pages/healthcare/DemandCapacityPage.js').then((m) => ({ default: m.DemandCapacityPage })));
 const HealthAlertsPage = lazy(() => import('./pages/healthcare/HealthAlertsPage.js').then((m) => ({ default: m.HealthAlertsPage })));
 const HealthcareSettingsPage = lazy(() => import('./pages/healthcare/HealthcareSettingsPage.js').then((m) => ({ default: m.HealthcareSettingsPage })));
 
-// Disaster Management Authority Pages
+// Disaster Management Authority Pages (consolidated 8 -> 6)
 const EmergencyCommandPage = lazy(() => import('./pages/disaster/EmergencyCommandPage.js').then((m) => ({ default: m.EmergencyCommandPage })));
 const HeatSituationPage = lazy(() => import('./pages/disaster/HeatSituationPage.js').then((m) => ({ default: m.HeatSituationPage })));
 const DisasterHighRiskAreasPage = lazy(() => import('./pages/disaster/DisasterHighRiskAreasPage.js').then((m) => ({ default: m.DisasterHighRiskAreasPage })));
-const DisasterHealthImpactPage = lazy(() => import('./pages/disaster/DisasterHealthImpactPage.js').then((m) => ({ default: m.DisasterHealthImpactPage })));
-const DisasterProtectionShortfallPage = lazy(() => import('./pages/disaster/DisasterProtectionShortfallPage.js').then((m) => ({ default: m.DisasterProtectionShortfallPage })));
 const AlertsEscalationPage = lazy(() => import('./pages/disaster/AlertsEscalationPage.js').then((m) => ({ default: m.AlertsEscalationPage })));
 const ResponseTrackingPage = lazy(() => import('./pages/disaster/ResponseTrackingPage.js').then((m) => ({ default: m.ResponseTrackingPage })));
 const DisasterSettingsPage = lazy(() => import('./pages/disaster/DisasterSettingsPage.js').then((m) => ({ default: m.DisasterSettingsPage })));
@@ -85,7 +79,7 @@ const RouteCoordinator: React.FC = () => {
   const { activeHealthcarePage, setActiveHealthcarePage } = useHealthcare();
   const { activeDisasterPage, setActiveDisasterPage } = useDisaster();
   const { recordNavigation } = useNavigationHistory();
-  const { user, isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isJudgePreview, isLoading } = useAuth();
 
   const workspaceRef = useRef(workspace);
   const activePageRef = useRef(activePage);
@@ -94,6 +88,7 @@ const RouteCoordinator: React.FC = () => {
   const activeDisasterPageRef = useRef(activeDisasterPage);
   const userRef = useRef(user);
   const isAuthenticatedRef = useRef(isAuthenticated);
+  const isJudgePreviewRef = useRef(isJudgePreview);
   const isLoadingRef = useRef(isLoading);
   const isUpdatingHashRef = useRef(false);
   const isPopstateRef = useRef(false);
@@ -106,8 +101,9 @@ const RouteCoordinator: React.FC = () => {
     activeDisasterPageRef.current = activeDisasterPage;
     userRef.current = user;
     isAuthenticatedRef.current = isAuthenticated;
+    isJudgePreviewRef.current = isJudgePreview;
     isLoadingRef.current = isLoading;
-  }, [workspace, activePage, activeMunicipalPage, activeHealthcarePage, activeDisasterPage, user, isAuthenticated, isLoading]);
+  }, [workspace, activePage, activeMunicipalPage, activeHealthcarePage, activeDisasterPage, user, isAuthenticated, isJudgePreview, isLoading]);
 
   // Direct automatic routing based on verified authentication state
   useEffect(() => {
@@ -280,7 +276,7 @@ const RouteCoordinator: React.FC = () => {
       }
 
       if (target.startsWith('disaster')) {
-        if (currentUser && currentUser.role !== 'disaster_management') {
+        if (currentUser && !isJudgePreviewRef.current && currentUser.role !== 'disaster_management') {
           // Block non-disaster users and redirect to their authorized role workspace
           if (currentUser.role === 'municipal') setWorkspace('municipal');
           else if (currentUser.role === 'healthcare') setWorkspace('healthcare');
@@ -319,7 +315,7 @@ const RouteCoordinator: React.FC = () => {
           setActiveDisasterPage(resolved);
         }
       } else if (target.startsWith('healthcare')) {
-        if (currentUser && currentUser.role !== 'healthcare') {
+        if (currentUser && !isJudgePreviewRef.current && currentUser.role !== 'healthcare') {
           // Block non-healthcare users and redirect to their authorized role workspace
           if (currentUser.role === 'municipal') setWorkspace('municipal');
           else if (currentUser.role === 'disaster_management') setWorkspace('disaster');
@@ -362,7 +358,7 @@ const RouteCoordinator: React.FC = () => {
           setActiveHealthcarePage(resolved);
         }
       } else if (target.startsWith('municipality') || target.startsWith('municipal')) {
-        if (currentUser && currentUser.role !== 'municipal') {
+        if (currentUser && !isJudgePreviewRef.current && currentUser.role !== 'municipal') {
           // Block non-municipal users and redirect to their authorized role workspace
           if (currentUser.role === 'healthcare') setWorkspace('healthcare');
           else if (currentUser.role === 'disaster_management') setWorkspace('disaster');
@@ -392,7 +388,7 @@ const RouteCoordinator: React.FC = () => {
           setActiveMunicipalPage(resolved);
         }
       } else if (target.startsWith('worker')) {
-        if (currentUser && currentUser.role !== 'worker') {
+        if (currentUser && !isJudgePreviewRef.current && currentUser.role !== 'worker') {
           if (currentUser.role === 'municipal') setWorkspace('municipal');
           else if (currentUser.role === 'healthcare') setWorkspace('healthcare');
           else if (currentUser.role === 'disaster_management') setWorkspace('disaster');
@@ -440,12 +436,13 @@ const RouteCoordinator: React.FC = () => {
 };
 
 const MainContent: React.FC = () => {
-  const { workspace } = useWorkspace();
-  const { activePage, location } = useCitizen();
-  const { activeMunicipalPage } = useMunicipal();
-  const { activeHealthcarePage } = useHealthcare();
-  const { activeDisasterPage } = useDisaster();
-  const { isLoading, isInitializing, isAuthenticated, user } = useAuth();
+  const { workspace, setWorkspace } = useWorkspace();
+  const { activePage, setActivePage, location } = useCitizen();
+  const { activeMunicipalPage, setActiveMunicipalPage } = useMunicipal();
+  const { activeHealthcarePage, setActiveHealthcarePage } = useHealthcare();
+  const { activeDisasterPage, setActiveDisasterPage } = useDisaster();
+  const { recordNavigation } = useNavigationHistory();
+  const { isLoading, isInitializing, isAuthenticated, isJudgePreview, demoLogin, logout, user } = useAuth();
 
   const [isIntelligenceBooted, setIsIntelligenceBooted] = useState<boolean>(() => {
     try {
@@ -564,9 +561,8 @@ const MainContent: React.FC = () => {
       case 'command-center':
         return <MunicipalCommandCenterPage />;
       case 'ward-risk-map':
-        return <WardRiskMapPage />;
       case 'protection-gap':
-        return <ProtectionGapPage />;
+        return <WardRiskMapPage />;
       case 'recommended-actions':
         return <RecommendedActionsPage />;
       case 'municipal-alerts':
@@ -583,19 +579,16 @@ const MainContent: React.FC = () => {
       case 'command-center':
         return <HealthCommandCenterPage />;
       case 'forecast':
-        return <HealthForecastPage />;
       case 'risk-trend':
-        return <RiskTrendPage />;
+        return <HealthForecastPage />;
       case 'risk-areas':
-        return <HighRiskAreasPage />;
       case 'vulnerability':
-        return <VulnerablePopulationPage />;
+        return <HighRiskAreasPage />;
       case 'facility-readiness':
+      case 'demand-capacity':
         return <FacilityReadinessPage />;
       case 'facility-profile':
         return <FacilityProfilePage />;
-      case 'demand-capacity':
-        return <DemandCapacityPage />;
       case 'alerts':
         return <HealthAlertsPage />;
       case 'settings':
@@ -610,13 +603,11 @@ const MainContent: React.FC = () => {
       case 'command':
         return <EmergencyCommandPage />;
       case 'heat-situation':
+      case 'health-impact':
+      case 'protection-shortfall':
         return <HeatSituationPage />;
       case 'high-risk-areas':
         return <DisasterHighRiskAreasPage />;
-      case 'health-impact':
-        return <DisasterHealthImpactPage />;
-      case 'protection-shortfall':
-        return <DisasterProtectionShortfallPage />;
       case 'alerts-escalation':
         return <AlertsEscalationPage />;
       case 'response-tracking':
@@ -633,8 +624,92 @@ const MainContent: React.FC = () => {
   const isHealthcare = workspace === 'healthcare';
   const isWorker = workspace === 'worker';
 
+  const handleJudgeRoleSwitch = async (
+    targetRole: 'citizen' | 'worker' | 'healthcare' | 'municipal' | 'disaster_management'
+  ) => {
+    const ok = await demoLogin(targetRole);
+    if (!ok) return;
+    if (targetRole === 'disaster_management') {
+      setActiveDisasterPage('command');
+      recordNavigation('#disaster/command');
+      setWorkspace('disaster');
+    } else if (targetRole === 'municipal') {
+      setActiveMunicipalPage('command-center');
+      recordNavigation('#municipality/command-center');
+      setWorkspace('municipal');
+    } else if (targetRole === 'healthcare') {
+      setActiveHealthcarePage('command-center');
+      recordNavigation('#healthcare/command-center');
+      setWorkspace('healthcare');
+    } else if (targetRole === 'worker') {
+      recordNavigation('#worker');
+      setWorkspace('worker');
+    } else {
+      setActivePage('home');
+      recordNavigation('#citizen/home');
+      setWorkspace('citizen');
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F5F5F7] text-slate-900 flex flex-col font-sans selection:bg-orange-500/20 selection:text-orange-950">
+      {/* Compact Read-Only Judge Preview Strip (normal flow above sticky header — never overlaps content) */}
+      {isJudgePreview && isDashboardWorkspace && (
+        <div className="bg-slate-900 text-white border-b border-amber-500/40 px-3 sm:px-6 py-2 text-xs">
+          <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-amber-300">
+              Judge Preview · Viewing live real data (read-only — saving/admin actions require an approved login)
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { role: 'citizen', label: 'Citizen', ws: 'citizen' },
+                  { role: 'worker', label: 'Worker', ws: 'worker' },
+                  { role: 'healthcare', label: 'Healthcare', ws: 'healthcare' },
+                  { role: 'municipal', label: 'Municipal', ws: 'municipal' },
+                  { role: 'disaster_management', label: 'Disaster EOC', ws: 'disaster' },
+                ] as const
+              ).map((item) => {
+                const active = workspace === item.ws;
+                return (
+                  <button
+                    key={item.role}
+                    type="button"
+                    onClick={() => void handleJudgeRoleSwitch(item.role)}
+                    className={`px-2 py-1 rounded-lg font-bold text-[11px] transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-white/10 hover:bg-white/20 text-slate-100'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  recordNavigation('#select');
+                  setWorkspace('portal');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-bold text-[11px] transition-colors cursor-pointer"
+              >
+                Switch Role
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void logout();
+                }}
+                className="px-2.5 py-1 rounded-lg bg-red-600/90 hover:bg-red-600 text-white font-bold text-[11px] transition-colors cursor-pointer"
+              >
+                Exit Preview
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Header */}
       <TopHeader />
 

@@ -827,8 +827,8 @@ export async function getHealthcareSummary(
     ],
   };
 
-  // 5. Facility-entered capacity (never invented). Patient-demand projection is not available.
-  const isCapacityEntered = facilityProfile.isEntered || facilityProfile.isDemoMode;
+  // 5. Facility-entered capacity (never invented; simulated demo mode permanently removed).
+  const isCapacityEntered = facilityProfile.isEntered;
   const enteredAvailableBeds = facilityProfile.availableBeds.value;
   const enteredEmergencyBeds = facilityProfile.emergencyCapacityBeds.value;
   const availableCapacity = isCapacityEntered ? (enteredAvailableBeds ?? enteredEmergencyBeds ?? null) : null;
@@ -836,11 +836,7 @@ export async function getHealthcareSummary(
     availableCapacity !== null ? 'Adequate' : 'CAPACITY NOT YET PROVIDED';
   void capacityGapStatus;
 
-  const capacityProvenance: ProvenanceTag = facilityProfile.isDemoMode
-    ? 'DEMO / MODELLED'
-    : isCapacityEntered
-    ? 'FACILITY ENTERED'
-    : 'UNAVAILABLE';
+  const capacityProvenance: ProvenanceTag = isCapacityEntered ? 'FACILITY ENTERED' : 'UNAVAILABLE';
 
   const demandCapacity: HealthcareDemandCapacity = {
     expectedDemandPatients: null,
@@ -987,7 +983,7 @@ export async function getHealthcareSummary(
       mortalityRisk: 'UNAVAILABLE',
       facilities: 'LIVE API',
       facilityCapacity: capacityProvenance,
-      readiness: isCapacityEntered ? (facilityProfile.isDemoMode ? 'DEMO / MODELLED' : 'FACILITY ENTERED') : 'UNAVAILABLE',
+      readiness: isCapacityEntered ? 'FACILITY ENTERED' : 'UNAVAILABLE',
     },
     cards: {
       healthRisk: {
@@ -1136,80 +1132,15 @@ export function updateFacilityProfile(
   return facilityProfile;
 }
 
-export function toggleDemoMode(enableDemo: boolean): FacilityProfileData {
-  const timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST';
-
-  if (enableDemo) {
-    facilityProfile = {
-      facilityName: 'Sassoon General Hospital & Medical College (BJMC)',
-      facilityType: 'Government Tertiary Teaching Hospital & Trauma Center',
-      address: 'Station Road, Near Pune Railway Station, Pune 411001, Maharashtra',
-      contactPhone: '+91 20 2612 8000',
-      contactEmail: 'er-heatcell@bjmcpmc.gov.in',
-      medicalSuperintendent: 'Dr. A. Deshmukh, MD (Medical Superintendent)',
-
-      totalBeds: createField(1250, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      occupiedBeds: createField(1160, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      availableBeds: createField(90, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      totalIcuBeds: createField(60, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      availableIcuBeds: createField(8, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      emergencyCapacityBeds: createField(35, true, 'Sample Simulation', 'DEMO / MODELLED'),
-
-      totalAmbulances: createField(20, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      availableAmbulances: createField(16, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      coolingImmersionTanks: createField(4, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      chilledSalineUnits: createField(250, true, 'Sample Simulation', 'DEMO / MODELLED'),
-
-      staffReadinessPct: createField(92, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      staffNotes: 'Double triage nursing rotation activated for 11:30 AM – 4:30 PM peak heat window.',
-      heatPreparednessStatus: createField('READY', true, 'Sample Simulation', 'DEMO / MODELLED'),
-      emergencyPreparednessStatus: createField('READY', true, 'Sample Simulation', 'DEMO / MODELLED'),
-      outreachReadinessStatus: createField('READY', true, 'Sample Simulation', 'DEMO / MODELLED'),
-      coolingSupportReadinessStatus: createField('READY', true, 'Sample Simulation', 'DEMO / MODELLED'),
-
-      lastEvaluated: timestamp,
-      updatedBy: 'DEMO / MODELLED SIMULATION',
-      isEntered: true,
-      isDemoMode: true,
-    };
-    operationalChecklist = operationalChecklist.map((c) => ({ ...c, isReady: true }));
-  } else {
-    // Reset to unentered
-    facilityProfile = {
-      facilityName: 'Sassoon General Hospital & Medical College (BJMC)',
-      facilityType: 'Government Tertiary Teaching Hospital & Trauma Center',
-      address: 'Station Road, Near Pune Railway Station, Pune 411001, Maharashtra',
-      contactPhone: '+91 20 2612 8000',
-      contactEmail: 'er-heatcell@bjmcpmc.gov.in',
-      medicalSuperintendent: 'Dr. A. Deshmukh, MD (Medical Superintendent)',
-
-      totalBeds: createField<number | null>(null, false),
-      occupiedBeds: createField<number | null>(null, false),
-      availableBeds: createField<number | null>(null, false),
-      totalIcuBeds: createField<number | null>(null, false),
-      availableIcuBeds: createField<number | null>(null, false),
-      emergencyCapacityBeds: createField<number | null>(null, false),
-
-      totalAmbulances: createField<number | null>(null, false),
-      availableAmbulances: createField<number | null>(null, false),
-      coolingImmersionTanks: createField<number | null>(null, false),
-      chilledSalineUnits: createField<number | null>(null, false),
-
-      staffReadinessPct: createField<number | null>(null, false),
-      staffNotes: 'Awaiting daily clinical roster confirmation from nursing supervisor.',
-      heatPreparednessStatus: createField<'READY' | 'NEEDS ATTENTION' | 'CRITICAL' | 'NOT ENTERED'>('NOT ENTERED', false),
-      emergencyPreparednessStatus: createField<'READY' | 'NEEDS ATTENTION' | 'CRITICAL' | 'NOT ENTERED'>('NOT ENTERED', false),
-      outreachReadinessStatus: createField<'READY' | 'NEEDS ATTENTION' | 'CRITICAL' | 'NOT ENTERED'>('NOT ENTERED', false),
-      coolingSupportReadinessStatus: createField<'READY' | 'NEEDS ATTENTION' | 'CRITICAL' | 'NOT ENTERED'>('NOT ENTERED', false),
-
-      lastEvaluated: 'Awaiting update',
-      updatedBy: 'Awaiting entry',
-      isEntered: false,
-      isDemoMode: false,
-    };
-    operationalChecklist = operationalChecklist.map((c) => ({ ...c, isReady: false }));
-  }
-
+/**
+ * Demo simulation mode has been permanently removed (no synthetic beds/capacities ever injected).
+ * Always keeps `isDemoMode: false` and leaves real facility-entered data untouched.
+ */
+export function toggleDemoMode(_enableDemo: boolean): FacilityProfileData {
+  facilityProfile = {
+    ...facilityProfile,
+    isDemoMode: false,
+  };
   return facilityProfile;
 }
 

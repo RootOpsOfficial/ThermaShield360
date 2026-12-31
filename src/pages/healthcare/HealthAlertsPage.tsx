@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useHealthcare } from '../../context/HealthcareContext.js';
+import { fetchOfficialSachetAlerts, type OfficialSachetResponse } from '../../lib/api.js';
 import {
   Bell,
   AlertTriangle,
@@ -8,10 +9,42 @@ import {
   ShieldAlert,
   ArrowRight,
   CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
+
+function formatIst(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata',
+  })} IST`;
+}
 
 export const HealthAlertsPage: React.FC = () => {
   const { summary, isLoading, apiError, setActiveHealthcarePage } = useHealthcare();
+  const [sachet, setSachet] = useState<OfficialSachetResponse | null>(null);
+  const [sachetLoading, setSachetLoading] = useState(true);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    setSachetLoading(true);
+    fetchOfficialSachetAlerts({ heatOnly: false }, controller.signal).then((res) => {
+      if (cancelled || controller.signal.aborted) return;
+      setSachet(res);
+      setSachetLoading(false);
+    });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, []);
 
   if (isLoading) {
     return (
@@ -138,12 +171,91 @@ export const HealthAlertsPage: React.FC = () => {
         </div>
       )}
 
+      {/* Official NDMA SACHET CAP v1.2 Bulletins */}
+      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-slate-700" />
+            <div>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900">
+                Official NDMA SACHET Bulletin
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Government CAP v1.2 advisories — distinct from ThermaShield calculated clinical alerts.
+              </p>
+            </div>
+          </div>
+          <span
+            className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border ${
+              sachetLoading
+                ? 'bg-slate-100 text-slate-600 border-slate-200'
+                : sachet?.status === 'LIVE' || sachet?.status === 'NOT_MODIFIED_CACHED'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : sachet?.status === 'BLOCKED' || sachet?.status === 'ERROR'
+                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                : 'bg-slate-100 text-slate-600 border-slate-200'
+            }`}
+          >
+            {sachetLoading
+              ? 'LOADING'
+              : sachet?.status === 'LIVE'
+              ? 'ACTIVE FEED'
+              : sachet?.status === 'NOT_MODIFIED_CACHED'
+              ? 'CACHED (304)'
+              : sachet?.status || 'UNAVAILABLE'}
+          </span>
+        </div>
+
+        {sachetLoading ? (
+          <div className="flex items-center gap-2 text-xs text-slate-500 py-2">
+            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            <span>Checking official NDMA SACHET feed…</span>
+          </div>
+        ) : sachet && (sachet.status === 'LIVE' || sachet.status === 'NOT_MODIFIED_CACHED') ? (
+          sachet.alerts.length > 0 ? (
+            <div className="space-y-2.5">
+              {sachet.alerts.slice(0, 6).map((al) => (
+                <div key={al.identifier} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-black text-slate-900">
+                      {al.senderName || al.issuingAuthorityType}
+                      {al.event ? ` • ${al.event}` : ''}
+                    </span>
+                    {al.severity && (
+                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-900">
+                        {al.severity}
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-semibold text-slate-800">{al.headline || al.description || 'Official CAP bulletin'}</p>
+                  {al.areaDesc && <p className="text-[11px] text-slate-500">{al.areaDesc}</p>}
+                  <p className="text-[10px] text-slate-400">Expires: {formatIst(al.expires)}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 py-1">
+              No active official SACHET bulletins ({sachet.feedEntryCount} feed entries scanned).
+            </p>
+          )
+        ) : (
+          <p className="text-xs text-slate-500 py-1">
+            {sachet?.errorMessage || 'Official SACHET feed unavailable right now.'}
+          </p>
+        )}
+      </div>
+
       {/* Alert Log / Historical Register */}
       <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs">
         <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800 mb-3">
           Advisory History & Incident Log
         </h3>
 
+        {alertHistory.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            No archived healthcare incident logs available — no validated hospital incident-log source is connected.
+          </p>
+        ) : (
         <div className="space-y-3">
           {alertHistory.map((item) => (
             <div
@@ -179,6 +291,7 @@ export const HealthAlertsPage: React.FC = () => {
             </div>
           ))}
         </div>
+        )}
       </div>
     </div>
   );

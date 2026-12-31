@@ -257,16 +257,22 @@ await test('calculateCompositeRiskScore does not downgrade extreme humid heat wh
   const { calculateCompositeRiskScore } = await import('../server/thermalEngine.js');
   const r = calculateCompositeRiskScore(34.5, null, 70, 14, 0);
   assert.equal(r.available, true);
-  assert.ok(r.score >= 55 && (r.level === 'High' || r.level === 'Extreme'), `Expected High/Extreme, got ${r.score} (${r.level})`);
+  assert.equal(r.level, 'Extreme');
+  assert.equal(r.score, 91);
+  const mild = calculateCompositeRiskScore(25.8, null, 58, 13, 1.8);
+  assert.equal(mild.available, true);
+  assert.ok(mild.score < 55 && mild.level === 'Moderate', `Expected <55 Moderate, got ${mild.score} (${mild.level})`);
   const missing = calculateCompositeRiskScore(null, null, 70, 14, 0);
   assert.equal(missing.available, false);
 });
 
-await test('updateFacilityProfile blocks isDemoMode mass assignment', async () => {
-  const { getFacilityProfile, updateFacilityProfile } = await import('../server/healthcareWorkspaceService.js');
+await test('updateFacilityProfile blocks isDemoMode mass assignment and toggleDemoMode never injects fake capacity', async () => {
+  const { getFacilityProfile, updateFacilityProfile, toggleDemoMode } = await import('../server/healthcareWorkspaceService.js');
   const before = getFacilityProfile().isDemoMode;
   updateFacilityProfile({ isDemoMode: !before });
-  assert.equal(getFacilityProfile().isDemoMode, before);
+  assert.equal(getFacilityProfile().isDemoMode, false);
+  const toggled = toggleDemoMode(true);
+  assert.equal(toggled.isDemoMode, false);
 });
 
 await test('findNearestImdStation flags hyperlocal vs distant stations honestly', () => {

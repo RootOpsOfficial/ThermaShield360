@@ -777,7 +777,7 @@ export const HealthCommandCenterPage: React.FC = () => {
             Forward projection calibrated for {currentLocation.shortName} ({demandCapacity.expectedDemandPatients} modeled patient demand / day)
           </span>
           <button
-            onClick={() => setActiveHealthcarePage('demand-capacity')}
+            onClick={() => setActiveHealthcarePage('facility-readiness')}
             className="text-xs font-bold text-blue-700 hover:text-blue-800 flex items-center gap-1"
           >
             <span>Detailed Surge Analysis</span>

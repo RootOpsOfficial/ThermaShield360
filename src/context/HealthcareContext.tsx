@@ -38,16 +38,18 @@ interface HealthcareContextType {
   setUserRole: (role: 'authorized' | 'readonly') => void;
   refreshHealthcareData: () => Promise<void>;
   updateFacilityProfile: (updates: Partial<FacilityProfileData>, updatedBy?: string) => Promise<void>;
-  toggleDemoMode: (enable: boolean) => Promise<void>;
   toggleChecklistItem: (id: string, isReady: boolean) => Promise<void>;
   settings: HealthcareSettings | null;
   updateSettings: (updates: Partial<HealthcareSettings>) => Promise<void>;
 }
 
+const JUDGE_PREVIEW_READONLY_MSG =
+  'Judge Preview is read-only — sign in with an approved healthcare account to save changes.';
+
 const HealthcareContext = createContext<HealthcareContextType | undefined>(undefined);
 
 export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isJudgePreview } = useAuth();
   const { workspace } = useWorkspace();
   const [activeHealthcarePage, setActiveHealthcarePageState] = useState<HealthcareNavPage>('command-center');
   const [summary, setSummary] = useState<HealthcareSummary | null>(null);
@@ -232,7 +234,11 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
   }, [setLocation]);
 
-  const updateFacilityProfile = useCallback(async (updates: Partial<FacilityProfileData>, updatedBy = 'Dr. A. Deshmukh (Medical Superintendent)') => {
+  const updateFacilityProfile = useCallback(async (updates: Partial<FacilityProfileData>, updatedBy = 'Authorized Medical Officer') => {
+    if (isJudgePreview) {
+      setApiError(JUDGE_PREVIEW_READONLY_MSG);
+      return;
+    }
     try {
       const headers = await getAuthHeaders();
       const res = await fetch('/api/healthcare/workspace/profile', {
@@ -253,31 +259,13 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       console.error('Failed to update facility profile:', err);
       setApiError(err instanceof Error ? err.message : 'Network error updating facility profile.');
     }
-  }, [getAuthHeaders, fetchHealthcareData]);
-
-  const toggleDemoMode = useCallback(async (enable: boolean) => {
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch('/api/healthcare/workspace/demo-toggle', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ enableDemo: enable }),
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        setFacilityProfile(updated);
-        await fetchHealthcareData(true);
-      } else {
-        const errBody = await res.json().catch(() => null);
-        setApiError(errBody?.error || `Failed to toggle demo mode (HTTP ${res.status}).`);
-      }
-    } catch (err) {
-      console.error('Failed to toggle demo mode:', err);
-      setApiError(err instanceof Error ? err.message : 'Network error toggling demo mode.');
-    }
-  }, [getAuthHeaders, fetchHealthcareData]);
+  }, [isJudgePreview, getAuthHeaders, fetchHealthcareData]);
 
   const toggleChecklistItem = useCallback(async (id: string, isReady: boolean) => {
+    if (isJudgePreview) {
+      setApiError(JUDGE_PREVIEW_READONLY_MSG);
+      return;
+    }
     try {
       const headers = await getAuthHeaders();
       const res = await fetch('/api/healthcare/workspace/readiness/checklist', {
@@ -295,9 +283,13 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       console.error('Failed to update checklist item:', err);
       setApiError(err instanceof Error ? err.message : 'Network error updating checklist item.');
     }
-  }, [getAuthHeaders, fetchHealthcareData]);
+  }, [isJudgePreview, getAuthHeaders, fetchHealthcareData]);
 
   const updateSettings = useCallback(async (updates: Partial<HealthcareSettings>) => {
+    if (isJudgePreview) {
+      setApiError(JUDGE_PREVIEW_READONLY_MSG);
+      return;
+    }
     try {
       const headers = await getAuthHeaders();
       const res = await fetch('/api/healthcare/workspace/settings', {
@@ -315,7 +307,7 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch (err) {
       console.error('Failed to save settings:', err);
     }
-  }, [getAuthHeaders]);
+  }, [isJudgePreview, getAuthHeaders]);
 
   const refreshHealthcareData = useCallback(() => fetchHealthcareData(true), [fetchHealthcareData]);
 
@@ -338,7 +330,6 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setUserRole,
       refreshHealthcareData,
       updateFacilityProfile,
-      toggleDemoMode,
       toggleChecklistItem,
       settings,
       updateSettings,
@@ -359,7 +350,6 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       userRole,
       refreshHealthcareData,
       updateFacilityProfile,
-      toggleDemoMode,
       toggleChecklistItem,
       settings,
       updateSettings,

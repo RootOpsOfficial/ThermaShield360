@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { fmtInt, fmtThousands, fmtSignedPct, fmtOrNA } from '../../lib/fmt.js';
 import { useHealthcare } from '../../context/HealthcareContext.js';
 import { LocationHeatRiskMap } from '../../components/healthcare/LocationHeatRiskMap.js';
+import { ThermalRiskMap, type ThermalRiskMapHospital } from '../../components/maps/ThermalRiskMap.js';
 import {
   Users,
   ArrowRight,
@@ -72,6 +73,63 @@ export const HighRiskAreasPage: React.FC = () => {
   } = useHealthcare();
 
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
+  const [nearbyHospitals, setNearbyHospitals] = useState<ThermalRiskMapHospital[]>([]);
+  const [hospitalsLoading, setHospitalsLoading] = useState(false);
+  const [hospitalsError, setHospitalsError] = useState<string | null>(null);
+
+  const hasValidCoords =
+    Number.isFinite(currentLocation?.lat) &&
+    Number.isFinite(currentLocation?.lng) &&
+    !(currentLocation.lat === 0 && currentLocation.lng === 0);
+
+  useEffect(() => {
+    if (!hasValidCoords) {
+      setNearbyHospitals([]);
+      setHospitalsError(null);
+      return;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    setHospitalsLoading(true);
+    setHospitalsError(null);
+
+    fetch(
+      `/api/healthcare/nearby?lat=${encodeURIComponent(currentLocation.lat)}&lng=${encodeURIComponent(currentLocation.lng)}&radius=8000`,
+      { signal: controller.signal }
+    )
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data) => {
+        if (cancelled || controller.signal.aborted) return;
+        const list = Array.isArray(data) ? data : [];
+        const mapped: ThermalRiskMapHospital[] = list
+          .filter((h: any) => typeof h?.lat === 'number' && typeof h?.lng === 'number' && Number.isFinite(h.lat) && Number.isFinite(h.lng))
+          .map((h: any) => ({
+            id: String(h.id || `${h.lat}_${h.lng}`),
+            name: String(h.name || 'Healthcare Facility'),
+            lat: h.lat,
+            lng: h.lng,
+            distanceKm: typeof h.distanceKm === 'number' ? h.distanceKm : null,
+            type: h.type ? String(h.type) : undefined,
+            phone: h.phone ? String(h.phone) : undefined,
+          }));
+        setNearbyHospitals(mapped);
+        setHospitalsLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled || controller.signal.aborted || err?.name === 'AbortError') return;
+        setNearbyHospitals([]);
+        setHospitalsError('Nearby healthcare facility feed is temporarily unavailable.');
+        setHospitalsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [hasValidCoords, currentLocation?.lat, currentLocation?.lng]);
 
   const locationDemandDrivers = summary?.locationDemandDrivers;
   const areas = summary?.highRiskAreas || [];
@@ -123,11 +181,11 @@ export const HighRiskAreasPage: React.FC = () => {
           </button>
 
           <button
-            onClick={() => setActiveHealthcarePage('vulnerability')}
+            onClick={() => setActiveHealthcarePage('facility-readiness')}
             className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-black text-white text-xs font-bold shadow-xs transition-all"
           >
             <Users className="w-3.5 h-3.5 text-orange-400" />
-            <span>Vulnerability Breakdown</span>
+            <span>Readiness &amp; Capacity</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -253,6 +311,70 @@ export const HighRiskAreasPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Interactive Thermal Risk & Nearby Hospitals Map (Free Basemaps) */}
+      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
+              LIVE HEAT &amp; HOSPITAL OVERLAY
+            </span>
+            <h3 className="text-base font-bold text-slate-900 mt-0.5">
+              Thermal Risk &amp; Nearby Healthcare Facilities (8 km)
+            </h3>
+          </div>
+          <span className="text-[11px] font-semibold text-slate-500">
+            {hospitalsLoading
+              ? 'Loading nearby facilities…'
+              : hospitalsError
+              ? hospitalsError
+              : `${nearbyHospitals.length} facilities found`}
+          </span>
+        </div>
+        <ThermalRiskMap
+          role="healthcare"
+          initialLat={hasValidCoords ? currentLocation.lat : undefined}
+          initialLon={hasValidCoords ? currentLocation.lng : undefined}
+          hospitals={nearbyHospitals}
+          heightClass="h-[380px]"
+        />
+      </div>
+
+      {/* Aggregate Vulnerable Population Summary (merged from VulnerablePopulationPage) */}
+      {areas.length > 0 && (() => {
+        const sumNullable = (vals: Array<number | null | undefined>) => {
+          const finite = vals.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+          return finite.length > 0 ? finite.reduce((a, b) => a + b, 0) : null;
+        };
+        const aggTotal = sumNullable(areas.map((a) => a.totalVulnerable ?? a.vulnerablePopulation));
+        const aggSeniors = sumNullable(areas.map((a) => a.seniors65Plus ?? a.vulnerabilityBreakdown?.elderly65Plus));
+        const aggWorkers = sumNullable(areas.map((a) => a.outdoorWorkers ?? a.vulnerabilityBreakdown?.outdoorWorkers));
+        const aggChronic = sumNullable(areas.map((a) => a.chronicComorbidities ?? a.vulnerabilityBreakdown?.chronicConditions));
+        return (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white rounded-3xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">Total At-Risk</span>
+              <span className="text-2xl font-black text-slate-900 mt-1 block">{aggTotal !== null ? fmtInt(aggTotal) : '—'}</span>
+              <span className="text-[10px] text-slate-500">Aggregated across {areas.length} monitored areas</span>
+            </div>
+            <div className="bg-white rounded-3xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">Elderly (65+)</span>
+              <span className="text-2xl font-black text-rose-600 mt-1 block">{aggSeniors !== null ? fmtInt(aggSeniors) : '—'}</span>
+              <span className="text-[10px] text-slate-500">Impaired thermoregulation cohort</span>
+            </div>
+            <div className="bg-white rounded-3xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">Outdoor Workers</span>
+              <span className="text-2xl font-black text-amber-700 mt-1 block">{aggWorkers !== null ? fmtInt(aggWorkers) : '—'}</span>
+              <span className="text-[10px] text-slate-500">High direct solar exposure cohort</span>
+            </div>
+            <div className="bg-white rounded-3xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">Chronic Conditions</span>
+              <span className="text-2xl font-black text-blue-700 mt-1 block">{aggChronic !== null ? fmtInt(aggChronic) : '—'}</span>
+              <span className="text-[10px] text-slate-500">Cardiovascular, renal &amp; diabetic</span>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ============================================================ */}
       {/* WARD-LEVEL VULNERABILITY + HEALTH RISK DISPLAY SECTION       */}
