@@ -56,7 +56,7 @@ type BasemapMode = 'light' | 'satellite' | 'dark';
 const INDIA_DEFAULT_CENTER: [number, number] = [22.5, 79.0];
 const INDIA_DEFAULT_ZOOM = 5;
 
-function isValidCoord(lat: unknown, lng: unknown): lat is number {
+function isValidCoord(lat: unknown, lng: unknown): boolean {
   return (
     typeof lat === 'number' &&
     typeof lng === 'number' &&
@@ -415,20 +415,22 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
 
   // Sync when caller changes initialLat/initialLon props (e.g. location switcher in Worker/Healthcare/Municipal)
   useEffect(() => {
-    if (!isValidCoord(initialLat, initialLon)) return;
-    if (coords && Math.abs(coords.lat - initialLat) < 0.0005 && Math.abs(coords.lon - initialLon) < 0.0005) {
+    const lat = initialLat;
+    const lon = initialLon;
+    if (typeof lat !== 'number' || typeof lon !== 'number' || !isValidCoord(lat, lon)) return;
+    if (coords && Math.abs(coords.lat - lat) < 0.0005 && Math.abs(coords.lon - lon) < 0.0005) {
       return;
     }
-    setCoords({ lat: initialLat, lon: initialLon });
+    setCoords({ lat, lon });
     userInteractedRef.current = false;
     if (mapInstanceRef.current) {
       programmaticMoveRef.current = true;
-      mapInstanceRef.current.flyTo([initialLat, initialLon], initialZoom ?? (role === 'disaster' ? INDIA_DEFAULT_ZOOM : 12.2), {
+      mapInstanceRef.current.flyTo([lat, lon], initialZoom ?? (role === 'disaster' ? INDIA_DEFAULT_ZOOM : 12.2), {
         duration: 0.9,
       });
     }
     if (role !== 'disaster' || defaultShowWards) {
-      fetchMapData(initialLat, initialLon);
+      fetchMapData(lat, lon);
     } else if (mapInstanceRef.current) {
       fetchViewportHeatmap(mapInstanceRef.current, true);
     }
