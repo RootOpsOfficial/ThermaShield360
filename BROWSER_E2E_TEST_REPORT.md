@@ -1,26 +1,19 @@
-# Browser E2E QA Report (Exact HEAD `d516a75`)
+# Browser E2E QA Report (Exact HEAD `37c9f75` + `82235df`)
 
-- **Target Preview URL:** `https://thermashield360-verify.vercel.app` (alias explicitly assigned to `dpl_DqyaZgpRqvyBhdjwkETU2Bhu1Ri1` built from `feat/thermashield-remediation` @ `d516a75`; Vercel Deployment Protection SSO bypassed via project alias only — note **no backend server** attached on this static Vite preview).
-- **Host-Verified Origins:** `https://vercel.com` (initial SSO check on per-deployment URL), `https://thermashield360-verify.vercel.app`.
-- **Mode:** `READ_ONLY` (unauthenticated startup, login, responsive layout, route auth-gating, console & network audit).
-- **Screenshot:** `browser_evidence/c1916b39-65a8-453c-83d1-a773b283860c/final_step_21.png` (host-verified).
+- **Target Preview URL:** `https://thermashield360-verify.vercel.app` (assigned to `dpl_BENf3hV8oAj117U1Q8oVtkpm2W4d` built from **`37c9f75`**, bundle `index-CaCbNRwy.js`; static Vite preview with **no backend server** attached).
+- **Host-Verified Origins:** `https://thermashield360-verify.vercel.app`.
+- **Mode:** `READ_ONLY` (unauthenticated startup, login, responsive layout, deep-link auth-gating, hash rewrite, console & network audit).
+- **Latest Host-Verified Screenshot:** `browser_evidence/b283dc20-735b-4196-bf48-52b9b7df78ff/final_step_30.png`.
 
-## Results Matrix
+## Final Results Matrix
 
-| Check | Status | Evidence |
-|---|---|---|
-| HTTP load & title | **PASS** | HTTP `200`, title `"ThermaShield 360"`, normalizes to `#login` |
-| Desktop `1280x800` layout | **PASS** | Two-column layout, zero overflow, zero overlapping/clipped text |
-| Mobile `390x844` layout | **PASS** | Stacked layout, zero horizontal overflow, readable cards |
-| No demo login buttons | **PASS** | 0 `"Instant Demo Access"` / demo buttons across Sign In, Register, Request Access |
-| Honest Supabase status footer | **PASS** | Amber `"Supabase Auth Not Configured • Row-Level Security (RLS) • Institutional Approvals Desk"` |
-| Single missing-config banner | **PASS** | Exactly 1 amber card banner; 0 duplicate banners |
-| Zero premature badges | **PASS** | 0 `"IMD"`, `"LIVE"`, or `"VERIFIED"` badges on unauthenticated screen |
-| Console errors | **PASS** | 0 uncaught errors / console errors |
-| CDN / direct provider / secret scan | **PASS** | 0 `unpkg.com`, 0 direct `api.imd.gov.in` / `firms.modaps.eosdis.nasa.gov` / Supabase calls, 0 leaked keys |
-| Unauthenticated route UI gating | **PASS** | `/citizen`, `/municipal`, `/healthcare`, `/disaster`, `/login` all render Login UI only, 0 dashboard leak |
-| Pre-login `/api/*` requests | **WARNING (`FE-BOOT-1`)** | `/` and `/login` fired `0` `/api/*` calls; deep links `/citizen`, `/municipal`, `/healthcare`, `/disaster` fired `GET /api/intelligence/readiness?lat=0&lng=0` unauthenticated (5 requests across sweep) |
-| Hash rewrite on unauth deep link | **WARNING (`FE-HASH-1`)** | Renders Login UI correctly, but leaves hash at `/citizen#citizen/home` etc. instead of `#login` |
+| Check | Commit | Status | Evidence |
+|---|---|---|---|
+| Desktop `1280x800` `/` & `/login` | `82235df` | **PASS** | HTTP `200`, zero demo buttons, honest amber Supabase unconfigured footer, 1 config banner, 0 premature `IMD`/`LIVE`/`VERIFIED` badges, `0` console errors, `0` `/api/*` |
+| Mobile `390x844` `/` & `/login` | `82235df` | **PASS** | Clean stacked layout, zero horizontal overflow, `0` console errors, `0` `/api/*` |
+| CDN / direct provider / secret scan | `82235df` & `37c9f75` | **PASS** | `0` `unpkg.com`, `0` direct `api.imd.gov.in` / `firms.modaps.eosdis.nasa.gov` / Supabase calls, `0` leaked keys |
+| **`FE-BOOT-1`** (`/citizen`, `/municipal`, `/healthcare`, `/disaster` unauth) | **`37c9f75`** | **PASS** | **`0` `/api/*` requests** across all 4 routes (5 static requests each); zero dashboard leak; `0` console errors |
+| **`FE-HASH-1`** (unauth deep-link hash rewrite) | **`37c9f75`** | **PASS** | All 4 routes rewrite cleanly to `#login` (`/citizen#login`, `/municipal#login`, `/healthcare#login`, `/disaster#login`) |
 
-## Limitations & Untested Authenticated Browser Flows
-- Because this static preview intentionally omits `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` and has no live backend attached, authenticated role dashboards (`Citizen`, `Outdoor Worker`, `Healthcare`, `Municipal`, `Disaster`) were **audited statically** in `IMD_ROLE_INTEGRATION_MATRIX.md` rather than logged into in the browser. Full authenticated browser E2E requires either a local dev server (`node` + `.env` after removing duplicate lines 15–16) or staging Render + Cloudflare deployment after user approval.
+## Explicit Limitation (Untested Authenticated Browser Flows)
+- Because `thermashield360-verify` intentionally omits `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` and has no live backend attached, authenticated dashboards for all 5 roles (`Citizen`, `Outdoor Worker`, `Healthcare`, `Municipal`, `Disaster`) were audited statically (`IMD_ROLE_INTEGRATION_MATRIX.md`) rather than signed into via the browser. Run authenticated browser E2E once local `.env` duplicate lines `15–16` are removed (or on staging Render + Cloudflare after approval).

@@ -1,25 +1,27 @@
-# Regression & CI Verification Report — Commit `6c12891`
+# Regression & CI Verification Report — Commit `37c9f75`
 
 - **Branch:** `feat/thermashield-remediation` (`main` untouched @ `0c85196`)
-- **Verified Commit:** **`6c12891`** (`6c1289111c22c66532688dcbaf8c5e9b6a051f52`)
-- **CI Environment:** Vercel Hobby `thermashield360-verify` (`dpl_EcXGi34RtMa5HNoMFv5JRYe7hXXn`, `READY` in `18.1s`, region `iad1`; note project `nodeVersion: 26.x`, `engines: ">=22.0.0"`)
-- **Public Preview Alias:** `https://thermashield360-verify.vercel.app` (assigned to `dpl_EcXGi34RtMa5HNoMFv5JRYe7hXXn`)
+- **Verified HEAD (code):** **`37c9f75`** (`37c9f7523eb9bcbea81e40eb359e7e3decf5b7e0`)
+- **CI Environment:** Vercel Hobby `thermashield360-verify` (`dpl_BENf3hV8oAj117U1Q8oVtkpm2W4d`, **`READY` in `16.4s`**, region `iad1`; project `nodeVersion: 26.x`, `engines: ">=22.0.0"`)
+- **Public Preview Alias:** `https://thermashield360-verify.vercel.app` (assigned to `dpl_BENf3hV8oAj117U1Q8oVtkpm2W4d`)
 
-## Executed Checks (All on Single Commit `6c12891`)
+## Executed Checks on Single Commit `37c9f75`
 
 | Command / Suite | Result | Details |
 |---|---|---|
-| `npm ci --include=dev` | **PASS** | 196 packages audited |
+| `npm ci --include=dev` | **PASS** | Clean reproducible install |
 | `npm run lint` (`tsc --noEmit`, frontend) | **PASS** | 0 errors |
-| `npx tsc -p tsconfig.server.json --noEmit` (backend) | **PASS** | 0 errors (caught & fixed `healthcareWorkspaceService.ts` allowlist types between `2e3260a` → `6c12891`) |
+| `npx tsc -p tsconfig.server.json --noEmit` (backend) | **PASS** | 0 errors (`lib: ["ES2022", "DOM"]`) |
 | `heatwaveAndWeather.test.ts` | **PASS** | `45/45` |
 | `deploymentReadiness.test.ts` | **PASS** | `4/4` |
 | `scientificVectors.test.ts` | **PASS** | `15/15` |
-| `imdIntegration.test.ts` | **PASS** | `11/11` (includes `99.9` sentinel, `cat1` filter, 22-endpoint matrix, `utci===null` risk score, `isDemoMode` mass-assignment block, `firmsClient` key redaction) |
-| `imdResilience.test.ts` (`TEST_FIXTURE` offline mock) | **PASS** | `15/15` (JWT single-flight, 401 refresh + cap, 403/404/429/500/503, HTML-200 & malformed JSON rejection, timeout, stale fallback, secret redaction, invalid params) |
-| `npm run build:client` (`vite build`) | **PASS** | Built in `1.05s` |
+| `imdIntegration.test.ts` | **PASS** | `11/11` |
+| `imdResilience.test.ts` (`TEST_FIXTURE` offline mock) | **PASS** | `15/15` |
+| `npm run build:client` (`vite build`) | **PASS** | Built in `1.02s` |
+| Live Browser QA (`FE-BOOT-1`, `FE-HASH-1`) | **PASS** | `/citizen`, `/municipal`, `/healthcare`, `/disaster` all rewrite to `#login`, `0` `/api/*`, `0` console errors (`BROWSER_E2E_TEST_REPORT.md`) |
 
-**Total Automated Unit/Regression Tests Executed:** **90 / 90 PASS** (note: `esbuild server.ts` and live `server.js` smoke test were previously run at `1c35e5c` and were **not** re-run on `6c12891` because Node is not installed in the local sandbox).
+**Total Automated Unit/Regression Tests Executed:** **90 / 90 PASS** on **`37c9f75`**.
 
-## Browser Check Status
-- Unauthenticated read-only browser QA ran on **`d516a75`** (`https://thermashield360-verify.vercel.app`) — see `BROWSER_E2E_TEST_REPORT.md`. Not yet re-run post-`6c12891` or with authenticated backend.
+## Prior Commit `82235df` Node 22 Sandbox Check (Explicitly Separate SHA)
+- Isolated Vercel Sandbox `sin1` (`node v22.24.0`, stopped cleanly): `npm run build` (`vite v8.3.1` 1,795 modules + **`esbuild server.ts` → `server.js` `694.5kb` in `56ms`**), `npm run test:unit`, and `NODE_ENV=production node server.js` smoke command completed with **`exitCode: 0`** (note: individual curl stdout bodies beyond the 16KB MCP cap were truncated and are not individually quoted).
+- Independent `verifier` red-team review (`#67`) ran on **`82235df`** (`CONDITIONAL PASS`; P1 report-sync, `SCI-05`, `UNKNOWN` alert guard, 7 missing `Asia/Kolkata` calls, stale `multiHorizonLadder` IMD text, and `MunicipalAlertsPage` form defaults were subsequently fixed in **`37c9f75`**).
