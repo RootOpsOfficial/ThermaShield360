@@ -174,9 +174,11 @@ export const HealthCommandCenterPage: React.FC = () => {
               <span className="text-3xl font-black text-orange-600 tracking-tight">
                 {cards.healthRisk.status}
               </span>
-              <span className="text-xs font-bold text-slate-400">
-                ({cards.healthRisk.score}/100)
-              </span>
+              {typeof cards.healthRisk.score === 'number' && (
+                <span className="text-xs font-bold text-slate-400">
+                  ({cards.healthRisk.score}/100)
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-slate-500 font-medium mt-1 leading-snug">
               {cards.healthRisk.explanation}

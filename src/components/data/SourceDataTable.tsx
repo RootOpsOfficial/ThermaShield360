@@ -385,7 +385,7 @@ export const SourceDataTable: React.FC<SourceDataTableProps> = ({
 
   return (
     <div
-      className={`bg-white/85 backdrop-blur-xl border border-black/5 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4 ${className}`}
+      className={`w-full max-w-full min-w-0 overflow-hidden bg-white/85 backdrop-blur-xl border border-black/5 rounded-3xl p-4 sm:p-6 shadow-sm space-y-4 ${className}`}
     >
       {/* ============================================================ */}
       {/* 1. HEADER SECTION                                            */}
@@ -581,8 +581,8 @@ export const SourceDataTable: React.FC<SourceDataTableProps> = ({
       {/* ============================================================ */}
       {viewMode === 'summary' ? (
         /* ------------------ A: SUMMARY VIEW (DEFAULT) ------------------ */
-        <div className="overflow-x-auto rounded-2xl border border-black/5 bg-white">
-          <table className="w-full text-left text-xs">
+        <div className="w-full max-w-full min-w-0 overflow-x-auto rounded-2xl border border-black/5 bg-white">
+          <table className="w-full min-w-[680px] text-left text-xs">
             <thead>
               <tr className="border-b border-black/5 bg-slate-50/80 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
                 <th className="py-2.5 px-3">Variable</th>

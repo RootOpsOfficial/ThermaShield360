@@ -153,7 +153,7 @@ export const EmergencyCommandPage: React.FC = () => {
             REGIONAL EMERGENCY DECISION FLOW
           </span>
           <span className="text-[11px] font-bold text-red-700">
-            Current Active Posture: {currentResponseStage}
+            Current Active Posture: {currentResponseStage ?? 'Not available'}
           </span>
         </div>
 
@@ -216,7 +216,7 @@ export const EmergencyCommandPage: React.FC = () => {
             {summary.regionalHeatStatus.tier}
           </p>
           <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-500">
-            <span>Trend: {summary.regionalHeatStatus.trend}</span>
+            <span>Trend: {summary.regionalHeatStatus.trend ?? 'Not available'}</span>
             <span className="text-red-700 font-bold group-hover:underline flex items-center gap-0.5">
               <span>Inspect</span>
               <ArrowRight className="w-2.5 h-2.5" />
@@ -287,7 +287,7 @@ export const EmergencyCommandPage: React.FC = () => {
             ~{summary.healthImpact.estimatedDailyExcessAdmissions} excess admissions/day
           </p>
           <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-500">
-            <span>Trend: {summary.healthImpact.trend}</span>
+            <span>Trend: {summary.healthImpact.trend ?? 'Not available'}</span>
             <span className="text-rose-700 font-bold group-hover:underline flex items-center gap-0.5">
               <span>Epidemic View</span>
               <ArrowRight className="w-2.5 h-2.5" />

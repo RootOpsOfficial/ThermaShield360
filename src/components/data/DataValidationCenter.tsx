@@ -118,12 +118,24 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isModal, onClose]);
 
-  // Use provided lat/lng — never hardcode Pune
-  const activeLat = propLat ?? 0;
-  const activeLng = propLng ?? 0;
-  const activeLocationName = propLocationName || `Location (${activeLat.toFixed(4)}°N, ${activeLng.toFixed(4)}°E)`;
+  // Use provided lat/lng — never hardcode Pune, and guard against NaN / non-finite values
+  const hasValidCoords =
+    typeof propLat === 'number' &&
+    typeof propLng === 'number' &&
+    Number.isFinite(propLat) &&
+    Number.isFinite(propLng) &&
+    !(propLat === 0 && propLng === 0);
+  const activeLat = hasValidCoords ? propLat : 0;
+  const activeLng = hasValidCoords ? propLng : 0;
+  const activeLocationName = propLocationName || (hasValidCoords ? `Location (${activeLat.toFixed(4)}°N, ${activeLng.toFixed(4)}°E)` : 'No location selected');
 
   const fetchHealthAndFusion = async (force = false) => {
+    if (!hasValidCoords) {
+      setProviders([]);
+      setFusionData(null);
+      setLadder(null);
+      return;
+    }
     setIsLoadingHealth(true);
     try {
       // 1. Fetch provider health from backend API only (never call provider clients from browser)
@@ -160,7 +172,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
   };
 
   useEffect(() => {
-    if (activeLat !== 0 || activeLng !== 0) {
+    if (hasValidCoords) {
       fetchHealthAndFusion();
     }
   }, [activeLat, activeLng]);

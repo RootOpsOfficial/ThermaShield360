@@ -516,9 +516,9 @@ export const TopHeader: React.FC = () => {
 
           {/* SEPARATED WORKSPACE SWITCHER: Distinct role indicator + Switch button, NO dropdown list! */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Active Workspace Pill */}
+            {/* Active Workspace Pill (xl+ only to keep header uncluttered on narrow laptops/mobile) */}
             <div
-              className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold ${
+              className={`hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold shrink-0 ${
                 isDisaster
                   ? 'bg-red-50 border-red-200 text-red-950'
                   : isMunicipal
@@ -551,11 +551,12 @@ export const TopHeader: React.FC = () => {
             {/* Data Sources & Validation Center Button */}
             <button
               onClick={() => setShowValidationCenter(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-black/5 transition-all shadow-xs cursor-pointer"
+              aria-label="Open Data Sources and Validation Center"
+              className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-black/5 transition-all shadow-xs cursor-pointer shrink-0"
               title="Inspect Data Sources, Verification Status & Provenance Ledger"
             >
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-              <span className="hidden md:inline">Data Sources</span>
+              <span className="hidden lg:inline">Data Sources</span>
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
             </button>
 
@@ -565,11 +566,12 @@ export const TopHeader: React.FC = () => {
                 recordNavigation('#select');
                 setWorkspace('portal');
               }}
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold shadow-xs transition-all active:scale-[0.99] cursor-pointer whitespace-nowrap"
+              aria-label="Switch workspace"
+              className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold shadow-xs transition-all active:scale-[0.99] cursor-pointer whitespace-nowrap shrink-0"
               title="Switch to another workspace"
             >
               <ArrowLeftRight className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-              <span className="hidden sm:inline">Switch Workspace</span>
+              <span className="hidden lg:inline">Switch Workspace</span>
             </button>
 
             {/* Sign Out Button */}
@@ -580,11 +582,12 @@ export const TopHeader: React.FC = () => {
                   recordNavigation('#login');
                   setWorkspace('login');
                 }}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-black/5 transition-colors cursor-pointer"
+                aria-label={`Sign out (${user.name})`}
+                className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-black/5 transition-colors cursor-pointer shrink-0"
                 title={`Sign out (${user.name})`}
               >
                 <LogOut className="w-3.5 h-3.5 text-slate-500" />
-                <span className="hidden md:inline">Sign Out</span>
+                <span className="hidden lg:inline">Sign Out</span>
               </button>
             )}
           </div>

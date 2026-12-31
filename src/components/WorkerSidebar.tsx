@@ -45,8 +45,8 @@ export const WorkerSidebar: React.FC = () => {
 
   const handleOpenSettings = () => {
     setActivePage('settings');
-    recordNavigation('#citizen/settings');
     setWorkspace('citizen');
+    recordNavigation('#citizen/settings');
   };
 
   const handleSignOut = async () => {

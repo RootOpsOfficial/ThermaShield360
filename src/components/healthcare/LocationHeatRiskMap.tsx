@@ -193,14 +193,25 @@ export const LocationHeatRiskMap: React.FC = () => {
     };
   }, [trimmedQuery, filteredLocalLocations.length]);
 
-  // Fetch heat risk for location
+  // Fetch heat risk for location (guard against NaN / (0,0) before user picks a city)
   const checkHeatRisk = async (query: string, customLat?: number, customLng?: number) => {
+    const hasCoords =
+      typeof customLat === 'number' &&
+      typeof customLng === 'number' &&
+      Number.isFinite(customLat) &&
+      Number.isFinite(customLng) &&
+      !(customLat === 0 && customLng === 0);
+    if (!hasCoords && (!query || query.toLowerCase().includes('no location selected'))) {
+      setData(null);
+      setError(null);
+      return;
+    }
     setIsLoading(true);
     setError(null);
     setIsDropdownOpen(false);
     try {
       let url = `/api/healthcare/location-heat-check?q=${encodeURIComponent(query)}`;
-      if (customLat !== undefined && customLng !== undefined) {
+      if (hasCoords) {
         url += `&lat=${customLat}&lng=${customLng}`;
       }
 
@@ -218,9 +229,14 @@ export const LocationHeatRiskMap: React.FC = () => {
     }
   };
 
-  // Sync with context location
+  // Sync with context location (skip until valid coordinates exist)
   useEffect(() => {
-    if (currentLocation) {
+    if (
+      currentLocation &&
+      Number.isFinite(currentLocation.lat) &&
+      Number.isFinite(currentLocation.lng) &&
+      !(currentLocation.lat === 0 && currentLocation.lng === 0)
+    ) {
       setSearchQuery(currentLocation.name);
       checkHeatRisk(currentLocation.name, currentLocation.lat, currentLocation.lng);
     }

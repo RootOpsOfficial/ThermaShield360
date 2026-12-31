@@ -370,7 +370,7 @@ export const CitizenHomePage: React.FC = () => {
                   className="fixed inset-0 z-30"
                   onClick={() => setIsLocationDropdownOpen(false)}
                 />
-                <div className="absolute left-0 top-full mt-1.5 z-40 w-80 max-h-80 overflow-hidden flex flex-col rounded-2xl bg-white border border-slate-200 shadow-xl animate-in fade-in zoom-in-95 duration-150">
+                <div className="absolute left-0 top-full mt-1.5 z-40 w-80 max-w-[calc(100vw-2rem)] max-h-80 overflow-hidden flex flex-col rounded-2xl bg-white border border-slate-200 shadow-xl animate-in fade-in zoom-in-95 duration-150">
                   {/* Search box for any location */}
                   <div className="p-2.5 border-b border-slate-100 bg-slate-50 space-y-2">
                     <button
