@@ -97,7 +97,7 @@ export function resolveWardsForLocation(
   lat: number,
   lng: number,
   locationName?: string
-): { wards: CuratedWardInfo[]; resolvedLocationName: string; shortLocationName: string } {
+): { wards: WardInfo[]; resolvedLocationName: string; shortLocationName: string } {
   const q = (locationName || '').toLowerCase();
 
   // 1. Nashik Area Check
@@ -748,8 +748,9 @@ export async function getHealthcareSummary(
   const hour = istHour();
   const highRiskAreas: HealthcareRiskArea[] = wards
     .map((w) => {
-      const wWbgt = calculateWBGT(current.temp + w.uhiOffsetDegC * 0.4, current.humidity, current.solarIrradiance, windMs);
-      const wUtci = calculateUTCI(current.temp + w.uhiOffsetDegC * 0.4, current.humidity, windMs, current.solarIrradiance);
+      const uhi = w.uhiOffsetDegC ?? 0;
+      const wWbgt = calculateWBGT(current.temp + uhi * 0.4, current.humidity, current.solarIrradiance, windMs);
+      const wUtci = calculateUTCI(current.temp + uhi * 0.4, current.humidity, windMs, current.solarIrradiance);
       const composite = calculateCompositeRiskScore(wWbgt, wUtci, w.vulnerabilityIndex, hour, w.uhiOffsetDegC);
       const riskLevel = RISK_TO_HEALTH[composite.level];
       return {
@@ -768,7 +769,10 @@ export async function getHealthcareSummary(
         expectedDemand: null,
         expectedDailyAdmissions: null,
         vulnerablePopulation: null,
-        vulnerableExposureNotes: `Ward profile (population, vulnerability index, UHI offset) is an unverified project estimate. Risk uses calculated WBGT ${wWbgt !== null ? `${wWbgt.toFixed(1)}°C` : 'N/A'}.`,
+        vulnerableExposureNotes:
+          w.uhiOffsetDegC !== null
+            ? `Ward profile (population, vulnerability index, UHI offset) is an unverified project estimate. Risk uses calculated WBGT ${wWbgt !== null ? `${wWbgt.toFixed(1)}°C` : 'N/A'}.`
+            : `Municipal demographic/UHI profile not yet published. Risk uses ambient WBGT ${wWbgt !== null ? `${wWbgt.toFixed(1)}°C` : 'N/A'}.`,
         vulnerabilityBreakdown: { elderly65Plus: null, outdoorWorkers: null, chronicConditions: null },
         recommendedHealthAction: 'Follow standard heat-illness protocols for the displayed risk category.',
         thermalStress: `${composite.level} (WBGT ${wWbgt !== null ? `${wWbgt.toFixed(1)}°C` : 'N/A'})`,
@@ -790,7 +794,10 @@ export async function getHealthcareSummary(
     });
 
   // 4. Location-level indicators (no demand, caseload or demographic model is applied)
-  const avgOrNull = (vals: number[]) => (vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null);
+  const avgOrNull = (vals: Array<number | null>) => {
+    const nums = vals.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    return nums.length ? nums.reduce((s, v) => s + v, 0) / nums.length : null;
+  };
   const avgUhi = avgOrNull(wards.map((w) => w.uhiOffsetDegC));
   const avgBuiltDensity = avgOrNull(wards.map((w) => w.builtDensityPct));
   const thermalStressLevel = currentHealthRisk as 'Critical' | 'High' | 'Moderate' | 'Low' | 'Unknown';

@@ -16,7 +16,7 @@ export interface MunicipalWardData {
   state?: string;
   center: [number, number];
   bounds: [number, number][];
-  population: number;
+  population: number | null;
   vulnerableCount: number | null;
   riskLevel: MunicipalRiskLevel;
   riskScore: number;
