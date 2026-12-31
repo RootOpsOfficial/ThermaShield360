@@ -26,6 +26,7 @@ import {
 import { DataValidationCenter } from '../../components/data/DataValidationCenter.js';
 import { SourceDataTable } from '../../components/data/SourceDataTable.js';
 import { OfficialImdSachetCard } from '../../components/data/OfficialImdSachetCard.js';
+import { AiInsightButton } from '../../components/ai/AiInsightButton.js';
 
 const RESPONSE_STAGES: RegionalResponseStage[] = [
   'MONITOR',
@@ -775,6 +776,15 @@ export const EmergencyCommandPage: React.FC = () => {
 
 
       </div>
+
+      <AiInsightButton
+        surface="disaster_sitrep"
+        role="disaster"
+        lat={selectedRegion?.center?.lat}
+        lng={selectedRegion?.center?.lng}
+        locationName={selectedRegion?.name}
+        label="AI Executive SitRep Brief"
+      />
 
       <OfficialImdSachetCard
         lat={selectedRegion?.center?.lat}

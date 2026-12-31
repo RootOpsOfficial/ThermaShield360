@@ -3,6 +3,7 @@ import { useCitizen } from '../../context/CitizenContext.js';
 import { useAuth, OnboardingPayload, UserProfile } from '../../context/AuthContext.js';
 import { supabase } from '../../lib/supabase.js';
 import { OfficialImdSachetCard } from '../../components/data/OfficialImdSachetCard.js';
+import { AiInsightButton } from '../../components/ai/AiInsightButton.js';
 import { ThermalRiskMap } from '../../components/maps/ThermalRiskMap.js';
 import { ALL_LOCATIONS } from '../../data/allLocations.js';
 import { WeatherHourly } from '../../types.js';
@@ -681,6 +682,16 @@ export const WorkerDashboardPage: React.FC = () => {
             lng={hasCoords ? location.lng : undefined}
             compact
           />
+          <div className="mt-4">
+            <AiInsightButton
+              surface="worker_shift"
+              role="worker"
+              lat={hasCoords ? location.lat : undefined}
+              lng={hasCoords ? location.lng : undefined}
+              locationName={location.ward?.name}
+              label="AI Shift & Hydration Brief"
+            />
+          </div>
         </div>
 
         <div className="space-y-6">

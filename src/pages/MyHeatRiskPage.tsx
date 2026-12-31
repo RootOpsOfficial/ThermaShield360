@@ -3,6 +3,7 @@ import { useCitizen } from '../context/CitizenContext.js';
 import { RiskLevel, WardInfo } from '../types.js';
 import { LocalHeatRiskMap } from '../components/LocalHeatRiskMap.js';
 import { PersonalHeatImpactCard } from '../components/PersonalHeatImpactCard.js';
+import { AiInsightButton } from '../components/ai/AiInsightButton.js';
 import {
   MapPin,
   Clock,
@@ -552,6 +553,15 @@ export const MyHeatRiskPage: React.FC = () => {
           With personal activity context, exposure intensity, and destination risk.
           ========================================================================= */}
       <PersonalHeatImpactCard />
+
+      <AiInsightButton
+        surface="citizen_risk"
+        role="citizen"
+        lat={location.lat}
+        lng={location.lng}
+        locationName={location.ward?.name}
+        label="AI Personal Heat Advice"
+      />
 
       {/* =========================================================================
           SECTION 4: WHY IS MY HEAT RISK THIS LEVEL?

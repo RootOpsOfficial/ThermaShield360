@@ -6,6 +6,8 @@ import { CitizenProvider, useCitizen } from './context/CitizenContext.js';
 import { MunicipalProvider, useMunicipal } from './context/MunicipalContext.js';
 import { HealthcareProvider, useHealthcare } from './context/HealthcareContext.js';
 import { DisasterProvider, useDisaster } from './context/DisasterContext.js';
+import { AiAdvisorProvider } from './context/AiAdvisorContext.js';
+import { HeatAdvisorWidget } from './components/ai/HeatAdvisorWidget.js';
 import { TopHeader } from './components/TopHeader.js';
 import { CitizenSidebar } from './components/CitizenSidebar.js';
 import { WorkerSidebar } from './components/WorkerSidebar.js';
@@ -760,6 +762,9 @@ const MainContent: React.FC = () => {
 
       {/* Alert Slide-Over Drawer for Citizen Mode only */}
       {workspace === 'citizen' && <AlertDrawer />}
+
+      {/* Draggable Global AI Heat Advisor (all 5 dashboard roles; excluded from login/onboarding/portal) */}
+      {isDashboardWorkspace && <HeatAdvisorWidget />}
     </div>
   );
 };
@@ -773,10 +778,12 @@ export default function App() {
             <MunicipalProvider>
               <HealthcareProvider>
                 <DisasterProvider>
-                  <RouteCoordinator />
-                  <ErrorBoundary scope="this dashboard">
-                    <MainContent />
-                  </ErrorBoundary>
+                  <AiAdvisorProvider>
+                    <RouteCoordinator />
+                    <ErrorBoundary scope="this dashboard">
+                      <MainContent />
+                    </ErrorBoundary>
+                  </AiAdvisorProvider>
                 </DisasterProvider>
               </HealthcareProvider>
             </MunicipalProvider>

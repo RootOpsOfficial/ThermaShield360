@@ -24,6 +24,7 @@ import {
 import { DataValidationCenter } from '../../components/data/DataValidationCenter.js';
 import { SourceDataTable } from '../../components/data/SourceDataTable.js';
 import { OfficialImdSachetCard } from '../../components/data/OfficialImdSachetCard.js';
+import { AiInsightButton } from '../../components/ai/AiInsightButton.js';
 
 export const MunicipalCommandCenterPage: React.FC = () => {
   const {
@@ -658,6 +659,15 @@ export const MunicipalCommandCenterPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <AiInsightButton
+        surface="municipal_action"
+        role="municipal"
+        lat={displayedWard?.center ? displayedWard.center[0] : undefined}
+        lng={displayedWard?.center ? displayedWard.center[1] : undefined}
+        locationName={displayedWard?.name}
+        label="AI Ward Priority Brief"
+      />
 
       <OfficialImdSachetCard
         lat={displayedWard?.center ? displayedWard.center[0] : undefined}

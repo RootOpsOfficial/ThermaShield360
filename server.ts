@@ -93,6 +93,9 @@ import {
 } from './src/services/data/imd/imdApiGateway.js';
 import { getGoogleApiTelemetry } from './src/services/data/google/googleMapsClient.js';
 import { supabase as serverSupabase } from './src/server/supabase.js';
+import { buildGroundedHeatContext } from './src/server/aiContextBuilder.js';
+import { getAiConfigStatus, runAiChat, runAiInsight } from './src/server/aiProviderRouter.js';
+import { AiInsightSurface, AiLanguage, AiModelChoice, AiWorkspaceRole } from './src/server/aiTypes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -194,6 +197,8 @@ const heatmapLimiter = createRateLimiter({ name: 'heatmap', windowMs: 60_000, ma
 const dataLayerLimiter = createRateLimiter({ name: 'data', windowMs: 60_000, max: 30 });
 const dataRefreshLimiter = createRateLimiter({ name: 'data-refresh', windowMs: 60_000, max: 6 });
 const sachetAlertsLimiter = createRateLimiter({ name: 'sachet', windowMs: 60_000, max: 20 });
+const aiChatLimiter = createRateLimiter({ name: 'ai-chat', windowMs: 60_000, max: 12 });
+const aiInsightsLimiter = createRateLimiter({ name: 'ai-insights', windowMs: 60_000, max: 10 });
 
 const dataEndpointRateLimit = (req: Request, res: Response, next: NextFunction) => {
   if (req.query.refresh === 'true') {
@@ -3594,6 +3599,83 @@ app.get('/api/data/fusion', dataEndpointRateLimit, async (req: Request, res: Res
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in GET /api/data/fusion:', err);
     res.status(500).json({ error: 'Failed to compute multi-source fusion' });
+  }
+});
+
+// ============================================================
+// AI HEAT ADVISOR & GROUNDED INSIGHTS API (Server-side only)
+// ============================================================
+const VALID_AI_MODELS = new Set<AiModelChoice>([
+  'auto',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash',
+  'openrouter/free',
+  'freellmapi',
+]);
+const VALID_AI_LANGS = new Set<AiLanguage>(['en', 'hi', 'mr']);
+const VALID_AI_ROLES = new Set<AiWorkspaceRole>(['citizen', 'worker', 'healthcare', 'municipal', 'disaster']);
+const VALID_AI_SURFACES = new Set<AiInsightSurface>([
+  'citizen_home',
+  'citizen_risk',
+  'worker_shift',
+  'healthcare_forecast',
+  'municipal_action',
+  'disaster_sitrep',
+]);
+
+app.get('/api/ai/status', (_req: Request, res: Response) => {
+  try {
+    res.json(getAiConfigStatus());
+  } catch (err) {
+    console.error('Error in GET /api/ai/status:', err);
+    res.status(500).json({ error: 'Failed to read AI status' });
+  }
+});
+
+app.post('/api/ai/chat', aiChatLimiter, async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    if (!message || message.length > 1000) {
+      return res.status(400).json({ error: 'Message is required and must be between 1 and 1000 characters.' });
+    }
+    const role: AiWorkspaceRole = VALID_AI_ROLES.has(body.role) ? body.role : 'citizen';
+    const language: AiLanguage = VALID_AI_LANGS.has(body.language) ? body.language : 'en';
+    const requestedModel: AiModelChoice = VALID_AI_MODELS.has(body.modelChoice) ? body.modelChoice : 'auto';
+    const history = Array.isArray(body.history) ? body.history.slice(-10) : [];
+    const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) && body.lat >= -90 && body.lat <= 90 ? body.lat : null;
+    const lng = typeof body.lng === 'number' && Number.isFinite(body.lng) && body.lng >= -180 && body.lng <= 180 ? body.lng : null;
+    const locationName = typeof body.locationName === 'string' ? body.locationName.slice(0, 140) : undefined;
+
+    const context = await buildGroundedHeatContext({ lat, lng, locationName, role });
+    const response = await runAiChat({ message, history, context, requestedModel, language });
+    // Strip verbose internal attempt details before returning to browser clients
+    const { attempts: _attempts, ...publicPayload } = response;
+    res.json(publicPayload);
+  } catch (err) {
+    console.error('Error in POST /api/ai/chat:', err);
+    res.status(500).json({ error: 'Failed to process AI chat request' });
+  }
+});
+
+app.post('/api/ai/insights', aiInsightsLimiter, async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const surface: AiInsightSurface = VALID_AI_SURFACES.has(body.surface) ? body.surface : 'citizen_home';
+    const role: AiWorkspaceRole = VALID_AI_ROLES.has(body.role) ? body.role : 'citizen';
+    const language: AiLanguage = VALID_AI_LANGS.has(body.language) ? body.language : 'en';
+    const requestedModel: AiModelChoice = VALID_AI_MODELS.has(body.modelChoice) ? body.modelChoice : 'auto';
+    const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) && body.lat >= -90 && body.lat <= 90 ? body.lat : null;
+    const lng = typeof body.lng === 'number' && Number.isFinite(body.lng) && body.lng >= -180 && body.lng <= 180 ? body.lng : null;
+    const locationName = typeof body.locationName === 'string' ? body.locationName.slice(0, 140) : undefined;
+
+    const context = await buildGroundedHeatContext({ lat, lng, locationName, role });
+    const response = await runAiInsight({ surface, context, requestedModel, language });
+    res.json(response);
+  } catch (err) {
+    console.error('Error in POST /api/ai/insights:', err);
+    res.status(500).json({ error: 'Failed to generate AI insight' });
   }
 });
 

@@ -5,6 +5,7 @@ import { LocationHeatRiskMap } from '../../components/healthcare/LocationHeatRis
 import { DataValidationCenter } from '../../components/data/DataValidationCenter.js';
 import { SourceDataTable } from '../../components/data/SourceDataTable.js';
 import { OfficialImdSachetCard } from '../../components/data/OfficialImdSachetCard.js';
+import { AiInsightButton } from '../../components/ai/AiInsightButton.js';
 import {
   Activity,
   HeartPulse,
@@ -906,6 +907,15 @@ export const HealthCommandCenterPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <AiInsightButton
+        surface="healthcare_forecast"
+        role="healthcare"
+        lat={currentLocation?.lat}
+        lng={currentLocation?.lng}
+        locationName={currentLocation?.name}
+        label="AI Clinical Preparedness Brief"
+      />
 
       <OfficialImdSachetCard
         lat={currentLocation?.lat}

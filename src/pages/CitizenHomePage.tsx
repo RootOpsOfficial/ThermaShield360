@@ -4,6 +4,7 @@ import { GoogleThermalGisMap } from '../components/GoogleThermalGisMap.js';
 import { ThermalStressBlock } from '../components/ThermalStressBlock.js';
 import { PersonalHeatImpactCard } from '../components/PersonalHeatImpactCard.js';
 import { OfficialImdSachetCard } from '../components/data/OfficialImdSachetCard.js';
+import { AiInsightButton } from '../components/ai/AiInsightButton.js';
 import {
   Flame,
   ThermometerSun,
@@ -759,6 +760,16 @@ export const CitizenHomePage: React.FC = () => {
       {/* HUMAN THERMAL STRESS ENGINE: WHAT THIS HEAT CONDITION MEANS FOR YOU      */}
       {/* ========================================================================= */}
       <PersonalHeatImpactCard />
+
+      {/* On-Demand Grounded AI Insight (Live + 20-yr Climatology + ERA5 T-7d) */}
+      <AiInsightButton
+        surface="citizen_home"
+        role="citizen"
+        lat={location.lat}
+        lng={location.lng}
+        locationName={location.ward?.name}
+        label="Explain My Heat & Historic Risk (AI)"
+      />
 
       {/* ========================================================================= */}
       {/* BLOCK 2: THERMAL STRESS (ONE LARGE CONNECTED APPLE-STYLE VISUAL BLOCK)    */}
