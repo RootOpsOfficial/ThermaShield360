@@ -66,6 +66,12 @@ export const LoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [registrationNotice, setRegistrationNotice] = useState<{
+    type: 'warning' | 'success';
+    title: string;
+    message: string;
+    email: string;
+  } | null>(null);
 
   // OTP Verification state
   const [otpToken, setOtpToken] = useState('');
@@ -233,19 +239,32 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
-    const res = await register(regEmail.trim(), regPassword, regFullName.trim(), regRole);
+    const submittedEmail = regEmail.trim();
+    setRegistrationNotice(null);
+    const res = await register(submittedEmail, regPassword, regFullName.trim(), regRole);
     if (res.success) {
       if (res.requiresEmailConfirmation) {
-        setInfoMessage(
-          `Confirmation email sent to ${regEmail.trim()}. Please click the link in your email to activate your account before signing in.`
-        );
-        setEmail(regEmail.trim());
+        setRegistrationNotice({
+          type: 'success',
+          title: 'Check your email and confirm verification',
+          message: `We sent a verification link to ${submittedEmail}. Open your inbox (and spam folder) and click the link in this same browser to activate your account, then sign in.`,
+          email: submittedEmail,
+        });
+        setEmail(submittedEmail);
         setRegPassword('');
         setRegConfirmPassword('');
         setMode('signin');
       } else {
         setWorkspace('onboarding');
       }
+    } else if (res.alreadyExists) {
+      clearError();
+      setRegistrationNotice({
+        type: 'warning',
+        title: 'Account already exists',
+        message: `An account with ${submittedEmail} is already registered (for example via Google Sign-In or email). Please sign in using Continue with Google, Forgot?, or Magic Link instead.`,
+        email: submittedEmail,
+      });
     }
   };
 
@@ -606,6 +625,54 @@ export const LoginPage: React.FC = () => {
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div className="flex-1">
                   Authentication is not configured for this build. Set <code className="font-mono">VITE_SUPABASE_URL</code> and <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> and rebuild.
+                </div>
+              </div>
+            )}
+
+            {/* Prominent Registration Alert (Account Already Exists Warning / Check Email Verification) */}
+            {registrationNotice && (
+              <div
+                role="alert"
+                className={`mb-4 p-4 rounded-2xl border text-xs shadow-sm animate-in fade-in duration-150 ${
+                  registrationNotice.type === 'warning'
+                    ? 'bg-amber-50 border-amber-400 text-amber-950'
+                    : 'bg-emerald-50 border-emerald-400 text-emerald-950'
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  {registrationNotice.type === 'warning' ? (
+                    <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  )}
+                  <div className="flex-1 space-y-1">
+                    <div className="font-black text-sm">{registrationNotice.title}</div>
+                    <p className="leading-snug font-medium">{registrationNotice.message}</p>
+                    {registrationNotice.type === 'warning' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmail(registrationNotice.email);
+                          setRegistrationNotice(null);
+                          setValidationError(null);
+                          clearError();
+                          setMode('signin');
+                        }}
+                        className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        <span>Go to Sign In</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Dismiss alert"
+                    onClick={() => setRegistrationNotice(null)}
+                    className="p-0.5 rounded-lg hover:bg-black/5 cursor-pointer"
+                  >
+                    <X className="w-4 h-4 opacity-60" />
+                  </button>
                 </div>
               </div>
             )}

@@ -79,7 +79,7 @@ interface AuthContextType {
     password: string,
     fullName: string,
     role: 'citizen' | 'worker'
-  ) => Promise<{ success: boolean; error?: string; requiresEmailConfirmation?: boolean }>;
+  ) => Promise<{ success: boolean; error?: string; requiresEmailConfirmation?: boolean; alreadyExists?: boolean }>;
   submitInstitutionalRequest: (
     payload: InstitutionalRequestPayload
   ) => Promise<{ success: boolean; error?: string; data?: any }>;
@@ -666,7 +666,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       password: string,
       fullName: string,
       role: 'citizen' | 'worker' = 'citizen'
-    ): Promise<{ success: boolean; error?: string; requiresEmailConfirmation?: boolean }> => {
+    ): Promise<{ success: boolean; error?: string; requiresEmailConfirmation?: boolean; alreadyExists?: boolean }> => {
       setError(null);
       setIsLoading(true);
 
@@ -701,9 +701,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
 
         if (sbError) {
-          setError(sbError.message);
+          const lower = (sbError.message || '').toLowerCase();
+          const isExisting =
+            lower.includes('already registered') ||
+            lower.includes('already exists') ||
+            lower.includes('user_already_exists');
+          const msg = isExisting
+            ? 'Account already exists for this email. Please sign in using Continue with Google, Forgot Password, or Email OTP instead.'
+            : sbError.message;
+          setError(msg);
           setIsLoading(false);
-          return { success: false, error: sbError.message };
+          return { success: false, error: msg, alreadyExists: isExisting };
         }
 
         if (data?.user) {
@@ -711,10 +719,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // and sends NO email when registering an email already linked to another account (e.g. Google OAuth).
           if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
             const msg =
-              'An account with this email already exists (for example, via Google Sign-In). Please sign in using Continue with Google, Forgot Password, or Email OTP instead.';
+              'Account already exists for this email (for example, via Google Sign-In). Please sign in using Continue with Google, Forgot Password, or Email OTP instead.';
             setError(msg);
             setIsLoading(false);
-            return { success: false, error: msg };
+            return { success: false, error: msg, alreadyExists: true };
           }
 
           // If session is immediately available (email confirmation disabled or auto-confirmed)
