@@ -445,7 +445,7 @@ const MainContent: React.FC = () => {
   const { activeMunicipalPage } = useMunicipal();
   const { activeHealthcarePage } = useHealthcare();
   const { activeDisasterPage } = useDisaster();
-  const { isLoading, isAuthenticated, user } = useAuth();
+  const { isLoading, isInitializing, isAuthenticated, user } = useAuth();
 
   const [isIntelligenceBooted, setIsIntelligenceBooted] = useState<boolean>(() => {
     try {
@@ -455,7 +455,9 @@ const MainContent: React.FC = () => {
     }
   });
 
-  if (isLoading && !user) {
+  // Only show full-screen session check during initial mount — never unmount LoginPage
+  // during form actions (sign in / register / OTP / reset), which wipes alert messages.
+  if (isInitializing && !user) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-white font-sans">
         <div className="flex flex-col items-center gap-4">

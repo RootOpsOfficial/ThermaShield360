@@ -65,6 +65,7 @@ interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isInitializing: boolean;
   isPasswordRecovery: boolean;
   error: string | null;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
@@ -99,6 +100,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<UserProfile | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isInitializing, setIsInitializing] = useState<boolean>(true);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -254,6 +256,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           saveLocalUser(null);
           setError('Authentication service is not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
           setIsLoading(false);
+          setIsInitializing(false);
         }
         return;
       }
@@ -302,6 +305,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (mounted) {
               saveLocalUser(profile);
               setIsLoading(false);
+              setIsInitializing(false);
               if (window.history?.replaceState) {
                 window.history.replaceState({}, document.title, window.location.pathname);
               }
@@ -342,6 +346,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } finally {
         if (mounted) {
           setIsLoading(false);
+          setIsInitializing(false);
         }
       }
     }
@@ -955,6 +960,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         isAuthenticated: !!user,
         isLoading,
+        isInitializing,
         isPasswordRecovery,
         error,
         login,
