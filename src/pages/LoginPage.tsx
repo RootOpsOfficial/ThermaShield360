@@ -187,7 +187,9 @@ export const LoginPage: React.FC = () => {
     const res = await loginWithOtp(trimmedEmail);
     if (res.success) {
       setOtpSentEmail(trimmedEmail);
-      setInfoMessage(`Verification code dispatched to ${trimmedEmail}. Please check your inbox or spam.`);
+      setInfoMessage(
+        `Sign-in email sent to ${trimmedEmail}. Click the link in the SAME browser where you requested it, or enter the 6-digit code if your email includes one.`
+      );
       setMode('otp');
     }
   };
@@ -798,11 +800,12 @@ export const LoginPage: React.FC = () => {
                     <KeyRound className="w-4 h-4" />
                   </div>
                   <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                    Enter Verification Code
+                    Check Your Email
                   </h2>
                   <p className="text-xs text-slate-500 font-medium mt-0.5">
-                    We sent a secure single-use code to{' '}
-                    <strong className="text-slate-800">{otpSentEmail}</strong>
+                    We sent a sign-in email to{' '}
+                    <strong className="text-slate-800">{otpSentEmail}</strong>. Open the link on{' '}
+                    <strong>this same device/browser</strong>, or enter the 6-digit code below if your email shows one.
                   </p>
                 </div>
 

@@ -285,6 +285,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const { data: exchangeData, error: exchangeErr } = await supabase.auth.exchangeCodeForSession(authCode);
           if (exchangeErr) {
             console.warn('[AuthContext] Exchange code notice:', exchangeErr.message);
+            if (mounted) {
+              setError(
+                'Verification link could not be completed on this device/browser. Open the email link in the same browser where you requested it, or sign in with password/Google.'
+              );
+            }
+            if (window.history?.replaceState) {
+              window.history.replaceState({}, document.title, window.location.pathname + '#login');
+            }
           } else if (exchangeData?.session?.user && mounted) {
             const profile = await fetchProfileForUser(
               exchangeData.session.user.id,
@@ -699,6 +707,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         if (data?.user) {
+          // Anti-enumeration check: Supabase returns an obfuscated user with identities: []
+          // and sends NO email when registering an email already linked to another account (e.g. Google OAuth).
+          if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+            const msg =
+              'An account with this email already exists (for example, via Google Sign-In). Please sign in using Continue with Google, Forgot Password, or Email OTP instead.';
+            setError(msg);
+            setIsLoading(false);
+            return { success: false, error: msg };
+          }
+
           // If session is immediately available (email confirmation disabled or auto-confirmed)
           if (data.session) {
             const profile = await fetchProfileForUser(
