@@ -181,7 +181,7 @@ const RouteCoordinator: React.FC = () => {
     }
 
     let targetHash = '#login';
-    if (workspace === 'login') {
+    if (!isAuthenticated || workspace === 'login') {
       targetHash = '#login';
     } else if (workspace === 'onboarding') {
       targetHash = '#onboarding';
@@ -209,7 +209,7 @@ const RouteCoordinator: React.FC = () => {
         isUpdatingHashRef.current = false;
       }, 50);
     }
-  }, [isLoading, workspace, activePage, activeMunicipalPage, activeHealthcarePage, activeDisasterPage, recordNavigation]);
+  }, [isLoading, isAuthenticated, workspace, activePage, activeMunicipalPage, activeHealthcarePage, activeDisasterPage, recordNavigation]);
 
   // Listen for browser back/forward or manual hash change
   useEffect(() => {

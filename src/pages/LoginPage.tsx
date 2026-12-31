@@ -328,7 +328,7 @@ export const LoginPage: React.FC = () => {
         body: JSON.stringify({
           requestId,
           decision,
-          notes: `Decision recorded on ${new Date().toLocaleDateString()}`,
+          notes: `Decision recorded on ${new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`,
         }),
       });
 

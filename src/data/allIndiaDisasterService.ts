@@ -182,13 +182,14 @@ function createRawJurisdictionForLocation(loc: LocationItem): RegionalJurisdicti
   const profile = getModeledThermalProfile(loc);
   const nowStr =
     new Date().toLocaleDateString('en-IN', {
+      timeZone: 'Asia/Kolkata',
       weekday: 'short',
       day: 'numeric',
       month: 'short',
       year: 'numeric',
     }) +
     ' • ' +
-    new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+    new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST';
 
   // Generate 4 realistic localized sub-areas for this Indian location
   const areas: DisasterAffectedArea[] = [

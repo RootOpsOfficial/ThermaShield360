@@ -76,7 +76,7 @@ export interface MultiHorizonLadderReport {
   location: string;
   coordinates: { lat: number; lng: number };
   horizons: HorizonLadderItem[];
-  /** IMD is not integrated (authorization pending). Always NOT_AVAILABLE; nothing here is an IMD statement. */
+  /** IMD special layer: populated via separate `/api/imd/*` gateway endpoints (not fused into Horizons B–E). */
   imdSpecialLayer: {
     status: 'NOT_AVAILABLE';
     warningColor: null;
@@ -180,7 +180,7 @@ export function generateMultiHorizonLadder(
     imdSpecialLayer: {
       status: 'NOT_AVAILABLE',
       warningColor: null,
-      bulletinSummary: 'No IMD bulletin is available: the official IMD API is not integrated. No official warning status is implied.',
+      bulletinSummary: 'Query /api/imd/nowcast or /api/alerts/official-sachet for official warnings (not implied by this NWP ladder).',
       ensoStatement: null,
     },
   };

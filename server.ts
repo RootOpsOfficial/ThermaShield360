@@ -704,7 +704,7 @@ function realRiskDrivers(
   const b = compositeRiskBreakdown(wbgt, vuln, localHour, ward.uhiOffsetDegC);
   const total = b.components.reduce((a, c) => a + c.points, 0) || 1;
   const labels: Record<string, { name: string; category: string; description: string }> = {
-    thermal_hazard: { name: 'Thermal Hazard (WBGT)', category: 'Atmospheric', description: `Calculated WBGT ${wbgt}°C (UTCI ${utci}°C) from ${current.temp}°C air, ${current.humidity}% humidity and ${current.solarIrradiance} W/m² solar irradiance.` },
+    thermal_hazard: { name: 'Thermal Hazard (WBGT)', category: 'Atmospheric', description: `Calculated WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'} (UTCI ${utci !== null ? `${utci}°C` : 'unavailable / OOB'}) from ${current.temp}°C air, ${current.humidity}% humidity and ${current.solarIrradiance} W/m² solar irradiance.` },
     uhi_offset: { name: 'Urban Heat Island Offset', category: 'Urban Environment', description: `Curated ward UHI offset of +${ward.uhiOffsetDegC}°C applied to WBGT.` },
     vulnerability: { name: 'Vulnerability', category: 'Community', description: `Ward/personal vulnerability index ${vuln}/100 (curated ward attribute plus personal profile adjustments).` },
     exposure: { name: 'Time-of-Day Exposure', category: 'Diurnal', description: `Local hour ${localHour}:00 exposure weighting ${Math.round(b.exposureFactor * 100)}%.` },
@@ -908,7 +908,7 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
 
     // 8. Risk explanation: states the real numbers behind the score, nothing narrative that is not measured
     const riskExplanation =
-      `Calculated heat risk is ${riskLevel.toUpperCase()} (${riskScore}/100) for ${ward.name.split(':')[0]}: WBGT ${wbgt}°C, UTCI ${utci}°C at ${current.temp}°C air temperature and ${current.humidity}% humidity.` +
+      `Calculated heat risk is ${riskLevel.toUpperCase()} (${riskScore}/100) for ${ward.name.split(':')[0]}: WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}, UTCI ${utci !== null ? `${utci}°C` : 'unavailable / OOB'} at ${current.temp}°C air temperature and ${current.humidity}% humidity.` +
       (driverResult.partial
         ? ' Ward vulnerability data is not available for this location, so the score uses thermal hazard and time-of-day exposure only (partial).'
         : '');
@@ -1222,7 +1222,7 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
     // 5. Risk drivers = real additive terms of the composite score
     const driverResult = realRiskDrivers(wbgt, utci, current, ward, vulnerabilityScore, currentHour);
     const driverValue: Record<string, string> = {
-      'Thermal Hazard (WBGT)': `WBGT ${wbgt}°C · UTCI ${utci}°C`,
+      'Thermal Hazard (WBGT)': `WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'} · UTCI ${utci !== null ? `${utci}°C` : 'OOB'}`,
       'Urban Heat Island Offset': ward.uhiOffsetDegC !== null ? `+${ward.uhiOffsetDegC}°C` : 'n/a',
       Vulnerability: vulnerabilityScore !== null ? `${vulnerabilityScore}/100` : 'n/a',
       'Time-of-Day Exposure': `${exposureScore}% weighting`,
@@ -1406,8 +1406,8 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
       when: periods.peak ? `${periods.peak} (highest calculated risk today)` : 'Peak window unavailable',
       why:
         riskLevel === 'Extreme'
-          ? `Extreme thermal stress with WBGT ${wbgt}°C and UTCI ${utci}°C restricts core body cooling; severe heat stroke hazard.`
-          : `Calculated WBGT ${wbgt}°C with ${current.solarIrradiance} W/m² solar irradiance and ${current.humidity}% humidity.`,
+          ? `Extreme thermal stress with WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}${utci !== null ? ` and UTCI ${utci}°C` : ''} restricts core body cooling; severe heat stroke hazard.`
+          : `Calculated WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'} with ${current.solarIrradiance} W/m² solar irradiance and ${current.humidity}% humidity.`,
     };
 
     // 10. Safety Advice
@@ -1718,12 +1718,12 @@ app.get('/api/risk/current', async (req: Request, res: Response) => {
 
   const humanExplanation =
     level === 'Extreme'
-      ? `Dangerous heat conditions in ${ward.name}: WBGT ${wbgt}°C, UTCI ${utci}°C. Limit outdoor exposure.`
+      ? `Dangerous heat conditions in ${ward.name}: WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}${utci !== null ? `, UTCI ${utci}°C` : ''}. Limit outdoor exposure.`
       : level === 'High'
-      ? `Elevated heat risk in ${ward.name}: WBGT ${wbgt}°C, UTCI ${utci}°C. Hydrate and prefer shaded routes.`
+      ? `Elevated heat risk in ${ward.name}: WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}${utci !== null ? `, UTCI ${utci}°C` : ''}. Hydrate and prefer shaded routes.`
       : level === 'Moderate'
-      ? `Moderate heat risk in ${ward.name}: WBGT ${wbgt}°C. Safe for short outdoor trips with hydration.`
-      : `Low thermal hazard in ${ward.name}: WBGT ${wbgt}°C.`;
+      ? `Moderate heat risk in ${ward.name}: WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}. Safe for short outdoor trips with hydration.`
+      : `Low thermal hazard in ${ward.name}: WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}.`;
 
   // Trend from the real hourly series: compare the current local hour with the day's thermally worst hour
   const todayDaily = weather.daily[0];
@@ -2456,8 +2456,12 @@ app.get('/api/alerts', async (req: Request, res: Response) => {
   const wbgt = calculateWBGT(weather.current.temp, weather.current.humidity, weather.current.solarIrradiance, windMs);
   const utci = calculateUTCI(weather.current.temp, weather.current.humidity, windMs, weather.current.solarIrradiance);
   const rawRiskLevel = categorizeThermalStress(wbgt, utci, weather.current.temp);
-  const riskLevel = normalizeThermalRisk(rawRiskLevel) ?? 'Low';
+  const riskLevel = normalizeThermalRisk(rawRiskLevel);
   const ep = weather.heatwave.episode;
+
+  if (riskLevel === null) {
+    return res.json([]);
+  }
 
   const alerts = getCitizenAlerts(riskLevel, ward, weather.current.temp, {
     wbgt,

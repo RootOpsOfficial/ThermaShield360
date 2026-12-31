@@ -306,11 +306,12 @@ export const INITIAL_DISASTER_SUMMARY: DisasterRegionalSummary = {
   regionName: 'Pune Division',
   assignedGeography: 'Pune, Pimpri-Chinchwad & Suburban Talukas • 4.28M Monitored Population',
   currentDateTime: new Date().toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
     weekday: 'short',
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-  }) + ' • ' + new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+  }) + ' • ' + new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) + ' IST',
   lastUpdated: 'Awaiting live data',
   dataStatus: 'MODELLED',
 

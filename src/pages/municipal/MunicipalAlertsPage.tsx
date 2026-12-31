@@ -19,13 +19,13 @@ export const MunicipalAlertsPage: React.FC = () => {
   const [isBroadcastModalOpen, setIsBroadcastModalOpen] = useState(false);
 
   // New alert form state
-  const [newWard, setNewWard] = useState('Ward 21 (Kasba Peth)');
+  const [newWard, setNewWard] = useState('');
   const [newSeverity, setNewSeverity] = useState<MunicipalAlertItem['severity']>('High');
   const [newWhat, setNewWhat] = useState('');
-  const [newWhere, setNewWhere] = useState('Ward 21 (Kasba Peth)');
-  const [newWhen, setNewWhen] = useState('12:00 PM – 4:30 PM');
-  const [newWhy, setNewWhy] = useState('Extreme wet-bulb temperature exceeding 31.5°C with severe protection deficit.');
-  const [newAction, setNewAction] = useState('Deploy mobile water units and open air-conditioned municipal shelters.');
+  const [newWhere, setNewWhere] = useState('');
+  const [newWhen, setNewWhen] = useState('');
+  const [newWhy, setNewWhy] = useState('');
+  const [newAction, setNewAction] = useState('');
   const [isBroadcasting, setIsBroadcasting] = useState(false);
 
   const handleBroadcast = async (e: React.FormEvent) => {

@@ -455,7 +455,7 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
           why: whyReason,
           dataSource: `${wData.provider || 'Open-Meteo'} model analysis (${wData.status || wData.source || 'LIVE'}); WBGT/UTCI/heat index calculated`,
           timestamp: wData.observedAt
-            ? new Date(wData.observedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
+            ? new Date(wData.observedAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }) + ' IST'
             : 'time unavailable',
           nearbyCoolingCount: coolingCount,
           nearbyWaterCount: waterCount,
