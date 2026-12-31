@@ -454,11 +454,14 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...prev,
           isGps: false,
           gpsStatus: 'denied',
-          gpsErrorMsg: 'Location access denied or unavailable. Please select a location manually.',
+          gpsErrorMsg: 'Location access denied or unavailable. Please select a city or ward manually.',
+          ward: prev.ward.id === 'loc-default'
+            ? { ...prev.ward, name: 'Select Location', zone: 'GPS unavailable — choose a city' }
+            : prev.ward,
         }));
         setIsLoading(false);
       },
-      { timeout: 8000, enableHighAccuracy: true }
+      { timeout: 6000, enableHighAccuracy: false, maximumAge: 60000 }
     );
   }, [fetchAllData]);
 
@@ -576,9 +579,29 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
     hasAutoInitRef.current = true;
 
     if (navigator.geolocation) {
+      let settled = false;
       setLocation((prev) => ({ ...prev, gpsStatus: 'requesting' }));
+      const hardTimeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        setLocation((prev) => ({
+          ...prev,
+          lat: 0,
+          lng: 0,
+          isGps: false,
+          gpsStatus: 'denied',
+          gpsErrorMsg: 'GPS timed out. Please select a city or ward manually.',
+          ward: prev.ward.id === 'loc-default'
+            ? { ...prev.ward, name: 'Select Location', zone: 'GPS timed out — choose a city' }
+            : prev.ward,
+        }));
+        setIsLoading(false);
+      }, 6500);
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(hardTimeout);
           const { latitude, longitude } = pos.coords;
           setLocation((prev) => ({
             ...prev,
@@ -590,6 +613,9 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
           fetchAllData(latitude, longitude, false);
         },
         () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(hardTimeout);
           // GPS denied — do NOT fetch Null Island (0,0) or silently default to Pune
           setLocation((prev) => ({
             ...prev,
@@ -597,14 +623,24 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
             lng: 0,
             isGps: false,
             gpsStatus: 'denied',
-            gpsErrorMsg: 'Location access denied. Please select a location from the header menu.',
+            gpsErrorMsg: 'Location access denied. Please select a city or ward manually.',
+            ward: prev.ward.id === 'loc-default'
+              ? { ...prev.ward, name: 'Select Location', zone: 'GPS unavailable — choose a city' }
+              : prev.ward,
           }));
           setIsLoading(false);
         },
-        { timeout: 8000, enableHighAccuracy: true }
+        { timeout: 6000, enableHighAccuracy: false, maximumAge: 60000 }
       );
     } else {
-      setLocation((prev) => ({ ...prev, gpsStatus: 'error', gpsErrorMsg: 'Geolocation not supported.' }));
+      setLocation((prev) => ({
+        ...prev,
+        gpsStatus: 'error',
+        gpsErrorMsg: 'Geolocation not supported. Please select a city or ward manually.',
+        ward: prev.ward.id === 'loc-default'
+          ? { ...prev.ward, name: 'Select Location', zone: 'Choose a city manually' }
+          : prev.ward,
+      }));
       setIsLoading(false);
     }
 

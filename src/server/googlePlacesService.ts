@@ -8,6 +8,7 @@
  */
 import { DataUnavailableError } from './dataStatus.js';
 import { calculateDistanceKm } from './geoData.js';
+import { recordGoogleApiTelemetry } from '../services/data/google/googleMapsClient.js';
 
 export interface RealProtectionPoint {
   id: string;
@@ -122,6 +123,7 @@ export async function fetchNearbyProtectionPlaces(
 
     if (!res.ok) {
       const errText = await res.text();
+      recordGoogleApiTelemetry('places', false, res.status, `HTTP ${res.status}`);
       console.warn(`[Places API] Nearby search error HTTP ${res.status}:`, errText);
       throw new DataUnavailableError(
         'Google Places API',
@@ -131,6 +133,7 @@ export async function fetchNearbyProtectionPlaces(
     }
 
     const data = await res.json();
+    recordGoogleApiTelemetry('places', true, res.status);
     const rawPlaces: any[] = Array.isArray(data.places) ? data.places : [];
 
     const mapped: RealProtectionPoint[] = rawPlaces

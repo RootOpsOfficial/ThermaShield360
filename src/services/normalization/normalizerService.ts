@@ -340,7 +340,7 @@ export function normalizeCopernicusEra5Payload(
   const validationStatus: NormalizationValidationStatus = isOperational
     ? (payload.availability === 'DEGRADED' ? 'PARTIAL' : 'VERIFIED')
     : (payload.availability as NormalizationValidationStatus);
-  const recordId = generateNormalizedRecordId('ERA5', 'ERA5-Reanalysis', payload.latitude, payload.longitude, timestamp);
+  const recordId = generateNormalizedRecordId('ERA5', 'ERA5-Daily-T-7d-Open-Meteo-Proxy', payload.latitude, payload.longitude, timestamp);
 
   return {
     recordId,
@@ -355,9 +355,9 @@ export function normalizeCopernicusEra5Payload(
     dewPointC: dp,
     surfacePressureHpa: sp,
     source: 'ERA5',
-    provider: 'Copernicus Climate Change Service (ECMWF)',
-    dataset: 'ERA5-Single-Levels',
-    model: 'ERA5-Reanalysis',
+    provider: 'Copernicus C3S / ECMWF (via Open-Meteo archive proxy)',
+    dataset: 'ERA5-Single-Levels (Open-Meteo archive proxy)',
+    model: 'ERA5-Daily-T-7d (Open-Meteo archive proxy)',
     run: timestamp,
     issuedAt: payload.issuedAt || timestamp,
     validTime: payload.validTime || timestamp,

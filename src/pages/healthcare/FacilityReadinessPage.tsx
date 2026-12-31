@@ -17,12 +17,23 @@ import {
   Users,
 } from 'lucide-react';
 
-export const FacilityReadinessPage: React.FC = () => {
+export type FacilityReadinessSection = 'readiness' | 'demand';
+
+interface FacilityReadinessPageProps {
+  initialSection?: FacilityReadinessSection;
+}
+
+export const FacilityReadinessPage: React.FC<FacilityReadinessPageProps> = ({ initialSection = 'readiness' }) => {
   const { isJudgePreview } = useAuth();
   const { summary, isLoading, apiError, toggleChecklistItem, setActiveHealthcarePage } = useHealthcare();
   const [isUpdating, setIsUpdating] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [previewNotice, setPreviewNotice] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<FacilityReadinessSection>(initialSection);
+
+  React.useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
 
   if (isLoading) {
     return (
@@ -115,6 +126,61 @@ export const FacilityReadinessPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Section Switcher: Facility Readiness vs Demand & Capacity */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-white rounded-2xl p-2 border border-black/5 shadow-xs">
+        {([
+          { id: 'readiness', label: 'Facility Readiness Checklist', page: 'facility-readiness' },
+          { id: 'demand', label: 'Demand vs Capacity Gap', page: 'demand-capacity' },
+        ] as const).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => {
+              setActiveSection(tab.id);
+              setActiveHealthcarePage(tab.page);
+            }}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === tab.id
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeSection === 'demand' && (
+        <section className="bg-white rounded-3xl p-5 sm:p-6 border border-emerald-200 shadow-xs space-y-3">
+          <h2 className="text-base font-black text-slate-900">Demand vs Capacity Snapshot</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">Entered Available Beds</span>
+              <span className="text-xl font-black text-slate-900">
+                {isCapacityEntered ? demandCapacity.availableCapacityBeds : 'Not entered'}
+              </span>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">Capacity Gap</span>
+              <span className="text-xl font-black text-slate-900">
+                {typeof demandCapacity.capacityGapPatients === 'number'
+                  ? `${demandCapacity.capacityGapPatients} patients`
+                  : 'Unavailable'}
+              </span>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">3-Day Projections</span>
+              <span className="text-xl font-black text-slate-900">{projections.length} days</span>
+            </div>
+          </div>
+          {!isCapacityEntered && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
+              Enter real bed/staff capacity in Facility Profile to evaluate demand gaps. No simulated capacities are generated.
+            </p>
+          )}
+        </section>
+      )}
 
       {/* Unentered Banner */}
       {!isEntered && (

@@ -219,7 +219,53 @@ test('single active model yields SINGLE_SOURCE and null confidenceScorePct (neve
   };
   const fused = fuseMultiSourceRecords([single]);
   assert.equal(fused.agreementMatrix.agreementLevel, 'SINGLE_SOURCE');
+  assert.equal(fused.agreementMatrix.agreementScorePct, null);
   assert.equal(fused.agreementMatrix.confidenceScorePct, null);
+});
+
+test('MAD outlier rejection drops extreme outlier only when 3+ operational models are present', () => {
+  const makeRec = (id: string, source: string, temp: number): any => ({
+    recordId: id,
+    id,
+    timestamp: '2026-04-15T06:00:00Z',
+    latitude: 18.52,
+    longitude: 73.85,
+    temperatureC: temp,
+    relativeHumidityPercent: 38,
+    windSpeedMs: 3.1,
+    solarRadiationWm2: 720,
+    dewPointC: 18.8,
+    surfacePressureHpa: 948,
+    source,
+    provider: source,
+    dataset: 'Test',
+    model: `${source}-test`,
+    run: '2026-04-15T00:00:00Z',
+    issuedAt: '2026-04-15T00:00:00Z',
+    validTime: '2026-04-15T06:00:00Z',
+    forecastLeadHours: 0,
+    sourceLatitude: 18.5,
+    sourceLongitude: 73.75,
+    spatialMethod: 'BILINEAR',
+    spatialDistanceKm: 5,
+    resolution: '0.25 deg',
+    dataType: 'FORECAST',
+    sourceRole: 'OPERATIONAL_FORECAST',
+    retrievedAt: '2026-04-15T06:00:00Z',
+    qualityStatus: 'VALID',
+    validationStatus: 'VERIFIED',
+    availability: 'LIVE',
+    errorCode: null,
+  });
+
+  const fused = fuseMultiSourceRecords([
+    makeRec('m1', 'ECMWF IFS', 35.0),
+    makeRec('m2', 'NOAA GFS', 35.4),
+    makeRec('m3', 'Test Outlier', 49.0),
+  ]);
+  assert.equal(fused.agreementMatrix.outliersRejected?.length, 1);
+  assert.equal(fused.agreementMatrix.outliersRejected?.[0].source, 'Test Outlier');
+  assert.equal(fused.agreementMatrix.agreementScorePct, fused.agreementMatrix.confidenceScorePct);
 });
 
 console.log(`\nResult: ${passed} passed, ${failed} failed`);

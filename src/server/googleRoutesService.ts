@@ -13,6 +13,7 @@ import { SafeRouteOption, RouteResourcePoint, RiskLevel } from './types.js';
 import { DataUnavailableError } from './dataStatus.js';
 import { RealProtectionPoint, fetchNearbyProtectionPlaces } from './googlePlacesService.js';
 import { calculateDistanceKm } from './geoData.js';
+import { recordGoogleApiTelemetry } from '../services/data/google/googleMapsClient.js';
 
 function getApiKey(): string {
   return (
@@ -100,6 +101,8 @@ interface ComputeRoutesInput {
   travelMode?: 'WALK' | 'DRIVE' | 'BICYCLE';
   /** Route-independent ambient category from the shared WBGT/UTCI engine (same for every route). */
   ambientRisk: RiskLevel;
+  /** Optional current ambient WBGT (°C) to compute route heat dose (WBGT × duration minutes). */
+  ambientWbgtC?: number | null;
 }
 
 export interface RouteAssessmentResult {
@@ -150,9 +153,11 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
     });
     clearTimeout(timeoutId);
     if (!res.ok) {
+      recordGoogleApiTelemetry('routes', false, res.status, `HTTP ${res.status}`);
       throw new DataUnavailableError('Google Routes API', res.status === 429 ? 'RATE_LIMITED' : 'FAILED', `Routes API HTTP ${res.status}`);
     }
     const data = await res.json();
+    recordGoogleApiTelemetry('routes', true, res.status);
     if (Array.isArray(data.routes)) rawRoutes = data.routes;
   } catch (err: any) {
     if (err instanceof DataUnavailableError) throw err;
@@ -229,6 +234,13 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
 
   const toOption = (r: (typeof enriched)[number], routeType: 'fastest' | 'balanced' | 'safe', name: string, tag: string): SafeRouteOption => {
     const steps: any[] = r.raw.legs?.[0]?.steps || [];
+    const durationMins = Math.max(1, Math.round(r.durationSec / 60));
+    const ambientWbgt = typeof input.ambientWbgtC === 'number' && Number.isFinite(input.ambientWbgtC)
+      ? input.ambientWbgtC
+      : null;
+    const heatDoseWbgtMin = ambientWbgt !== null
+      ? Math.round(ambientWbgt * durationMins)
+      : null;
     let cum = 0;
     return {
       id: `route-${routeType}`,
@@ -236,10 +248,11 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
       routeType,
       tag,
       distanceKm: Number((r.distanceM / 1000).toFixed(2)),
-      timeMins: Math.max(1, Math.round(r.durationSec / 60)),
-      durationMinutes: Math.max(1, Math.round(r.durationSec / 60)),
+      timeMins: durationMins,
+      durationMinutes: durationMins,
       durationSeconds: r.durationSec,
       heatExposureLevel: ambientRisk,
+      ...(heatDoseWbgtMin !== null ? { heatDoseWbgtMin, ambientWbgtC: ambientWbgt } : {}),
       protectionPointsCount: r.counts
         ? { water: r.counts.water, cooling: r.counts.cooling, shade: r.counts.shade, healthcare: r.counts.healthcare }
         : undefined,

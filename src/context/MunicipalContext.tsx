@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from './AuthContext.js';
 import { useWorkspace } from './WorkspaceContext.js';
 import { supabase } from '../lib/supabase.js';
@@ -52,6 +52,8 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [readOnlyNotice, setReadOnlyNotice] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const fetchRequestIdRef = useRef<number>(0);
 
   const clearReadOnlyNotice = useCallback(() => setReadOnlyNotice(null), []);
 
@@ -75,6 +77,14 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const fetchMunicipalData = useCallback(async () => {
+    if (fetchAbortRef.current) {
+      fetchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    const requestId = ++fetchRequestIdRef.current;
+    const { signal } = controller;
+
     try {
       setIsRefreshing(true);
       setApiError(null);
@@ -92,8 +102,10 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         { name: 'alerts', url: '/api/municipal/alerts' },
       ];
       const [sumSettled, wardsSettled, actSettled, resSettled, alertSettled] = await Promise.allSettled(
-        endpoints.map((ep) => fetch(ep.url).then(parseOkJson))
+        endpoints.map((ep) => fetch(ep.url, { signal }).then(parseOkJson))
       );
+
+      if (signal.aborted || requestId !== fetchRequestIdRef.current) return;
 
       const failures: string[] = [];
 
@@ -138,10 +150,13 @@ export const MunicipalProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setApiError(`Some municipal feeds are unavailable: ${failures.join(', ')}.`);
       }
     } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted || requestId !== fetchRequestIdRef.current) return;
       console.error('Failed to load municipal data:', err);
       setApiError(err?.message || 'Failed to load municipal workspace data.');
     } finally {
-      setIsRefreshing(false);
+      if (requestId === fetchRequestIdRef.current) {
+        setIsRefreshing(false);
+      }
     }
   }, []);
 

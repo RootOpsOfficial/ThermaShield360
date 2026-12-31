@@ -486,19 +486,25 @@ export const CitizenHomePage: React.FC = () => {
                     {filteredLocations.length === 0 && (
                       <div className="p-3 text-center text-xs space-y-2">
                         <p className="text-slate-400">No preset matches for "{locationSearchQuery}"</p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (locationSearchQuery.trim()) {
-                              setCustomLocation(locationSearchQuery.trim(), location.lat, location.lng);
-                              setIsLocationDropdownOpen(false);
-                              setLocationSearchQuery('');
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold text-xs transition-colors"
-                        >
-                          Set "{locationSearchQuery.trim()}"
-                        </button>
+                        {location.lat !== 0 && location.lng !== 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (locationSearchQuery.trim()) {
+                                setCustomLocation(locationSearchQuery.trim(), location.lat, location.lng);
+                                setIsLocationDropdownOpen(false);
+                                setLocationSearchQuery('');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold text-xs transition-colors"
+                          >
+                            Set "{locationSearchQuery.trim()}"
+                          </button>
+                        ) : (
+                          <p className="text-[11px] text-amber-700 font-medium">
+                            Wait for live search results above or pick a popular city.
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -518,6 +524,43 @@ export const CitizenHomePage: React.FC = () => {
           </span>
         </div>
       </section>
+
+      {/* Manual location selection banner when GPS is unavailable / denied / timed out */}
+      {(location.lat === 0 && location.lng === 0) && (
+        <section className="rounded-3xl bg-amber-50 border border-amber-200 p-4 sm:p-5 space-y-3 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-black text-amber-950 flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Select Your Location to Load Live Heat Data</span>
+              </h2>
+              <p className="text-xs text-amber-900/80 mt-0.5">
+                {location.gpsErrorMsg || 'GPS is unavailable or pending. Choose a city below or tap Use GPS to load live observations.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => requestGpsLocation()}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold shrink-0 cursor-pointer"
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+              <span>Retry GPS</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {ALL_POPULAR_LOCATIONS.slice(0, 8).map((loc) => (
+              <button
+                key={loc.name}
+                type="button"
+                onClick={() => setCustomLocation(loc.name, loc.lat, loc.lng)}
+                className="text-left px-3 py-2 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-200/80 text-xs font-semibold text-slate-800 truncate transition-colors cursor-pointer"
+              >
+                {loc.name}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* ========================================================================= */}
       {/* BLOCK 1: HEAT RISK & EXPOSURE ASSESSMENT                                  */}

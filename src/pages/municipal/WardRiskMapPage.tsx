@@ -28,12 +28,23 @@ const RISK_BADGE_CLASS: Record<MunicipalRiskLevel, string> = {
   Unknown: 'bg-slate-100 text-slate-600 border border-slate-200',
 };
 
-export const WardRiskMapPage: React.FC = () => {
+export type WardRiskMapViewMode = 'map' | 'gap';
+
+interface WardRiskMapPageProps {
+  initialView?: WardRiskMapViewMode;
+}
+
+export const WardRiskMapPage: React.FC<WardRiskMapPageProps> = ({ initialView = 'map' }) => {
   const { summary, wards, selectedWard, setSelectedWard, setActiveMunicipalPage } = useMunicipal();
   const [filterRisk, setFilterRisk] = useState<string>('All');
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   // Default view: free ThermalRiskMap live heat grid with ward centroids (zero Google Maps key)
   const [mapView, setMapView] = useState<'thermal' | 'boundaries' | 'vector'>('thermal');
+  const [activeTab, setActiveTab] = useState<WardRiskMapViewMode>(initialView);
+
+  React.useEffect(() => {
+    setActiveTab(initialView);
+  }, [initialView]);
 
   const activeWard = selectedWard || (wards.length > 0 ? wards[0] : null);
 
@@ -113,6 +124,39 @@ export const WardRiskMapPage: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {/* Sub-route switcher: Ward Risk Map vs Protection Gap */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-white rounded-2xl p-2 border border-black/5 shadow-xs">
+        {([
+          { id: 'map', label: 'Ward Risk Map', page: 'ward-risk-map' },
+          { id: 'gap', label: 'Protection Gap & Capacity', page: 'protection-gap' },
+        ] as const).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => {
+              setActiveTab(tab.id);
+              setActiveMunicipalPage(tab.page);
+            }}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === tab.id
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'gap' && (
+        <section className="bg-amber-50/70 border border-amber-200 rounded-3xl p-4 sm:p-5 text-xs text-amber-950 space-y-1">
+          <p className="font-black uppercase tracking-wider text-[10px] text-amber-800">Protection Gap Summary</p>
+          <p>
+            Monitoring {wards.length} ward(s). Verified municipal cooling-centre and water-point asset gaps require live asset-registry feeds; unverified gaps are never invented or shown as zero.
+          </p>
+        </section>
+      )}
 
       {/* Main Grid: Map (8 Cols) + Decision Side Panel (4 Cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

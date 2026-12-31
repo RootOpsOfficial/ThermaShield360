@@ -97,7 +97,7 @@ export function generateMultiHorizonLadder(
   const currentSolar = fusedConsensus?.fusedSolarRadiationWm2 ?? null;
   const currentDp = fusedConsensus?.fusedDewPointC ?? null;
   const spread = fusedConsensus?.agreementMatrix.spreadTempDegC ?? 0;
-  const confidenceA = fusedConsensus?.agreementMatrix.confidenceScorePct ?? 0;
+  const confidenceA = fusedConsensus?.agreementMatrix.agreementScorePct ?? fusedConsensus?.agreementMatrix.confidenceScorePct ?? 0;
 
   // Category from the shared thermal engine (WBGT/UTCI thresholds), not from a flat air-temperature cut-off.
   let heatRisk: 'LOW' | 'MODERATE' | 'HIGH' | 'EXTREME' | 'NOT_AVAILABLE' = 'NOT_AVAILABLE';

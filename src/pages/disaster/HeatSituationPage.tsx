@@ -10,9 +10,19 @@ import {
   Radio,
   HeartPulse,
   Scale,
+  Download,
+  Printer,
+  FileJson,
 } from 'lucide-react';
+import { exportRowsToCsv, exportToJson, openPrintableSitRep } from '../../lib/exportUtils.js';
 
-export const HeatSituationPage: React.FC = () => {
+export type HeatSituationSection = 'situation' | 'impact' | 'shortfall';
+
+interface HeatSituationPageProps {
+  initialSection?: HeatSituationSection;
+}
+
+export const HeatSituationPage: React.FC<HeatSituationPageProps> = ({ initialSection = 'situation' }) => {
   const {
     selectedRegion,
     selectedArea,
@@ -23,6 +33,47 @@ export const HeatSituationPage: React.FC = () => {
   } = useDisaster();
 
   const [selectedDistrict, setSelectedDistrict] = useState<string>('all');
+  const [activeSection, setActiveSection] = useState<HeatSituationSection>(initialSection);
+
+  React.useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
+
+  const handleExportCsv = () => {
+    exportRowsToCsv(
+      `thermashield-sitrep-${selectedRegion.name}`,
+      ['Area', 'District', 'Heat Risk', 'Temp (C)', 'WBGT (C)', 'Trend'],
+      affectedAreas.map((a) => [
+        a.name,
+        a.district,
+        a.heatRisk ?? 'UNAVAILABLE',
+        a.temperatureC ?? 'N/A',
+        a.wbgtC ?? 'N/A',
+        a.trend ?? 'N/A',
+      ]),
+      {
+        title: `Heat Situation Report — ${selectedRegion.name}`,
+        workspace: 'Disaster Management Authority',
+        location: selectedRegion.name,
+        generatedAtIso: new Date().toISOString(),
+        dataNotice: `Model/source: ${selectedRegion.weatherSource}. Not an official IMD declaration.`,
+      }
+    );
+  };
+
+  const handleExportJson = () => {
+    exportToJson(
+      `thermashield-sitrep-${selectedRegion.name}`,
+      { region: selectedRegion.name, summary: summary.regionalHeatStatus, affectedAreas },
+      {
+        title: `Heat Situation Report — ${selectedRegion.name}`,
+        workspace: 'Disaster Management Authority',
+        location: selectedRegion.name,
+        generatedAtIso: new Date().toISOString(),
+        dataNotice: `Model/source: ${selectedRegion.weatherSource}. Not an official IMD declaration.`,
+      }
+    );
+  };
 
   const districts = ['all', ...Array.from(new Set(affectedAreas.map((a) => a.district)))];
 
@@ -73,6 +124,62 @@ export const HeatSituationPage: React.FC = () => {
                 : 'Not available'}
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* Sub-route section tabs & SitRep export */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl p-2 border border-black/5 shadow-xs print:hidden">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {([
+            { id: 'situation', label: 'Heat Situation' },
+            { id: 'impact', label: 'Health Impact Readiness' },
+            { id: 'shortfall', label: 'Protection Shortfall' },
+          ] as const).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setActiveSection(tab.id);
+                setActiveDisasterPage(
+                  tab.id === 'impact'
+                    ? 'health-impact'
+                    : tab.id === 'shortfall'
+                    ? 'protection-shortfall'
+                    : 'heat-situation'
+                );
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeSection === tab.id
+                  ? 'bg-red-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" /> CSV
+          </button>
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold cursor-pointer"
+          >
+            <FileJson className="w-3.5 h-3.5" /> JSON
+          </button>
+          <button
+            type="button"
+            onClick={openPrintableSitRep}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-black text-white text-[11px] font-bold cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" /> Print SitRep
+          </button>
         </div>
       </div>
 
@@ -147,7 +254,13 @@ export const HeatSituationPage: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="p-4 rounded-2xl bg-slate-50 border border-dashed border-slate-300 space-y-2">
+          <div
+            className={`p-4 rounded-2xl border space-y-2 transition-all ${
+              activeSection === 'impact'
+                ? 'bg-rose-50/70 border-rose-400 ring-2 ring-rose-300/60'
+                : 'bg-slate-50 border-dashed border-slate-300'
+            }`}
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-rose-800">
                 <HeartPulse className="w-4 h-4 text-rose-600 shrink-0" />
@@ -162,7 +275,13 @@ export const HeatSituationPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-slate-50 border border-dashed border-slate-300 space-y-2">
+          <div
+            className={`p-4 rounded-2xl border space-y-2 transition-all ${
+              activeSection === 'shortfall'
+                ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-300/60'
+                : 'bg-slate-50 border-dashed border-slate-300'
+            }`}
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-800">
                 <Scale className="w-4 h-4 text-amber-600 shrink-0" />

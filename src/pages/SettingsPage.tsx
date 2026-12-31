@@ -29,11 +29,31 @@ export const SettingsPage: React.FC = () => {
   const [heatwaveNotifs, setHeatwaveNotifs] = useState(true);
   const [hydrationReminders, setHydrationReminders] = useState(true);
   const [morningSummary, setMorningSummary] = useState(true);
+  const [notifStatus, setNotifStatus] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
   const handleSave = () => {
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 2500);
+  };
+
+  const handleTestNotification = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotifStatus('Browser notifications are not supported on this device.');
+      return;
+    }
+    let permission = Notification.permission;
+    if (permission === 'default') {
+      permission = await Notification.requestPermission();
+    }
+    if (permission === 'granted') {
+      new Notification('ThermaShield 360 — Test Alert', {
+        body: 'Notification channel verified (local test only — not an official IMD warning).',
+      });
+      setNotifStatus('Test alert sent successfully.');
+    } else {
+      setNotifStatus('Notification permission denied by browser settings.');
+    }
   };
 
   return (
@@ -229,6 +249,23 @@ export const SettingsPage: React.FC = () => {
               className="w-4 h-4 rounded text-orange-600 focus:ring-orange-500"
             />
           </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-orange-50/60 border border-orange-200/70">
+            <div>
+              <p className="font-bold text-slate-800">Test Browser Notification</p>
+              <p className="text-slate-600">
+                Requests browser permission on click and sends a local test alert.
+                {notifStatus ? ` Status: ${notifStatus}` : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleTestNotification()}
+              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-black text-white font-bold text-xs cursor-pointer shrink-0"
+            >
+              Send Test Alert
+            </button>
+          </div>
         </div>
       </section>
 

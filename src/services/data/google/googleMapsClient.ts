@@ -1,6 +1,51 @@
 import { RawProviderPayload } from '../types.js';
-import { GoogleMapsGisData } from './googleTypes.js';
+import { GoogleMapsGisData, GoogleServiceTelemetryEntry } from './googleTypes.js';
 import { PROVIDER_REQUEST_TIMEOUT_MS } from '../clientUtils.js';
+
+export type GoogleApiServiceName = 'geocoding' | 'places' | 'routes';
+
+const makeEmptyTelemetry = (): GoogleServiceTelemetryEntry => ({
+  status: 'UNKNOWN',
+  lastCheckedAt: null,
+  lastSuccessAt: null,
+  lastHttpStatus: null,
+  lastError: null,
+});
+
+const googleTelemetry: Record<GoogleApiServiceName, GoogleServiceTelemetryEntry> = {
+  geocoding: makeEmptyTelemetry(),
+  places: makeEmptyTelemetry(),
+  routes: makeEmptyTelemetry(),
+};
+
+/**
+ * Records real request outcome telemetry for Google Geocoding, Places, or Routes.
+ * Health checks must NEVER infer API enablement solely from the presence of an API key.
+ */
+export function recordGoogleApiTelemetry(
+  service: GoogleApiServiceName,
+  ok: boolean,
+  httpStatus: number | null,
+  errorMessage?: string | null
+): void {
+  const now = new Date().toISOString();
+  const prev = googleTelemetry[service];
+  googleTelemetry[service] = {
+    status: ok ? 'AVAILABLE' : 'UNAVAILABLE',
+    lastCheckedAt: now,
+    lastSuccessAt: ok ? now : prev.lastSuccessAt,
+    lastHttpStatus: httpStatus,
+    lastError: ok ? null : (errorMessage || null),
+  };
+}
+
+export function getGoogleApiTelemetry(): Record<GoogleApiServiceName, GoogleServiceTelemetryEntry> {
+  return {
+    geocoding: { ...googleTelemetry.geocoding },
+    places: { ...googleTelemetry.places },
+    routes: { ...googleTelemetry.routes },
+  };
+}
 
 export async function fetchGoogleMapsGisStatus(
   lat: number,
@@ -26,19 +71,29 @@ export async function fetchGoogleMapsGisStatus(
 
   const responseTimeMs = Date.now() - startTime;
   const hasKey = Boolean(apiKey);
+  const telemetry = getGoogleApiTelemetry();
+
+  // Report true ONLY when real runtime request telemetry verified each service —
+  // never infer Geocoding/Places/Routes availability from "key present + CARTO responds".
+  const geocodingAvailable = hasKey && telemetry.geocoding.status === 'AVAILABLE';
+  const placesAvailable = hasKey && telemetry.places.status === 'AVAILABLE';
+  const routesAvailable = hasKey && telemetry.routes.status === 'AVAILABLE';
+  const anyGoogleVerified = geocodingAvailable || placesAvailable || routesAvailable;
+
   const rawData: GoogleMapsGisData = {
-    serviceStatus: hasKey && cartoStatus === 'AVAILABLE' ? 'OK' : 'FALLBACK',
+    serviceStatus: anyGoogleVerified && cartoStatus === 'AVAILABLE' ? 'OK' : 'FALLBACK',
     apiKeyConfigured: hasKey,
-    geocodingAvailable: hasKey,
-    placesAvailable: hasKey,
-    routesAvailable: hasKey,
+    geocodingAvailable,
+    placesAvailable,
+    routesAvailable,
     cartoBasemapStatus: cartoStatus,
     // Ward GeoJSON availability is not probed by this health check
     puneWardGeoJsonAvailable: false,
+    serviceTelemetry: telemetry,
   };
 
   const availability =
-    hasKey && cartoStatus === 'AVAILABLE'
+    anyGoogleVerified && cartoStatus === 'AVAILABLE'
       ? 'LIVE'
       : hasKey || cartoStatus === 'AVAILABLE'
       ? 'DEGRADED'
@@ -48,6 +103,8 @@ export async function fetchGoogleMapsGisStatus(
     ? 'GOOGLE_MAPS_API_KEY not configured (Google Geocoding/Places/Routes unavailable; CARTO basemap status reported separately)'
     : cartoStatus === 'OFFLINE'
     ? 'CARTO basemap tile probe unreachable'
+    : !anyGoogleVerified
+    ? 'GOOGLE_MAPS_API_KEY configured; Geocoding/Places/Routes status is UNKNOWN until real API calls succeed'
     : null;
 
   return {
@@ -69,12 +126,18 @@ export async function fetchGoogleMapsGisStatus(
     retrievedAt: new Date().toISOString(),
     httpStatus,
     responseTimeMs,
-    dataType: 'LIVE',
+    dataType: anyGoogleVerified ? 'LIVE' : 'NOT_AVAILABLE',
     sourceRole: 'GIS_INFRASTRUCTURE',
     availability,
-    isFallback: !hasKey,
+    isFallback: !anyGoogleVerified,
     errorMessage,
-    errorCode: !hasKey ? 'KEY_UNCONFIGURED' : cartoStatus === 'OFFLINE' ? 'CARTO_OFFLINE' : null,
+    errorCode: !hasKey
+      ? 'KEY_UNCONFIGURED'
+      : cartoStatus === 'OFFLINE'
+      ? 'CARTO_OFFLINE'
+      : !anyGoogleVerified
+      ? 'UNVERIFIED_TELEMETRY'
+      : null,
     rawData,
   };
 }

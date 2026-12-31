@@ -91,6 +91,8 @@ import {
   resolveNearestImdCityForecast,
   getActiveImdDistrictNowcasts,
 } from './src/services/data/imd/imdApiGateway.js';
+import { getGoogleApiTelemetry } from './src/services/data/google/googleMapsClient.js';
+import { supabase as serverSupabase } from './src/server/supabase.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -339,24 +341,52 @@ app.get('/api/health', (_req: Request, res: Response) => {
 app.get('/api/health/diagnostics', async (_req: Request, res: Response) => {
   try {
     const dbHealth = await checkSupabaseHealth();
+    const googleTelemetry = getGoogleApiTelemetry();
+    const imdStatus = getImdGatewayConfigStatus();
+    const hasGoogleKey = Boolean(process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY);
+    const hasOpenAqKey = Boolean(process.env.OPENAQ_API_KEY);
+    const hasFirmsKey = Boolean(process.env.NASA_FIRMS_MAP_KEY);
+    const hasCdsKey = Boolean(process.env.COPERNICUS_CDS_API_KEY);
+
+    // Honest per-provider capability & telemetry (never hardcode live availability as true).
+    const providerTelemetry = {
+      openMeteo: { supported: true, configured: true, requiresKey: false, transport: 'direct', lastStatus: 'UNKNOWN', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      ecmwf: { supported: true, configured: true, requiresKey: false, transport: 'open-meteo-proxy', lastStatus: 'UNKNOWN', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      noaaGfs: { supported: true, configured: true, requiresKey: false, transport: 'open-meteo-proxy', lastStatus: 'UNKNOWN', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      noaaGefs: { supported: true, configured: true, requiresKey: false, transport: 'open-meteo-proxy', lastStatus: 'UNKNOWN', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      era5: { supported: true, configured: true, requiresKey: false, transport: 'open-meteo-archive-proxy', lastStatus: 'UNKNOWN', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      imd: { supported: true, configured: imdStatus.configured, requiresKey: true, transport: 'direct-static-ip', lastStatus: imdStatus.configured ? 'UNKNOWN' : 'UNCONFIGURED', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      copernicusCds: { supported: false, configured: hasCdsKey, requiresKey: true, transport: 'not-wired', lastStatus: 'NOT_WIRED', lastSuccessAt: null, freshness: 'UNAVAILABLE' },
+      nasaFirms: { supported: true, configured: hasFirmsKey, requiresKey: true, transport: 'direct', lastStatus: hasFirmsKey ? 'UNKNOWN' : 'UNCONFIGURED', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      openAq: { supported: true, configured: hasOpenAqKey, requiresKey: true, transport: 'direct', lastStatus: hasOpenAqKey ? 'UNKNOWN' : 'UNCONFIGURED', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      googleGeocoding: { supported: true, configured: hasGoogleKey, requiresKey: true, transport: 'direct', lastStatus: googleTelemetry.geocoding.status, lastSuccessAt: googleTelemetry.geocoding.lastSuccessAt, freshness: googleTelemetry.geocoding.lastCheckedAt ? 'RECORDED' : 'UNKNOWN' },
+      googlePlaces: { supported: true, configured: hasGoogleKey, requiresKey: true, transport: 'direct', lastStatus: googleTelemetry.places.status, lastSuccessAt: googleTelemetry.places.lastSuccessAt, freshness: googleTelemetry.places.lastCheckedAt ? 'RECORDED' : 'UNKNOWN' },
+      googleRoutes: { supported: true, configured: hasGoogleKey, requiresKey: true, transport: 'direct', lastStatus: googleTelemetry.routes.status, lastSuccessAt: googleTelemetry.routes.lastSuccessAt, freshness: googleTelemetry.routes.lastCheckedAt ? 'RECORDED' : 'UNKNOWN' },
+    };
+
     res.json({
       status: 'ok',
       timestamp: new Date().toISOString(),
       database: dbHealth,
-      dataMode: process.env.DATA_MODE || 'live',
+      dataMode: (process.env.DATA_MODE || 'live').trim().toLowerCase(),
+      // Backward-compatible summary flags: true means "keyless public endpoint supported" or "env key present",
+      // NOT live reachability. Use providerTelemetry or /api/data/health for actual live status.
       configuredProviders: {
         openMeteo: true,
         ecmwf: true,
         noaaGfs: true,
         noaaGefs: true,
-        imd: getImdGatewayConfigStatus().configured,
-        copernicusEra5: Boolean(process.env.COPERNICUS_CDS_API_KEY),
+        imd: imdStatus.configured,
+        copernicusEra5: hasCdsKey,
         copernicusEra5Wired: false,
-        nasaFirms: Boolean(process.env.NASA_FIRMS_MAP_KEY),
-        openAq: Boolean(process.env.OPENAQ_API_KEY),
-        googleMaps: Boolean(process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY),
+        nasaFirms: hasFirmsKey,
+        openAq: hasOpenAqKey,
+        googleMaps: hasGoogleKey,
       },
+      providerTelemetry,
       providerNotes: {
+        configuredVsLive: 'configuredProviders reflects configuration/support only, NOT live reachability. Check /api/data/health?lat=&lng= for probed status.',
+        ecmwfNoaaEra5Proxy: 'ECMWF IFS, NOAA GFS/GEFS, and recent T-7d ERA5 samples are fetched via Open-Meteo proxy endpoints.',
         copernicusEra5: 'COPERNICUS_CDS_API_KEY is reported for diagnostics only and is not currently wired to a live CDS API client.',
       },
     });
@@ -2322,6 +2352,76 @@ app.post('/api/healthcare/route', routeProxyLimiter, async (req: Request, res: R
   }
 });
 
+// 4. Additive Citizen Bundle Endpoint (single round-trip, partial failures allowed, old routes preserved)
+app.get('/api/citizen/bundle', dataEndpointRateLimit, async (req: Request, res: Response) => {
+  try {
+    const { lat, lng } = parseCoords(req);
+    const startedMs = Date.now();
+    const [locSettled, weatherSettled, sachetSettled] = await Promise.allSettled([
+      resolveLocationOrWard(req, lat, lng),
+      fetchWeatherData(lat, lng),
+      fetchSachetAlerts({ heatOnly: true }),
+    ]);
+
+    const errors: Record<string, string> = {};
+
+    const locationData =
+      locSettled.status === 'fulfilled' ? locSettled.value : null;
+    if (locSettled.status === 'rejected') {
+      errors.location = locSettled.reason?.message || 'Location resolution unavailable';
+    }
+
+    let weatherData: { current: unknown; forecastDays: number; thermal: unknown } | null = null;
+    if (weatherSettled.status === 'fulfilled') {
+      const w = weatherSettled.value;
+      const windMs = w.current.windSpeed / 3.6;
+      const wbgt = calculateWBGT(w.current.temp, w.current.humidity, w.current.solarIrradiance, windMs);
+      const utci = calculateUTCI(w.current.temp, w.current.humidity, windMs, w.current.solarIrradiance);
+      const heatIndex = calculateHeatIndex(w.current.temp, w.current.humidity);
+      weatherData = {
+        current: w.current,
+        forecastDays: w.daily?.length ?? 0,
+        thermal: {
+          wbgtC: wbgt,
+          utciC: utci,
+          heatIndexC: heatIndex,
+          category: categorizeThermalStress(wbgt, utci, w.current.temp),
+        },
+      };
+    } else {
+      errors.weather = weatherSettled.reason?.message || 'Weather feed unavailable';
+    }
+
+    let officialAlerts: { status: string; count: number; alerts: unknown[] } | null = null;
+    if (sachetSettled.status === 'fulfilled') {
+      const matched = matchAlertsForLocation(sachetSettled.value.alerts, lat, lng);
+      officialAlerts = {
+        status: sachetSettled.value.status,
+        count: matched.length,
+        alerts: matched.slice(0, 10),
+      };
+    } else {
+      errors.officialAlerts = sachetSettled.reason?.message || 'Official SACHET feed unavailable';
+    }
+
+    res.json({
+      coordinates: { lat, lng },
+      generatedAt: new Date().toISOString(),
+      elapsedMs: Date.now() - startedMs,
+      partial: Object.keys(errors).length > 0,
+      location: locationData,
+      weather: weatherData,
+      officialAlerts,
+      errors: Object.keys(errors).length > 0 ? errors : undefined,
+      disclaimer: 'Calculated thermal indices are model-derived screening values, not official IMD declarations.',
+    });
+  } catch (err) {
+    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+    console.error('Error in /api/citizen/bundle:', err);
+    res.status(500).json({ error: 'Failed to build citizen bundle' });
+  }
+});
+
 // 13. POST /api/routes
 app.post('/api/routes', routeProxyLimiter, async (req: Request, res: Response) => {
   try {
@@ -2359,7 +2459,8 @@ app.post('/api/routes', routeProxyLimiter, async (req: Request, res: Response) =
     const result = await generateRoutes(
       { lat: originLat, lng: originLng, label: originLabel },
       { lat: destLat, lng: destLng, label: destLabel },
-      riskLevel
+      riskLevel,
+      wbgt
     );
 
     // Departure guidance from today's REAL remaining hourly series (calculated WBGT); no canned windows.
@@ -2655,10 +2756,34 @@ app.get('/api/healthcare/workspace/summary', async (req: Request, res: Response)
   }
 });
 
-app.get('/api/healthcare/workspace/profile', (_req: Request, res: Response) => {
+async function hasValidBearerSession(req: Request): Promise<boolean> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  if (!token) return false;
+  try {
+    const { data, error } = await serverSupabase.auth.getUser(token);
+    return !error && Boolean(data?.user);
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/healthcare/workspace/profile', async (req: Request, res: Response) => {
   try {
     const profile = getFacilityProfile();
-    res.json(profile);
+    const authed = await hasValidBearerSession(req);
+    if (authed) {
+      return res.json(profile);
+    }
+    // Redact private staff contact details for unauthenticated / Judge Preview reads
+    return res.json({
+      ...profile,
+      contactPhone: '[Protected — sign in required]',
+      contactEmail: '[Protected — sign in required]',
+      medicalSuperintendent: 'Medical Superintendent (sign in to view contact)',
+      isRedacted: true,
+    });
   } catch (err) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/healthcare/workspace/profile:', err);
@@ -2713,10 +2838,19 @@ app.post(
   }
 );
 
-app.get('/api/healthcare/workspace/settings', (_req: Request, res: Response) => {
+app.get('/api/healthcare/workspace/settings', async (req: Request, res: Response) => {
   try {
     const settings = getHealthcareSettings();
-    res.json(settings);
+    const authed = await hasValidBearerSession(req);
+    if (authed) {
+      return res.json(settings);
+    }
+    // Redact private alert dispatch phone number for unauthenticated / Judge Preview reads
+    return res.json({
+      ...settings,
+      alertDispatchPhone: '[Protected — sign in required]',
+      isRedacted: true,
+    });
   } catch (err) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/healthcare/workspace/settings:', err);

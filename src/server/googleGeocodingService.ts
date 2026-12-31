@@ -3,6 +3,7 @@
  * Hyperlocal location resolution for any coordinate or address in India and worldwide.
  */
 import { DataUnavailableError } from './dataStatus.js';
+import { recordGoogleApiTelemetry } from '../services/data/google/googleMapsClient.js';
 
 interface GeocodeResult {
   formattedAddress: string;
@@ -118,6 +119,7 @@ export async function reverseGeocodeGoogle(lat: number, lng: number): Promise<Ge
     clearTimeout(timeoutId);
 
     if (!res.ok) {
+      recordGoogleApiTelemetry('geocoding', false, res.status, `HTTP ${res.status}`);
       throw new DataUnavailableError(
         'Google Geocoding API',
         res.status === 429 ? 'RATE_LIMITED' : 'FAILED',
@@ -127,6 +129,7 @@ export async function reverseGeocodeGoogle(lat: number, lng: number): Promise<Ge
 
     const json = await res.json();
     if (json.status === 'OK' && Array.isArray(json.results) && json.results.length > 0) {
+      recordGoogleApiTelemetry('geocoding', true, res.status);
       const top = json.results[0];
       const parsed = parseAddressComponents(top.address_components);
 
@@ -202,6 +205,7 @@ export async function searchAddressGoogle(query: string): Promise<GeocodeResult[
     clearTimeout(timeoutId);
 
     if (!res.ok) {
+      recordGoogleApiTelemetry('geocoding', false, res.status, `HTTP ${res.status}`);
       throw new DataUnavailableError(
         'Google Geocoding API',
         res.status === 429 ? 'RATE_LIMITED' : 'FAILED',
@@ -210,8 +214,12 @@ export async function searchAddressGoogle(query: string): Promise<GeocodeResult[
     }
 
     const json = await res.json();
-    if (json.status === 'ZERO_RESULTS') return [];
+    if (json.status === 'ZERO_RESULTS') {
+      recordGoogleApiTelemetry('geocoding', true, res.status);
+      return [];
+    }
     if (json.status === 'OK' && Array.isArray(json.results)) {
+      recordGoogleApiTelemetry('geocoding', true, res.status);
       return json.results.slice(0, 5).map((item: any) => {
         const parsed = parseAddressComponents(item.address_components);
         const neighborhoodOrSub = parsed.neighborhood || parsed.sublocality || parsed.locality;

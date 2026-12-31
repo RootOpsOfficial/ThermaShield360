@@ -60,7 +60,13 @@ const InfoTooltip: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-export const HighRiskAreasPage: React.FC = () => {
+export type HighRiskAreasSection = 'areas' | 'vulnerability';
+
+interface HighRiskAreasPageProps {
+  initialSection?: HighRiskAreasSection;
+}
+
+export const HighRiskAreasPage: React.FC<HighRiskAreasPageProps> = ({ initialSection = 'areas' }) => {
   const {
     summary,
     selectedRiskArea,
@@ -73,6 +79,11 @@ export const HighRiskAreasPage: React.FC = () => {
   } = useHealthcare();
 
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
+  const [activeSection, setActiveSection] = useState<HighRiskAreasSection>(initialSection);
+
+  useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
   const [nearbyHospitals, setNearbyHospitals] = useState<ThermalRiskMapHospital[]>([]);
   const [hospitalsLoading, setHospitalsLoading] = useState(false);
   const [hospitalsError, setHospitalsError] = useState<string | null>(null);
@@ -191,15 +202,39 @@ export const HighRiskAreasPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Section Switcher: High-Risk Areas vs Vulnerability Profile */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-white rounded-2xl p-2 border border-black/5 shadow-xs">
+        {([
+          { id: 'areas', label: 'High-Risk Areas Map', page: 'risk-areas' },
+          { id: 'vulnerability', label: 'Vulnerability & Demand Drivers', page: 'vulnerability' },
+        ] as const).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => {
+              setActiveSection(tab.id);
+              setActiveHealthcarePage(tab.page);
+            }}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === tab.id
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {/* ============================================================ */}
       {/* LOCATION HEAT RISK MAP & CHECKER (FROM COMMAND CENTER)        */}
       {/* ============================================================ */}
-      <LocationHeatRiskMap />
+      {activeSection === 'areas' && <LocationHeatRiskMap />}
 
       {/* ============================================================ */}
       {/* HEALTH DEMAND RISK & TELEMETRY DRIVERS (FROM COMMAND CENTER) */}
       {/* ============================================================ */}
-      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs">
+      <div className={`bg-white rounded-3xl p-5 sm:p-6 border shadow-xs ${activeSection === 'vulnerability' ? 'border-emerald-400 ring-2 ring-emerald-200/70' : 'border-slate-200/80'}`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 mb-3 gap-2">
           <div>
             <div className="flex flex-wrap items-center gap-1.5 mb-1">

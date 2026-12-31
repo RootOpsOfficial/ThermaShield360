@@ -319,6 +319,9 @@ export interface SafeRouteOption {
   heatIndexAverage?: number;
   heatExposureLevel?: RiskLevel;
   heatExposureScore?: number; // 0 - 100
+  /** Route ambient heat dose: ambient WBGT (°C) × route duration (minutes). */
+  heatDoseWbgtMin?: number;
+  ambientWbgtC?: number;
   treeCanopyPct?: number;
   perceivedTempDeltaDegC?: number; // e.g. -2.8C
   protectionPointsCount?: {

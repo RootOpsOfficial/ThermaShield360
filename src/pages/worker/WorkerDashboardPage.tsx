@@ -515,7 +515,7 @@ export const WorkerDashboardPage: React.FC = () => {
 
       {/* General NIOSH / ISO 7243 Reference Guidance — ONLY rendered when wbgt !== null */}
       {wbgt !== null && referenceGuidance && (
-        <section className={`rounded-3xl border p-5 sm:p-6 shadow-2xs space-y-3 ${referenceGuidance.toneClass}`}>
+        <section id="worker-hydration" className={`scroll-mt-24 rounded-3xl border p-5 sm:p-6 shadow-2xs space-y-3 ${referenceGuidance.toneClass}`}>
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
               <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider opacity-80">
@@ -553,7 +553,7 @@ export const WorkerDashboardPage: React.FC = () => {
       )}
 
       {/* Site-Level Live Thermal Risk Map (Zero Google Maps Key Required) */}
-      <section className="bg-white rounded-3xl border border-black/5 p-5 sm:p-6 shadow-2xs space-y-3">
+      <section id="worker-ppe-shelters" className="scroll-mt-24 bg-white rounded-3xl border border-black/5 p-5 sm:p-6 shadow-2xs space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
             <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -581,7 +581,7 @@ export const WorkerDashboardPage: React.FC = () => {
       </section>
 
       {/* Hourly Occupational Exposure Window Timeline */}
-      <section className="bg-white rounded-3xl border border-black/5 p-5 sm:p-6 shadow-2xs space-y-4">
+      <section id="worker-shift-planner" className="scroll-mt-24 bg-white rounded-3xl border border-black/5 p-5 sm:p-6 shadow-2xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
             <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -674,7 +674,7 @@ export const WorkerDashboardPage: React.FC = () => {
       </section>
 
       {/* Two-column row: Official IMD / SACHET Card + Worker Occupational Profile & Multi-Day Outlook */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div id="worker-alerts" className="scroll-mt-24 grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2">
           <OfficialImdSachetCard
             lat={hasCoords ? location.lat : undefined}

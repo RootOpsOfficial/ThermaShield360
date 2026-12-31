@@ -9,6 +9,10 @@ import {
   Settings,
   LogOut,
   ShieldCheck,
+  Clock,
+  Droplets,
+  Shield,
+  Bell,
 } from 'lucide-react';
 
 export const WorkerSidebar: React.FC = () => {
@@ -22,6 +26,15 @@ export const WorkerSidebar: React.FC = () => {
   const handleOpenExposure = () => {
     recordNavigation('#worker');
     setWorkspace('worker');
+  };
+
+  const handleJumpToSection = (section: 'shift-planner' | 'hydration' | 'ppe-shelters' | 'alerts') => {
+    recordNavigation(`#worker/${section}`);
+    setWorkspace('worker');
+    setTimeout(() => {
+      const el = document.getElementById(`worker-${section}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   const handleSwitchToCitizen = () => {
@@ -69,6 +82,38 @@ export const WorkerSidebar: React.FC = () => {
           >
             <HardHat className={`w-4 h-4 ${isExposureActive ? 'text-amber-400' : 'text-slate-500'}`} />
             <span>Overview / Exposure</span>
+          </button>
+
+          <button
+            onClick={() => handleJumpToSection('shift-planner')}
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-2xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 transition-all duration-150 cursor-pointer"
+          >
+            <Clock className="w-4 h-4 text-slate-500" />
+            <span>Shift Planner</span>
+          </button>
+
+          <button
+            onClick={() => handleJumpToSection('hydration')}
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-2xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 transition-all duration-150 cursor-pointer"
+          >
+            <Droplets className="w-4 h-4 text-slate-500" />
+            <span>Hydration &amp; Rest</span>
+          </button>
+
+          <button
+            onClick={() => handleJumpToSection('ppe-shelters')}
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-2xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 transition-all duration-150 cursor-pointer"
+          >
+            <Shield className="w-4 h-4 text-slate-500" />
+            <span>PPE &amp; Shelters Map</span>
+          </button>
+
+          <button
+            onClick={() => handleJumpToSection('alerts')}
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-2xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 transition-all duration-150 cursor-pointer"
+          >
+            <Bell className="w-4 h-4 text-slate-500" />
+            <span>Site Alerts &amp; Outlook</span>
           </button>
 
           <button

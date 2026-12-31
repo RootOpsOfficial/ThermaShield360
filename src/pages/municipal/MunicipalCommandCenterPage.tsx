@@ -33,6 +33,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
     setSelectedWard,
     setActiveMunicipalPage,
     isRefreshing,
+    apiError,
     refreshMunicipalData,
   } = useMunicipal();
 
@@ -40,10 +41,53 @@ export const MunicipalCommandCenterPage: React.FC = () => {
   const [showValidationCenter, setShowValidationCenter] = useState(false);
   const [previewMapView, setPreviewMapView] = useState<'real' | 'vector'>('real');
 
+  // Error / Unavailable state (prevents infinite spinner on HTTP 503 or network failure)
+  if (!summary && apiError) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[420px] px-4 text-center gap-4">
+        <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+          <AlertTriangle className="w-6 h-6" />
+        </div>
+        <div className="space-y-1 max-w-md">
+          <p className="font-bold text-slate-900 text-base">Municipal Command Feed Unavailable</p>
+          <p className="text-xs text-slate-500 leading-relaxed">{apiError}</p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => void refreshMunicipalData()}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{isRefreshing ? 'Retrying…' : 'Retry Connection'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowValidationCenter(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold border border-slate-200 transition-all cursor-pointer"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Inspect Data Sources</span>
+          </button>
+        </div>
+        {showValidationCenter && (
+          <DataValidationCenter
+            isModal
+            onClose={() => setShowValidationCenter(false)}
+            lat={18.5204}
+            lng={73.8567}
+            locationName="Pune Municipal Corporation"
+          />
+        )}
+      </div>
+    );
+  }
+
   // Loading state
   if (!summary) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[460px] text-slate-500 text-sm gap-3">
+      <div className="flex flex-col items-center justify-center min-h-[460px] text-slate-500 text-sm gap-3 px-4 text-center">
         <div className="w-8 h-8 border-3 border-orange-500 border-t-transparent rounded-full animate-spin"></div>
         <p className="font-bold text-slate-700 text-base">Connecting to Municipal Command Center Feed...</p>
         <p className="text-xs text-slate-400">Loading Municipal Corporation heat risk telemetry</p>

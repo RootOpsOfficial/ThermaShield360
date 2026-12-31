@@ -45,7 +45,16 @@ ThermaShield 360 supports **split production hosting** (**Cloudflare Pages** fro
                                        └──────────────────────────────────┘
 ```
 
-\* Official **IMD API v1** (`https://api.imd.gov.in/public/index.php`) requires IMD API key + JWT + a single **static IPv4** whitelist (not available on Render Free tier). Official public heat bulletins are polled separately via **NDMA SACHET CAP v1.2** (`GET /api/alerts/official-sachet`).
+\* Official **IMD API v1** (`https://api.imd.gov.in/public/index.php`) requires IMD API key + JWT + a single **static IPv4** whitelist (unavailable on Render Free, Railway Free, or Vercel Serverless). Official public heat bulletins are polled separately via **NDMA SACHET CAP v1.2** (`GET /api/alerts/official-sachet`).
+
+### Supported Coverage & Known Limitations (Release Verification Notes)
+- **Model vs Official:** Calculated WBGT, UTCI, Heat Index, and heatwave classifications are *model-derived* screening outputs — **not** official IMD declarations.
+- **Climatological Baselines:** Departure-based heatwave checks use NASA POWER 2001–2020 MERRA-2 coarse reanalysis monthly normals, **not** IMD 1991–2020 daily station normals.
+- **Curated Ward Profiles:** UHI offsets, built density, tree canopy, and vulnerability scores in `municipalData.ts` / `geoData.ts` are curated estimates, not live sensor readings. Areas outside the curated dataset return `null` (`profileAvailable: false`).
+- **Google APIs Optional:** Maps fall back cleanly to free open basemaps (`ThermalRiskMap` with Leaflet + smooth canvas grid). Google Geocoding/Places/Routes telemetry reports `UNKNOWN` until real requests succeed.
+- **Healthcare Contact Redaction:** Unauthenticated / Judge Preview reads of `GET /api/healthcare/workspace/profile` and `GET /api/healthcare/workspace/settings` redact private staff phone/email fields.
+- **CSV / JSON / Printable SitRep:** Export utilities neutralize spreadsheet formula-injection prefixes (`=`, `+`, `-`, `@`, tab, CR).
+- **Historical Reports:** Earlier `PHASE_*_REPORT.md` files reflect historical snapshots at their noted commits; always rely on current branch HEAD and executed test output.
 
 ---
 

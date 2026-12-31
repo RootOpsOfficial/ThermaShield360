@@ -13,9 +13,20 @@ import {
   ArrowRight,
 } from 'lucide-react';
 
-export const HealthForecastPage: React.FC = () => {
+export type HealthForecastSection = 'forecast' | 'trend';
+
+interface HealthForecastPageProps {
+  initialSection?: HealthForecastSection;
+}
+
+export const HealthForecastPage: React.FC<HealthForecastPageProps> = ({ initialSection = 'forecast' }) => {
   const { summary, isLoading, apiError, currentLocation, setActiveHealthcarePage } = useHealthcare();
   const [selectedDayIndex, setSelectedDayIndex] = useState<number>(0);
+  const [activeSection, setActiveSection] = useState<HealthForecastSection>(initialSection);
+
+  React.useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
 
   if (isLoading) {
     return (
@@ -119,6 +130,68 @@ export const HealthForecastPage: React.FC = () => {
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {/* Section Switcher: 5-Day Forecast vs Diurnal Risk Trend */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-white rounded-2xl p-2 border border-black/5 shadow-xs">
+        {([
+          { id: 'forecast', label: '5-Day Health Forecast', page: 'forecast' },
+          { id: 'trend', label: 'Diurnal WBGT Risk Trend', page: 'risk-trend' },
+        ] as const).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => {
+              setActiveSection(tab.id);
+              setActiveHealthcarePage(tab.page);
+            }}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === tab.id
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeSection === 'trend' && (
+        <section className="bg-white rounded-3xl p-5 sm:p-6 border border-emerald-200 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-black text-slate-900">Diurnal WBGT Trajectory — {currentLocation.shortName}</h2>
+              <p className="text-xs text-slate-500">Hourly calculated WBGT stress curve highlighting peak physiological exposure window.</p>
+            </div>
+            <span className="text-[10px] font-bold uppercase px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+              {diurnalHours.length} Hourly Points
+            </span>
+          </div>
+          {diurnalHours.length === 0 ? (
+            <p className="text-xs text-slate-500">Hourly diurnal WBGT series is currently unavailable for this location.</p>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+              {diurnalHours.map((h) => (
+                <div
+                  key={h.time}
+                  className={`p-3 rounded-2xl border text-xs ${
+                    h.peak ? 'bg-rose-50 border-rose-300 ring-1 ring-rose-300' : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="font-bold text-slate-700 flex items-center justify-between">
+                    <span>{h.time}</span>
+                    {h.peak && <span className="text-[9px] font-black text-rose-700">PEAK</span>}
+                  </div>
+                  <div className="text-lg font-black text-slate-900 mt-0.5">{h.wbgt}°C</div>
+                  <div className="text-[10px] text-slate-500 flex items-center gap-1.5 mt-1">
+                    <span className={`w-2 h-2 rounded-full ${h.color}`} />
+                    <span>{h.label}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* 5-Day Horizontal Selection Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">

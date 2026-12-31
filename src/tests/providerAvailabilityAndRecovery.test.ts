@@ -352,6 +352,8 @@ export async function runPhase1TestSuite(): Promise<void> {
   // -------------------------------------------------------------
   console.log('\nTest 10: DEMO Quarantine in DATA_MODE=live');
   const prevDataMode = process.env.DATA_MODE;
+  const prevNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'test';
   process.env.DATA_MODE = 'live';
 
   const demoRecord = {
@@ -360,6 +362,12 @@ export async function runPhase1TestSuite(): Promise<void> {
     recordId: 'demo_record_001',
     dataType: 'DEMO' as any,
     temperatureC: 48.5,
+  };
+  const simulatedRecord = {
+    ...demoRecord,
+    id: 'sim_record_001',
+    recordId: 'sim_record_001',
+    dataType: 'SIMULATED_REPLAY' as any,
   };
   const liveRecord = {
     ...normDegraded,
@@ -372,16 +380,37 @@ export async function runPhase1TestSuite(): Promise<void> {
     temperatureC: 31.0,
   };
 
-  assert.strictEqual(isRecordQuarantined(demoRecord), true, 'DEMO record must be flagged as quarantined');
-  assert.strictEqual(isRecordQuarantined(liveRecord), false, 'Live record must NOT be quarantined');
+  // Fail-closed matrix across DATA_MODE values (unset, live, Live , production, staging, junk)
+  for (const mode of [undefined, '', 'live', 'Live ', 'production', 'staging', 'junk']) {
+    if (mode === undefined) delete process.env.DATA_MODE;
+    else process.env.DATA_MODE = mode;
+    assert.strictEqual(isRecordQuarantined(demoRecord), true, `DEMO must be quarantined for DATA_MODE=${String(mode)}`);
+    assert.strictEqual(isRecordQuarantined(simulatedRecord), true, `SIMULATED_REPLAY must be quarantined for DATA_MODE=${String(mode)}`);
+    assert.strictEqual(isRecordQuarantined(liveRecord), false, `Live record must NOT be quarantined for DATA_MODE=${String(mode)}`);
+  }
 
+  // NODE_ENV=production MUST always fail closed even if DATA_MODE=demo
+  process.env.NODE_ENV = 'production';
+  process.env.DATA_MODE = 'demo';
+  assert.strictEqual(isRecordQuarantined(demoRecord), true, 'DEMO must stay quarantined when NODE_ENV=production');
+  assert.strictEqual(isRecordQuarantined(simulatedRecord), true, 'SIMULATED_REPLAY must stay quarantined when NODE_ENV=production');
+
+  // Explicit non-production dev mode allows demo records only when NODE_ENV != production
+  process.env.NODE_ENV = 'test';
+  process.env.DATA_MODE = 'demo';
+  assert.strictEqual(isRecordQuarantined(demoRecord), false, 'Explicit non-prod DATA_MODE=demo may allow demo record');
+
+  process.env.DATA_MODE = 'live';
   const fusedDemoTest = fuseMultiSourceRecords([demoRecord, liveRecord]);
   assert.strictEqual(fusedDemoTest.contributingModels.length, 1);
   assert.strictEqual(fusedDemoTest.contributingModels[0].source, 'ECMWF IFS');
   assert.strictEqual(fusedDemoTest.fusedTemperatureC, 31.0, 'DEMO temperature must NEVER affect fused consensus');
-  console.log('  ✓ DEMO record successfully quarantined: excluded from operational fusion and consensus');
+  console.log('  ✓ DEMO/SIMULATED_REPLAY fail-closed quarantine verified across unset, live, production, staging, junk, and NODE_ENV=production');
 
-  process.env.DATA_MODE = prevDataMode;
+  if (prevDataMode === undefined) delete process.env.DATA_MODE;
+  else process.env.DATA_MODE = prevDataMode;
+  if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = prevNodeEnv;
 
   // -------------------------------------------------------------
   // Test 11: Missing Numeric Variable

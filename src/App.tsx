@@ -399,6 +399,14 @@ const RouteCoordinator: React.FC = () => {
         if (workspaceRef.current !== 'worker') {
           setWorkspace('worker');
         }
+        const workerSub = target.split('/')[1];
+        const validWorkerSections = new Set(['shift-planner', 'hydration', 'ppe-shelters', 'alerts']);
+        if (workerSub && validWorkerSections.has(workerSub)) {
+          setTimeout(() => {
+            const el = document.getElementById(`worker-${workerSub}`);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 80);
+        }
       } else if (target.startsWith('citizen')) {
         if (workspaceRef.current !== 'citizen') {
           setWorkspace('citizen');
@@ -561,8 +569,9 @@ const MainContent: React.FC = () => {
       case 'command-center':
         return <MunicipalCommandCenterPage />;
       case 'ward-risk-map':
+        return <WardRiskMapPage initialView="map" />;
       case 'protection-gap':
-        return <WardRiskMapPage />;
+        return <WardRiskMapPage initialView="gap" />;
       case 'recommended-actions':
         return <RecommendedActionsPage />;
       case 'municipal-alerts':
@@ -579,14 +588,17 @@ const MainContent: React.FC = () => {
       case 'command-center':
         return <HealthCommandCenterPage />;
       case 'forecast':
+        return <HealthForecastPage initialSection="forecast" />;
       case 'risk-trend':
-        return <HealthForecastPage />;
+        return <HealthForecastPage initialSection="trend" />;
       case 'risk-areas':
+        return <HighRiskAreasPage initialSection="areas" />;
       case 'vulnerability':
-        return <HighRiskAreasPage />;
+        return <HighRiskAreasPage initialSection="vulnerability" />;
       case 'facility-readiness':
+        return <FacilityReadinessPage initialSection="readiness" />;
       case 'demand-capacity':
-        return <FacilityReadinessPage />;
+        return <FacilityReadinessPage initialSection="demand" />;
       case 'facility-profile':
         return <FacilityProfilePage />;
       case 'alerts':
@@ -603,9 +615,11 @@ const MainContent: React.FC = () => {
       case 'command':
         return <EmergencyCommandPage />;
       case 'heat-situation':
+        return <HeatSituationPage initialSection="situation" />;
       case 'health-impact':
+        return <HeatSituationPage initialSection="impact" />;
       case 'protection-shortfall':
-        return <HeatSituationPage />;
+        return <HeatSituationPage initialSection="shortfall" />;
       case 'high-risk-areas':
         return <DisasterHighRiskAreasPage />;
       case 'alerts-escalation':
@@ -652,7 +666,7 @@ const MainContent: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F5F7] text-slate-900 flex flex-col font-sans selection:bg-orange-500/20 selection:text-orange-950">
+    <div className="min-h-screen bg-[#F5F5F7] text-slate-900 flex flex-col font-sans overflow-x-hidden selection:bg-orange-500/20 selection:text-orange-950">
       {/* Compact Read-Only Judge Preview Strip (normal flow above sticky header — never overlaps content) */}
       {isJudgePreview && isDashboardWorkspace && (
         <div className="bg-slate-900 text-white border-b border-amber-500/40 px-3 sm:px-6 py-2 text-xs">

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from './AuthContext.js';
 import { useWorkspace } from './WorkspaceContext.js';
 import { supabase } from '../lib/supabase.js';
@@ -61,6 +61,8 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [apiError, setApiError] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<'authorized' | 'readonly'>('authorized');
   const [isLocatingGps, setIsLocatingGps] = useState<boolean>(false);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const fetchRequestIdRef = useRef<number>(0);
 
   const [currentLocation, setCurrentLocation] = useState<ActiveLocationState>({
     name: 'No location selected',
@@ -81,6 +83,14 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     locationQuery?: string,
     isUserLocation = false
   ) => {
+    if (fetchAbortRef.current) {
+      fetchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    const requestId = ++fetchRequestIdRef.current;
+    const { signal } = controller;
+
     if (!isSilent) setIsLoading(true);
     else setIsRefreshing(true);
     setApiError(null);
@@ -92,9 +102,10 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
         const [profRes, settRes] = await Promise.all([
-          fetch('/api/healthcare/workspace/profile'),
-          fetch('/api/healthcare/workspace/settings'),
+          fetch('/api/healthcare/workspace/profile', { signal }),
+          fetch('/api/healthcare/workspace/settings', { signal }),
         ]);
+        if (signal.aborted || requestId !== fetchRequestIdRef.current) return;
         if (profRes.ok) setFacilityProfile(await profRes.json());
         if (settRes.ok) setSettings(await settRes.json());
         setSummary(null);
@@ -105,13 +116,16 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const summaryUrl = `/api/healthcare/workspace/summary?lat=${lat}&lng=${lng}&q=${encodeURIComponent(q)}&isUserLocation=${isUserLocation ? 'true' : 'false'}`;
 
       const [sumRes, profRes, settRes] = await Promise.all([
-        fetch(summaryUrl),
-        fetch('/api/healthcare/workspace/profile'),
-        fetch('/api/healthcare/workspace/settings'),
+        fetch(summaryUrl, { signal }),
+        fetch('/api/healthcare/workspace/profile', { signal }),
+        fetch('/api/healthcare/workspace/settings', { signal }),
       ]);
+
+      if (signal.aborted || requestId !== fetchRequestIdRef.current) return;
 
       if (sumRes.ok) {
         const sumData: HealthcareSummary = await sumRes.json();
+        if (signal.aborted || requestId !== fetchRequestIdRef.current) return;
         setSummary(sumData);
         setSelectedRiskArea(sumData.highRiskAreas && sumData.highRiskAreas.length > 0 ? sumData.highRiskAreas[0] : null);
         if (sumData.activeLocation) {
@@ -129,19 +143,22 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (profRes.ok) {
         const profData = await profRes.json();
-        setFacilityProfile(profData);
+        if (requestId === fetchRequestIdRef.current) setFacilityProfile(profData);
       }
 
       if (settRes.ok) {
         const settData = await settRes.json();
-        setSettings(settData);
+        if (requestId === fetchRequestIdRef.current) setSettings(settData);
       }
     } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted || requestId !== fetchRequestIdRef.current) return;
       console.error('Failed to load healthcare workspace data:', err);
       setApiError('Live healthcare telemetry is currently unavailable. Please retry when backend connectivity is restored.');
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (requestId === fetchRequestIdRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [currentLocation.lat, currentLocation.lng, currentLocation.name]);
 

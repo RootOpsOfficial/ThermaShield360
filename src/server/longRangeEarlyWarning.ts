@@ -498,7 +498,9 @@ export async function generateLongRangeEarlyWarning(
   // Inter-model agreement is only meaningful when >= 2 independent NWP cores respond.
   // A single model has ZERO inter-model agreement — never report a synthetic 80%.
   const fusionAgreementPct =
-    fusion && contributingCount >= 2 ? fusion.agreementMatrix.confidenceScorePct : null;
+    fusion && contributingCount >= 2
+      ? (fusion.agreementMatrix.agreementScorePct ?? fusion.agreementMatrix.confidenceScorePct)
+      : null;
 
   let operationalConfidencePct: number | null = null;
   let operationalConfidenceBasis = 'No verified operational model returned data for this location.';
