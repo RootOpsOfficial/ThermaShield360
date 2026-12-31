@@ -4,6 +4,7 @@ import { useHealthcare } from '../../context/HealthcareContext.js';
 import { LocationHeatRiskMap } from '../../components/healthcare/LocationHeatRiskMap.js';
 import { DataValidationCenter } from '../../components/data/DataValidationCenter.js';
 import { SourceDataTable } from '../../components/data/SourceDataTable.js';
+import { OfficialImdSachetCard } from '../../components/data/OfficialImdSachetCard.js';
 import {
   Activity,
   HeartPulse,
@@ -903,6 +904,12 @@ export const HealthCommandCenterPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <OfficialImdSachetCard
+        lat={currentLocation?.lat}
+        lng={currentLocation?.lng}
+        compact
+      />
 
       {/* ============================================================ */}
       {/* DATA SOURCE & VALIDATION PROVENANCE TABLE                    */}

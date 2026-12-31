@@ -570,7 +570,7 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return;
     }
-    if (workspace !== 'citizen' || hasAutoInitRef.current) {
+    if ((workspace !== 'citizen' && workspace !== 'worker') || hasAutoInitRef.current) {
       return;
     }
     hasAutoInitRef.current = true;

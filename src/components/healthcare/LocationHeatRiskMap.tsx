@@ -27,7 +27,7 @@ export interface LocationHeatData {
   };
   current: {
     temp: number;
-    feelsLike: number;
+    feelsLike: number | null;
     humidity: number;
     windSpeed: number;
     weatherDescription: string;
@@ -44,7 +44,7 @@ export interface LocationHeatData {
   };
   peak: {
     tempMax: number;
-    feelsLikeMax: number;
+    feelsLikeMax: number | null;
     heat: {
       level: 'High' | 'Moderate' | 'Low';
       circleColor: 'red' | 'yellow' | 'green';
@@ -370,7 +370,7 @@ export const LocationHeatRiskMap: React.FC = () => {
           ${activeHeat.label}
         </div>
         <div style="font-size: 11px; color: #334155; line-height: 1.4;">
-          <strong>Temperature:</strong> ${activeTemp}°C (Feels ${activeFeels}°C)<br/>
+          <strong>Temperature:</strong> ${activeTemp}°C (Feels ${activeFeels !== null ? `${activeFeels}°C` : '—'})<br/>
           <strong>Circle Color:</strong> ${activeHeat.circleColor.toUpperCase()} CIRCLE
         </div>
       </div>
@@ -769,7 +769,10 @@ export const LocationHeatRiskMap: React.FC = () => {
                       Feels Like
                     </span>
                     <span className="font-extrabold text-slate-800 text-sm">
-                      {viewMode === 'peak' ? data.peak.feelsLikeMax : data.current.feelsLike}°C
+                      {(() => {
+                        const fl = viewMode === 'peak' ? data.peak.feelsLikeMax : data.current.feelsLike;
+                        return fl !== null ? `${fl}°C` : '—';
+                      })()}
                     </span>
                   </div>
 

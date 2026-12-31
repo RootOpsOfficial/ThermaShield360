@@ -3,6 +3,7 @@ import { useCitizen } from '../context/CitizenContext.js';
 import { GoogleThermalGisMap } from '../components/GoogleThermalGisMap.js';
 import { ThermalStressBlock } from '../components/ThermalStressBlock.js';
 import { PersonalHeatImpactCard } from '../components/PersonalHeatImpactCard.js';
+import { OfficialImdSachetCard } from '../components/data/OfficialImdSachetCard.js';
 import {
   Flame,
   ThermometerSun,
@@ -1046,6 +1047,15 @@ export const CitizenHomePage: React.FC = () => {
           </button>
         </div>
       </section>
+
+      {/* ========================================================================= */}
+      {/* 5b. OFFICIAL IMD & NDMA SACHET BULLETINS                                  */}
+      {/* ========================================================================= */}
+      <OfficialImdSachetCard
+        lat={location.lat}
+        lng={location.lng}
+        compact
+      />
 
       {/* ========================================================================= */}
       {/* 6. SAFE ROUTE PREVIEW                                                     */}

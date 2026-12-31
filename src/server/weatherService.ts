@@ -307,9 +307,7 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
   const code = p.currentRaw.code;
   const current: WeatherCurrent = {
     temp: round1(temp),
-    // NOTE: WeatherCurrent.feelsLike is typed as non-nullable `number` in src/server/types.ts;
-    // keep temp fallback until the shared contract allows `number | null` (SCI-06).
-    feelsLike: hi !== null ? round1(hi) : round1(temp),
+    feelsLike: hi !== null ? round1(hi) : null,
     humidity: Math.round(rh),
     windSpeed: round1(windKmh),
     windDirection: p.currentRaw.windDir,
@@ -372,12 +370,22 @@ async function buildResult(lat: number, lng: number, data: any, retrievedAtMs: n
     const hwStatus: WeatherDailyForecast['heatwaveStatus'] =
       cat === 'SEVERE_HEATWAVE' ? 'Severe Heatwave' : cat === 'HEATWAVE' ? 'Heatwave' : cat === 'INDETERMINATE' ? 'Indeterminate' : 'None';
 
+    const validHi = dayHours
+      .map((x) => calculateHeatIndex(x.temp, x.rh))
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const feelsLikeMax =
+      raw.feelsMax !== null
+        ? round1(raw.feelsMax)
+        : validHi.length > 0
+        ? round1(Math.max(...validHi))
+        : null;
+
     daily.push({
       date: dateIso,
       dayName: dayNameFor(dateIso, p.todayIso),
       tempMax: round1(raw.tMax),
       tempMin: round1(raw.tMin),
-      feelsLikeMax: round1(raw.feelsMax ?? Math.max(...dayHours.map((x) => calculateHeatIndex(x.temp, x.rh) ?? x.temp))),
+      feelsLikeMax,
       humidityAvg,
       solarRadiationMax: solarMax,
       riskLevel: risk,

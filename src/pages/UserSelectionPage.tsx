@@ -57,9 +57,9 @@ const ROLE_OPTIONS: RoleOption[] = [
   {
     id: 'worker',
     title: 'OUTDOOR WORKER',
-    badge: 'OCCUPATIONAL SAFETY',
-    description: 'Shift WBGT, cool-down pauses and field hydration',
-    subDetails: 'Exertional threshold warnings, mandatory rest alarms & electrolyte stations',
+    badge: 'DEDICATED WORKSPACE',
+    description: 'Dedicated occupational WBGT, exposure timeline & reference guidance',
+    subDetails: 'Live WBGT/UTCI/solar telemetry, hourly exposure windows, official IMD/SACHET bulletins & NIOSH/ISO 7243 reference guidance',
     icon: HardHat,
     accentColor: 'text-amber-600',
     borderActive: 'border-amber-500 bg-amber-50/40',
@@ -170,9 +170,8 @@ export const UserSelectionPage: React.FC = () => {
         setWorkspace('citizen');
         break;
       case 'worker':
-        setActivePage('thermal');
-        recordNavigation('#citizen/thermal');
-        setWorkspace('citizen');
+        recordNavigation('#worker');
+        setWorkspace('worker');
         break;
       case 'healthcare':
         setActiveHealthcarePage('command-center');

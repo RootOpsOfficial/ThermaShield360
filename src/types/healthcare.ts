@@ -272,7 +272,7 @@ export interface HealthcareLocationDemandDrivers {
   utci: number | null;
   ambientTemp: number;
   peakTemp: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   uhiOffsetDegC: number | null;
   builtDensityPct: number | null;

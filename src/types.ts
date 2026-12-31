@@ -29,7 +29,7 @@ export interface WardInfo {
 
 export interface WeatherCurrent {
   temp: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   windSpeed: number;
   windDirection: number | null;
@@ -68,7 +68,7 @@ export interface WeatherDailyForecast {
   dayName: string;
   tempMax: number;
   tempMin: number;
-  feelsLikeMax: number;
+  feelsLikeMax: number | null;
   humidityAvg: number;
   solarRadiationMax: number;
   riskLevel: RiskLevel;
@@ -767,7 +767,7 @@ export interface CitizenMyRiskData {
   riskLevel: RiskLevel;
   riskScore: number;
   temperature: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   wind: number;
   solarRadiation: number;

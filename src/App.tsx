@@ -8,6 +8,7 @@ import { HealthcareProvider, useHealthcare } from './context/HealthcareContext.j
 import { DisasterProvider, useDisaster } from './context/DisasterContext.js';
 import { TopHeader } from './components/TopHeader.js';
 import { CitizenSidebar } from './components/CitizenSidebar.js';
+import { WorkerSidebar } from './components/WorkerSidebar.js';
 import { MunicipalSidebar } from './components/MunicipalSidebar.js';
 import { HealthcareSidebar } from './components/HealthcareSidebar.js';
 import { DisasterSidebar } from './components/DisasterSidebar.js';
@@ -26,6 +27,7 @@ import { ErrorBoundary } from './components/common/ErrorBoundary.js';
 
 // Lazy-loaded Workspace Pages (reduces initial bundle size across 4 dashboards)
 const CitizenHomePage = lazy(() => import('./pages/CitizenHomePage.js').then((m) => ({ default: m.CitizenHomePage })));
+const WorkerDashboardPage = lazy(() => import('./pages/worker/WorkerDashboardPage.js').then((m) => ({ default: m.WorkerDashboardPage })));
 const MyHeatRiskPage = lazy(() => import('./pages/MyHeatRiskPage.js').then((m) => ({ default: m.MyHeatRiskPage })));
 const HeatwaveForecastPage = lazy(() => import('./pages/HeatwaveForecastPage.js').then((m) => ({ default: m.HeatwaveForecastPage })));
 const ThermalStressPage = lazy(() => import('./pages/ThermalStressPage.js').then((m) => ({ default: m.ThermalStressPage })));
@@ -146,8 +148,7 @@ const RouteCoordinator: React.FC = () => {
           setWorkspace('healthcare');
           setActiveHealthcarePage('command-center');
         } else if (user.role === 'worker') {
-          setWorkspace('citizen');
-          setActivePage('thermal');
+          setWorkspace('worker');
         } else {
           setWorkspace('citizen');
           setActivePage('home');
@@ -193,6 +194,8 @@ const RouteCoordinator: React.FC = () => {
       targetHash = `#healthcare/${activeHealthcarePage}`;
     } else if (workspace === 'municipal') {
       targetHash = `#municipality/${activeMunicipalPage}`;
+    } else if (workspace === 'worker') {
+      targetHash = '#worker';
     } else if (workspace === 'citizen') {
       targetHash = `#citizen/${activePage}`;
     }
@@ -254,6 +257,7 @@ const RouteCoordinator: React.FC = () => {
           if (currentUser.role === 'disaster_management') setWorkspace('disaster');
           else if (currentUser.role === 'municipal') setWorkspace('municipal');
           else if (currentUser.role === 'healthcare') setWorkspace('healthcare');
+          else if (currentUser.role === 'worker') setWorkspace('worker');
           else setWorkspace('citizen');
         }
         return;
@@ -280,6 +284,7 @@ const RouteCoordinator: React.FC = () => {
           // Block non-disaster users and redirect to their authorized role workspace
           if (currentUser.role === 'municipal') setWorkspace('municipal');
           else if (currentUser.role === 'healthcare') setWorkspace('healthcare');
+          else if (currentUser.role === 'worker') setWorkspace('worker');
           else setWorkspace('citizen');
           return;
         }
@@ -318,6 +323,7 @@ const RouteCoordinator: React.FC = () => {
           // Block non-healthcare users and redirect to their authorized role workspace
           if (currentUser.role === 'municipal') setWorkspace('municipal');
           else if (currentUser.role === 'disaster_management') setWorkspace('disaster');
+          else if (currentUser.role === 'worker') setWorkspace('worker');
           else setWorkspace('citizen');
           return;
         }
@@ -360,6 +366,7 @@ const RouteCoordinator: React.FC = () => {
           // Block non-municipal users and redirect to their authorized role workspace
           if (currentUser.role === 'healthcare') setWorkspace('healthcare');
           else if (currentUser.role === 'disaster_management') setWorkspace('disaster');
+          else if (currentUser.role === 'worker') setWorkspace('worker');
           else setWorkspace('citizen');
           return;
         }
@@ -383,6 +390,18 @@ const RouteCoordinator: React.FC = () => {
         const resolved = validMunicipalPages[sub] || 'command-center';
         if (activeMunicipalPageRef.current !== resolved) {
           setActiveMunicipalPage(resolved);
+        }
+      } else if (target.startsWith('worker')) {
+        if (currentUser && currentUser.role !== 'worker') {
+          if (currentUser.role === 'municipal') setWorkspace('municipal');
+          else if (currentUser.role === 'healthcare') setWorkspace('healthcare');
+          else if (currentUser.role === 'disaster_management') setWorkspace('disaster');
+          else setWorkspace('citizen');
+          return;
+        }
+
+        if (workspaceRef.current !== 'worker') {
+          setWorkspace('worker');
         }
       } else if (target.startsWith('citizen')) {
         if (workspaceRef.current !== 'citizen') {
@@ -472,6 +491,7 @@ const MainContent: React.FC = () => {
   // 2. Intelligence Engine Boot / Live Readiness Verification
   const isDashboardWorkspace =
     workspace === 'citizen' ||
+    workspace === 'worker' ||
     workspace === 'municipal' ||
     workspace === 'healthcare' ||
     workspace === 'disaster';
@@ -604,6 +624,7 @@ const MainContent: React.FC = () => {
   const isDisaster = workspace === 'disaster';
   const isMunicipal = workspace === 'municipal';
   const isHealthcare = workspace === 'healthcare';
+  const isWorker = workspace === 'worker';
 
   return (
     <div className="min-h-screen bg-[#F5F5F7] text-slate-900 flex flex-col font-sans selection:bg-orange-500/20 selection:text-orange-950">
@@ -618,6 +639,8 @@ const MainContent: React.FC = () => {
           <MunicipalSidebar />
         ) : isHealthcare ? (
           <HealthcareSidebar />
+        ) : isWorker ? (
+          <WorkerSidebar />
         ) : (
           <CitizenSidebar />
         )}
@@ -630,6 +653,8 @@ const MainContent: React.FC = () => {
               renderMunicipalPage()
             ) : isHealthcare ? (
               renderHealthcarePage()
+            ) : isWorker ? (
+              <WorkerDashboardPage />
             ) : (
               renderCitizenPage()
             )}

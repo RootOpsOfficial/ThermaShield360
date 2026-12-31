@@ -74,7 +74,7 @@ interface PreparedDay {
   dayName: string;
   tempMax: number;
   tempMin: number;
-  feelsLikeMax: number;
+  feelsLikeMax: number | null;
   adjustedMax: number; // UHI-adjusted ward maximum
   classification: DayClassification;
 }

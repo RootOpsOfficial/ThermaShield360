@@ -796,7 +796,7 @@ export async function getHealthcareSummary(
   const thermalStressLevel = currentHealthRisk as 'Critical' | 'High' | 'Moderate' | 'Low' | 'Unknown';
 
   const primaryDemandDrivers = [
-    `Calculated WBGT ${wbgt !== null ? `${wbgt.toFixed(1)}°C` : 'N/A'} and UTCI ${utci !== null ? `${utci.toFixed(1)}°C` : 'N/A'} (ambient ${current.temp}°C, feels-like ${current.feelsLike}°C, humidity ${current.humidity}%).`,
+    `Calculated WBGT ${wbgt !== null ? `${wbgt.toFixed(1)}°C` : 'N/A'} and UTCI ${utci !== null ? `${utci.toFixed(1)}°C` : 'N/A'} (ambient ${current.temp}°C, feels-like ${current.feelsLike !== null ? `${current.feelsLike}°C` : 'N/A'}, humidity ${current.humidity}%).`,
     ...(avgUhi !== null ? [`Curated ward profile applies an unverified urban heat island offset averaging +${avgUhi.toFixed(1)}°C.`] : []),
   ];
 

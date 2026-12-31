@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { DataValidationCenter } from '../../components/data/DataValidationCenter.js';
 import { SourceDataTable } from '../../components/data/SourceDataTable.js';
+import { OfficialImdSachetCard } from '../../components/data/OfficialImdSachetCard.js';
 
 export const MunicipalCommandCenterPage: React.FC = () => {
   const {
@@ -613,6 +614,12 @@ export const MunicipalCommandCenterPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <OfficialImdSachetCard
+        lat={displayedWard?.center ? displayedWard.center[0] : undefined}
+        lng={displayedWard?.center ? displayedWard.center[1] : undefined}
+        compact
+      />
 
       {/* ============================================================ */}
       {/* DATA SOURCE & VALIDATION PROVENANCE TABLE                    */}

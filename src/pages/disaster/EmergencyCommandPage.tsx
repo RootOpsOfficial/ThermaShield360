@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { DataValidationCenter } from '../../components/data/DataValidationCenter.js';
 import { SourceDataTable } from '../../components/data/SourceDataTable.js';
+import { OfficialImdSachetCard } from '../../components/data/OfficialImdSachetCard.js';
 
 const RESPONSE_STAGES: RegionalResponseStage[] = [
   'MONITOR',
@@ -774,6 +775,12 @@ export const EmergencyCommandPage: React.FC = () => {
 
 
       </div>
+
+      <OfficialImdSachetCard
+        lat={selectedRegion?.center?.lat}
+        lng={selectedRegion?.center?.lng}
+        compact={false}
+      />
 
       {/* ============================================================ */}
       {/* DATA SOURCE & VALIDATION PROVENANCE TABLE                    */}

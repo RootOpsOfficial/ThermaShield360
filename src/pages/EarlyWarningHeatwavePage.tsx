@@ -822,7 +822,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
                     <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-1">
                       <span>Min: <strong className="text-slate-700">{formatTemp(day.tempMin)}</strong></span>
                       <span>•</span>
-                      <span>Feels: <strong className="text-orange-700">{formatTemp(day.feelsLikeMax)}</strong></span>
+                      <span>Feels: <strong className="text-orange-700">{day.feelsLikeMax !== null ? formatTemp(day.feelsLikeMax) : '—'}</strong></span>
                     </div>
                   </div>
                 </div>
@@ -1039,7 +1039,7 @@ export const EarlyWarningHeatwavePage: React.FC = () => {
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5 flex items-center justify-between">
                       <span>Min: {formatTemp(day.tempMin)}</span>
-                      <span className="text-orange-700 font-semibold">Feels {formatTemp(day.feelsLikeMax)}</span>
+                      <span className="text-orange-700 font-semibold">Feels {day.feelsLikeMax !== null ? formatTemp(day.feelsLikeMax) : '—'}</span>
                     </div>
                   </div>
                 </div>
