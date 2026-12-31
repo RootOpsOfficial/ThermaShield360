@@ -110,6 +110,7 @@ export async function fetchNearbyProtectionPlaces(
       body: JSON.stringify({
         includedTypes,
         maxResultCount: 20,
+        languageCode: 'en-IN',
         locationRestriction: {
           circle: {
             center: { latitude: lat, longitude: lng },

@@ -57,6 +57,7 @@ export async function searchHealthcareWithGooglePlaces(
   const requestBody = {
     includedTypes: ['hospital', 'medical_clinic', 'doctor'],
     maxResultCount: 20,
+    languageCode: 'en-IN',
     locationRestriction: {
       circle: {
         center: {

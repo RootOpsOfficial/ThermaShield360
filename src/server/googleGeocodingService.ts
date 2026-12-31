@@ -109,7 +109,7 @@ export async function reverseGeocodeGoogle(lat: number, lng: number): Promise<Ge
     );
   }
 
-  const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${encodeURIComponent(key)}`;
+  const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&language=en&key=${encodeURIComponent(key)}`;
 
   try {
     const controller = new AbortController();
@@ -195,7 +195,7 @@ export async function searchAddressGoogle(query: string): Promise<GeocodeResult[
 
   const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(
     query
-  )}&key=${encodeURIComponent(key)}`;
+  )}&language=en&key=${encodeURIComponent(key)}`;
 
   try {
     const controller = new AbortController();

@@ -148,6 +148,8 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
         destination: { location: { latLng: { latitude: destination.lat, longitude: destination.lng } } },
         travelMode,
         computeAlternativeRoutes: true,
+        languageCode: 'en-IN',
+        units: 'METRIC',
       }),
       signal: controller.signal,
     });
