@@ -771,6 +771,37 @@ export const CitizenHomePage: React.FC = () => {
         label="Explain My Heat & Historic Risk (AI)"
       />
 
+      {/* High-Priority Thermal-Safe Route Navigation Banner */}
+      <section className="apple-card p-4 sm:p-5 bg-gradient-to-r from-emerald-50 via-teal-50/60 to-cyan-50/50 border border-emerald-200/80 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+            <span className="p-2.5 rounded-xl bg-emerald-600 text-white shadow-xs shrink-0">
+              <Compass className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-extrabold text-slate-900 text-sm">
+                  Thermal-Safe Route Navigation
+                </h3>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                  Trees & Parks Proxy
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 mt-0.5 leading-snug">
+                Compare fastest vs greener alternate walking routes around {location.ward.name.includes(':') ? location.ward.name.split(':')[1].trim() : location.ward.name} using real OpenStreetMap parks, trees & Google Places.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setActivePage('route')}
+            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0"
+          >
+            <span>Open Safe Route</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </section>
+
       {/* ========================================================================= */}
       {/* BLOCK 2: THERMAL STRESS (ONE LARGE CONNECTED APPLE-STYLE VISUAL BLOCK)    */}
       {/* ========================================================================= */}
@@ -1112,32 +1143,8 @@ export const CitizenHomePage: React.FC = () => {
       />
 
       {/* ========================================================================= */}
-      {/* 6. SAFE ROUTE PREVIEW                                                     */}
+      {/* 6. SAFE ROUTE QUICK LINK (elevated near top of Citizen Home)              */}
       {/* ========================================================================= */}
-      <section className="apple-card p-5 sm:p-6 bg-gradient-to-r from-emerald-500/5 via-cyan-500/5 to-blue-500/5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="p-2.5 rounded-xl bg-emerald-100 text-emerald-700">
-              <Compass className="w-5 h-5" />
-            </span>
-            <div>
-              <h3 className="font-bold text-slate-800 text-sm">
-                Need to travel across {location.ward.name.includes(':') ? location.ward.name.split(':')[1].trim() : location.ward.name} right now?
-              </h3>
-              <p className="text-xs text-slate-600">
-                Generate a shade-optimized, tree-covered navigation route with public cooling shelters along the way.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={() => setActivePage('route')}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors"
-          >
-            <span>Calculate Cool Safe Route</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </section>
     </div>
   );
 };

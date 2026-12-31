@@ -54,8 +54,12 @@ export function getMunicipalWards(
   }
 
   return targetWards.map((ward) => {
-    // Ward microclimate: ambient + the ward's (unverified) UHI offset. Humidity is left as observed.
-    const wardTemp = Math.round((weather.temp + ward.uhiOffsetDegC) * 10) / 10;
+    const hasProfile = ward.uhiOffsetDegC !== null && ward.vulnerabilityIndex !== null;
+    // Ward microclimate: add curated UHI offset ONLY when present; otherwise use raw ambient weather honestly.
+    const wardTemp =
+      ward.uhiOffsetDegC !== null
+        ? Math.round((weather.temp + ward.uhiOffsetDegC) * 10) / 10
+        : weather.temp;
     const wardWbgt = calculateWBGT(wardTemp, weather.humidity, weather.solarIrradiance, baseWind);
     const wardUtci = calculateUTCI(wardTemp, weather.humidity, baseWind, weather.solarIrradiance);
     const thermalStressCategory = categorizeThermalStress(wardWbgt, wardUtci, wardTemp);
@@ -74,7 +78,9 @@ export function getMunicipalWards(
     const riskLevel: MunicipalWardData['riskLevel'] =
       !composite.available || thermalStressCategory === 'UNKNOWN' ? 'Unknown' : (RISK_TO_MUNICIPAL[composite.level] ?? 'Unknown');
 
-    const whyAttention = `Calculated WBGT ${wardWbgt}°C (${thermalStressCategory}). Ward profile (${ward.builtDensityPct}% built density, +${ward.uhiOffsetDegC}°C UHI offset, vulnerability index ${ward.vulnerabilityIndex}) is an unverified project estimate.`;
+    const whyAttention = hasProfile
+      ? `Calculated WBGT ${wardWbgt}°C (${thermalStressCategory}). Ward profile (${ward.builtDensityPct ?? 'n/a'}% built density, +${ward.uhiOffsetDegC}°C UHI offset, vulnerability index ${ward.vulnerabilityIndex}) is an unverified project estimate.`
+      : `Calculated WBGT ${wardWbgt}°C (${thermalStressCategory}) from ambient weather. Municipal demographic/UHI profile not yet published for this ward.`;
     const recommendedAction =
       riskLevel === 'Critical' || riskLevel === 'High'
         ? 'Review cooling-shelter hours, drinking-water points and outdoor-work advisories for this ward.'

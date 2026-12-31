@@ -44,6 +44,7 @@ export const CitizenSidebar: React.FC = () => {
   const items: SidebarItem[] = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'risk', label: 'My Heat Risk', icon: Flame },
+    { id: 'route', label: 'Safe Route', icon: Route, badge: 'New' },
     {
       id: 'future',
       label: 'Early Warning & Heatwave Forecast',
@@ -53,7 +54,6 @@ export const CitizenSidebar: React.FC = () => {
     { id: 'thermal', label: 'Thermal Stress', icon: ThermometerSun },
     { id: 'map', label: 'Heat Risk Map', icon: Map },
     { id: 'healthcare', label: 'Nearby Healthcare', icon: Cross },
-    { id: 'route', label: 'Safe Route', icon: Route },
     { id: 'alerts', label: 'Alerts', icon: Bell },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
@@ -126,21 +126,22 @@ export const CitizenSidebar: React.FC = () => {
         <div className="mt-2.5 p-3.5 rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 border border-orange-100 text-xs">
           <div className="flex items-center gap-1.5 text-orange-800 font-bold mb-1">
             <Sparkles className="w-3.5 h-3.5 text-orange-600" />
-            <span>Civic Protection Active</span>
+            <span>Route &amp; Shade Proxy</span>
           </div>
           <p className="text-[11px] text-orange-900/80 leading-relaxed">
-            Free drinking water kiosks & misted shelters are open throughout the municipal protection network.
+            Use Safe Route to compare walking paths via real mapped parks, trees &amp; healthcare points. Municipal cooling-centre lists are pending.
           </p>
         </div>
       </aside>
 
       {/* Mobile Bottom Navigation Bar for quick access */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-black/5 px-2 py-1.5 flex items-center justify-around shadow-lg">
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-black/5 px-1 py-1.5 flex items-center justify-around shadow-lg">
         {[
           { id: 'home' as CitizenPage, label: 'Home', icon: Home },
           { id: 'risk' as CitizenPage, label: 'Risk', icon: Flame },
-          { id: 'future' as CitizenPage, label: 'Warning', icon: CalendarRange },
+          { id: 'route' as CitizenPage, label: 'Route', icon: Route },
           { id: 'map' as CitizenPage, label: 'Map', icon: Map },
+          { id: 'future' as CitizenPage, label: 'Warn', icon: CalendarRange },
           { id: 'alerts' as CitizenPage, label: 'Alerts', icon: Bell },
           { id: 'settings' as CitizenPage, label: 'Settings', icon: Settings },
         ].map((m) => {
@@ -150,12 +151,16 @@ export const CitizenSidebar: React.FC = () => {
             <button
               key={m.id}
               onClick={() => setActivePage(m.id)}
-              className={`flex flex-col items-center py-1 px-2 rounded-xl text-[10px] font-medium transition-colors ${
-                isActive ? 'text-orange-600 font-bold' : 'text-slate-500'
+              className={`flex-1 min-w-0 flex flex-col items-center py-1 px-0.5 rounded-xl text-[9px] font-medium transition-colors ${
+                isActive
+                  ? m.id === 'route'
+                    ? 'text-emerald-700 font-bold'
+                    : 'text-orange-600 font-bold'
+                  : 'text-slate-500'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span className="mt-0.5">{m.label}</span>
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="mt-0.5 truncate max-w-full">{m.label}</span>
             </button>
           );
         })}

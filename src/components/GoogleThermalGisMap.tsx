@@ -43,6 +43,13 @@ export type GisLayerType =
   | 'Water & Hydration'
   | 'All Protection';
 
+export interface StyledRoutePolyline {
+  id: string;
+  coords: [number, number][];
+  color: string;
+  isActive: boolean;
+}
+
 interface GoogleThermalGisMapProps {
   heightClass?: string;
   showLayerSelector?: boolean;
@@ -53,69 +60,151 @@ interface GoogleThermalGisMapProps {
     fastest?: [number, number][];
     safe?: [number, number][];
   };
+  allRoutes?: StyledRoutePolyline[];
+  originPoint?: { lat: number; lng: number; label?: string };
+  destPoint?: { lat: number; lng: number; label?: string };
+  focusPoint?: { lat: number; lng: number; zoom?: number; key: string } | null;
+  onSelectRoute?: (routeId: string) => void;
   onSelectPlace?: (place: any) => void;
 }
 
-// Controller component to smoothly pan/zoom map when center prop updates
-const MapPanController: React.FC<{ center: { lat: number; lng: number }; zoom: number }> = ({
+// Controller component to smoothly pan/zoom map when center prop updates (skipped when route bounds are active)
+const MapPanController: React.FC<{ center: { lat: number; lng: number }; zoom: number; enabled: boolean }> = ({
   center,
-  zoom,
+  enabled,
 }) => {
   const map = useMap();
 
   useEffect(() => {
-    if (map) {
+    if (map && enabled) {
       map.panTo(center);
     }
-  }, [map, center.lat, center.lng]);
+  }, [map, center.lat, center.lng, enabled]);
 
   return null;
 };
 
-// Polyline renderer using google.maps.Polyline within the Map context
+// Polyline renderer using google.maps.Polyline with active-route highlighting + automatic fitBounds
 const RoutePolylines: React.FC<{
   fastestCoords?: [number, number][];
   safeCoords?: [number, number][];
-}> = ({ fastestCoords, safeCoords }) => {
+  allRoutes?: StyledRoutePolyline[];
+  originPoint?: { lat: number; lng: number; label?: string };
+  destPoint?: { lat: number; lng: number; label?: string };
+  focusPoint?: { lat: number; lng: number; zoom?: number; key: string } | null;
+  onSelectRoute?: (routeId: string) => void;
+}> = ({ fastestCoords, safeCoords, allRoutes, originPoint, destPoint, focusPoint, onSelectRoute }) => {
   const map = useMap();
 
   useEffect(() => {
-    if (!map) return;
+    if (!map || typeof google === 'undefined' || !google.maps?.Polyline) return;
 
     const lines: any[] = [];
+    const bounds = new google.maps.LatLngBounds();
+    let hasBounds = false;
 
-    // Fastest route (Direct, high thermal load - amber/red line)
-    if (fastestCoords && fastestCoords.length > 0) {
-      const path = fastestCoords.map((c) => ({ lat: c[0], lng: c[1] }));
-      const directLine = new google.maps.Polyline({
-        path,
-        geodesic: true,
-        strokeColor: '#EF4444',
-        strokeOpacity: 0.85,
-        strokeWeight: 5,
-        map,
-      });
-      lines.push(directLine);
+    if (allRoutes && allRoutes.length > 0) {
+      // Draw inactive routes first so the selected route always sits crisply on top
+      const sorted = [...allRoutes].sort((a, b) => Number(a.isActive) - Number(b.isActive));
+      for (const rt of sorted) {
+        if (!rt.coords || rt.coords.length < 2) continue;
+        const path = rt.coords.map((c) => ({ lat: c[0], lng: c[1] }));
+        const line = new google.maps.Polyline({
+          path,
+          geodesic: true,
+          strokeColor: rt.color,
+          strokeOpacity: rt.isActive ? 0.96 : 0.42,
+          strokeWeight: rt.isActive ? 7 : 4,
+          zIndex: rt.isActive ? 20 : 5,
+          clickable: Boolean(onSelectRoute),
+          map,
+        });
+        if (onSelectRoute) {
+          line.addListener('click', () => onSelectRoute(rt.id));
+        }
+        lines.push(line);
+        if (rt.isActive) {
+          path.forEach((p) => {
+            bounds.extend(p);
+            hasBounds = true;
+          });
+        }
+      }
+      if (!hasBounds) {
+        for (const rt of sorted) {
+          for (const c of rt.coords || []) {
+            bounds.extend({ lat: c[0], lng: c[1] });
+            hasBounds = true;
+          }
+        }
+      }
+    } else {
+      // Backward-compatible legacy pair rendering
+      if (fastestCoords && fastestCoords.length > 0) {
+        const path = fastestCoords.map((c) => ({ lat: c[0], lng: c[1] }));
+        lines.push(new google.maps.Polyline({
+          path,
+          geodesic: true,
+          strokeColor: '#EF4444',
+          strokeOpacity: 0.85,
+          strokeWeight: 5,
+          zIndex: 10,
+          map,
+        }));
+        path.forEach((p) => {
+          bounds.extend(p);
+          hasBounds = true;
+        });
+      }
+      if (safeCoords && safeCoords.length > 0) {
+        const path = safeCoords.map((c) => ({ lat: c[0], lng: c[1] }));
+        lines.push(new google.maps.Polyline({
+          path,
+          geodesic: true,
+          strokeColor: '#10B981',
+          strokeOpacity: 0.95,
+          strokeWeight: 6,
+          zIndex: 15,
+          map,
+        }));
+        path.forEach((p) => {
+          bounds.extend(p);
+          hasBounds = true;
+        });
+      }
     }
 
-    // Safe route (Shaded, low thermal load - vibrant emerald line)
-    if (safeCoords && safeCoords.length > 0) {
-      const path = safeCoords.map((c) => ({ lat: c[0], lng: c[1] }));
-      const safeLine = new google.maps.Polyline({
-        path,
-        geodesic: true,
-        strokeColor: '#10B981',
-        strokeOpacity: 0.95,
-        strokeWeight: 6,
-        map,
-      });
-      lines.push(safeLine);
+    if (originPoint) {
+      bounds.extend({ lat: originPoint.lat, lng: originPoint.lng });
+      hasBounds = true;
+    }
+    if (destPoint) {
+      bounds.extend({ lat: destPoint.lat, lng: destPoint.lng });
+      hasBounds = true;
+    }
+
+    if (hasBounds) {
+      try {
+        map.fitBounds(bounds, { top: 72, right: 48, bottom: 72, left: 48 });
+      } catch {
+        // ignore if map not ready
+      }
     }
 
     return () => {
       lines.forEach((l) => l.setMap(null));
     };
-  }, [map, fastestCoords, safeCoords]);
+  }, [map, fastestCoords, safeCoords, allRoutes, originPoint?.lat, originPoint?.lng, destPoint?.lat, destPoint?.lng, onSelectRoute]);
+
+  useEffect(() => {
+    if (!map || !focusPoint) return;
+    try {
+      map.panTo({ lat: focusPoint.lat, lng: focusPoint.lng });
+      if (focusPoint.zoom) map.setZoom(focusPoint.zoom);
+    } catch {
+      // ignore
+    }
+  }, [map, focusPoint?.key]);
 
   return null;
 };
@@ -149,6 +238,11 @@ const GoogleThermalGisMapInner: React.FC<GoogleThermalGisMapProps & { apiKey: st
   centerLng,
   zoom = 14,
   routeCoordinates,
+  allRoutes,
+  originPoint,
+  destPoint,
+  focusPoint,
+  onSelectRoute,
   onSelectPlace,
 }) => {
   const {
@@ -258,14 +352,35 @@ const GoogleThermalGisMapInner: React.FC<GoogleThermalGisMapProps & { apiKey: st
           mapTypeId={mapType}
           style={{ width: '100%', height: '100%' }}
         >
-          {/* Map Pan / View Controller */}
-          <MapPanController center={mapCenter} zoom={zoom} />
+          {/* Map Pan / View Controller (only when not displaying an active route fitBounds) */}
+          <MapPanController center={mapCenter} zoom={zoom} enabled={!allRoutes?.length && !routeCoordinates?.fastest?.length} />
 
-          {/* Real Routes Polylines */}
+          {/* Real Routes Polylines (active route highlighted on top + automatic fitBounds) */}
           <RoutePolylines
             fastestCoords={routeCoordinates?.fastest}
             safeCoords={routeCoordinates?.safe}
+            allRoutes={allRoutes}
+            originPoint={originPoint}
+            destPoint={destPoint}
+            focusPoint={focusPoint}
+            onSelectRoute={onSelectRoute}
           />
+
+          {/* Explicit Start (A) and Destination (B) markers in route mode */}
+          {originPoint && (
+            <AdvancedMarker position={{ lat: originPoint.lat, lng: originPoint.lng }} title={`Start: ${originPoint.label || 'Origin'}`}>
+              <div className="w-8 h-8 rounded-full bg-emerald-600 border-2 border-white text-white font-black text-xs flex items-center justify-center shadow-lg">
+                A
+              </div>
+            </AdvancedMarker>
+          )}
+          {destPoint && (
+            <AdvancedMarker position={{ lat: destPoint.lat, lng: destPoint.lng }} title={`Destination: ${destPoint.label || 'Destination'}`}>
+              <div className="w-8 h-8 rounded-full bg-red-600 border-2 border-white text-white font-black text-xs flex items-center justify-center shadow-lg">
+                B
+              </div>
+            </AdvancedMarker>
+          )}
 
           {/* User's Current GPS Location Marker */}
           <AdvancedMarker

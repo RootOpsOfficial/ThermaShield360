@@ -444,15 +444,22 @@ export interface SafeRouteOption {
   timeMins: number;
   durationSeconds?: number;
   heatExposureLevel: RiskLevel;
-  heatExposureScore: number;
-  treeCanopyPct: number;
-  perceivedTempDeltaDegC: number;
-  protectionPointsCount: {
+  heatExposureScore?: number;
+  heatDoseWbgtMin?: number;
+  ambientWbgtC?: number;
+  treeCanopyPct?: number;
+  perceivedTempDeltaDegC?: number;
+  greenCoverCount?: number | null;
+  greenCoverSource?: 'OpenStreetMap Overpass' | 'Google Places' | 'UNAVAILABLE';
+  isCoolerReference?: boolean;
+  warnings?: string[];
+  protectionPointsCount?: {
     water: number;
     cooling: number;
     shade: number;
     healthcare: number;
     parks?: number;
+    greenCover?: number | null;
   };
   protectionSummary?: RouteProtectionSummary;
   pathCoordinates: [number, number][];
@@ -486,6 +493,16 @@ export interface RouteApiResponse {
   departureAdvice?: DepartureAdvice;
   routes: SafeRouteOption[];
   nearbyResources?: RouteResourcePoint[];
+  assessment?: {
+    routeSource: string;
+    protectionSource: string;
+    greenCoverSource?: string;
+    protectionRadiusMeters: number;
+    canopyData: string;
+    routeHeatScoring: string;
+    municipalCoolingNotice?: string;
+    note: string;
+  };
 }
 
 export interface AdaptiveRecommendation {

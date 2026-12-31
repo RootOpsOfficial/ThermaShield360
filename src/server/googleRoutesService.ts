@@ -111,11 +111,111 @@ export interface RouteAssessmentResult {
   assessment: {
     routeSource: 'Google Routes API v2';
     protectionSource: 'Google Places';
+    greenCoverSource: 'OpenStreetMap Overpass' | 'Google Places' | 'UNAVAILABLE';
     protectionRadiusMeters: number;
     canopyData: 'NOT AVAILABLE';
     routeHeatScoring: 'NOT AVAILABLE';
+    municipalCoolingNotice: string;
     note: string;
   };
+}
+
+interface GreenFeature {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  kind: 'forest' | 'wood' | 'park' | 'garden' | 'tree_row';
+}
+
+const osmGreenCache = new Map<string, { ts: number; features: GreenFeature[] }>();
+const OSM_GREEN_TTL_MS = 10 * 60 * 1000;
+const OSM_GREEN_CACHE_MAX = 80;
+
+/**
+ * Fetches real mapped forests, woods, parks, gardens & tree rows inside the route corridor bbox
+ * from OpenStreetMap Overpass. Never fabricates counts; returns null on timeout/error.
+ */
+async function fetchOsmGreenCover(
+  south: number,
+  west: number,
+  north: number,
+  east: number
+): Promise<GreenFeature[] | null> {
+  const pad = 0.004;
+  const s = (south - pad).toFixed(4);
+  const w = (west - pad).toFixed(4);
+  const n = (north + pad).toFixed(4);
+  const e = (east + pad).toFixed(4);
+  const key = `${s},${w},${n},${e}`;
+
+  const hit = osmGreenCache.get(key);
+  if (hit && Date.now() - hit.ts < OSM_GREEN_TTL_MS) {
+    return hit.features;
+  }
+
+  const query = `[out:json][timeout:4];(way["leisure"~"^(park|garden)$"](${s},${w},${n},${e});way["landuse"="forest"](${s},${w},${n},${e});way["natural"~"^(wood|tree_row)$"](${s},${w},${n},${e});relation["leisure"~"^(park|garden)$"](${s},${w},${n},${e});relation["landuse"="forest"](${s},${w},${n},${e}););out center 60;`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': 'ThermaShield360/1.0 (https://thermashield360.rootopsofficial.workers.dev)',
+      },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const elements: any[] = Array.isArray(json?.elements) ? json.elements : [];
+    const features: GreenFeature[] = [];
+    for (const el of elements) {
+      const lat = el.center?.lat ?? el.lat;
+      const lng = el.center?.lon ?? el.lon;
+      if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const tags = el.tags || {};
+      const kind: GreenFeature['kind'] =
+        tags.landuse === 'forest'
+          ? 'forest'
+          : tags.natural === 'wood'
+          ? 'wood'
+          : tags.natural === 'tree_row'
+          ? 'tree_row'
+          : tags.leisure === 'garden'
+          ? 'garden'
+          : 'park';
+      const defaultLabel =
+        kind === 'forest'
+          ? 'Mapped Forest Area'
+          : kind === 'wood'
+          ? 'Mapped Woodland'
+          : kind === 'tree_row'
+          ? 'Mapped Tree Row'
+          : kind === 'garden'
+          ? 'Public Garden'
+          : 'Public Park';
+      features.push({
+        id: `osm-${el.type}-${el.id}`,
+        name: typeof tags.name === 'string' && tags.name.trim() ? tags.name.trim() : defaultLabel,
+        lat,
+        lng,
+        kind,
+      });
+    }
+    if (osmGreenCache.size >= OSM_GREEN_CACHE_MAX) {
+      const oldest = osmGreenCache.keys().next().value;
+      if (oldest !== undefined) osmGreenCache.delete(oldest);
+    }
+    osmGreenCache.set(key, { ts: Date.now(), features });
+    return features;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function parseDurationSec(v: unknown): number | null {
@@ -179,52 +279,90 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
     throw new DataUnavailableError('Google Routes API', 'NOT_AVAILABLE', 'No walking route returned for this origin and destination');
   }
 
-  // Real protection places around the corridor (failure => counts are unknown, not zero)
+  // Compute bounding box across all candidate routes for real OSM tree/park/forest proxy lookup
+  let minLat = Math.min(origin.lat, destination.lat);
+  let maxLat = Math.max(origin.lat, destination.lat);
+  let minLng = Math.min(origin.lng, destination.lng);
+  let maxLng = Math.max(origin.lng, destination.lng);
+  for (const p of parsed) {
+    for (const [ptLat, ptLng] of p.points) {
+      if (ptLat < minLat) minLat = ptLat;
+      if (ptLat > maxLat) maxLat = ptLat;
+      if (ptLng < minLng) minLng = ptLng;
+      if (ptLng > maxLng) maxLng = ptLng;
+    }
+  }
+
+  // Real protection places (Google Places) + real mapped green cover/trees/forests (OSM Overpass) in parallel
   const midLat = (origin.lat + destination.lat) / 2;
   const midLng = (origin.lng + destination.lng) / 2;
   const corridorKm = calculateDistanceKm(origin.lat, origin.lng, destination.lat, destination.lng);
   const radius = Math.max(1500, Math.min(8000, Math.round(corridorKm * 1000 * 0.75)));
-  let places: RealProtectionPoint[] | null = null;
-  try {
-    places = await fetchNearbyProtectionPlaces(midLat, midLng, radius);
-  } catch {
-    places = null;
-  }
+  const [placesSettled, osmGreenSettled] = await Promise.allSettled([
+    fetchNearbyProtectionPlaces(midLat, midLng, radius),
+    fetchOsmGreenCover(minLat, minLng, maxLat, maxLng),
+  ]);
+  const places: RealProtectionPoint[] | null = placesSettled.status === 'fulfilled' ? placesSettled.value : null;
+  const osmGreen: GreenFeature[] | null = osmGreenSettled.status === 'fulfilled' ? osmGreenSettled.value : null;
+  const greenCoverSource: 'OpenStreetMap Overpass' | 'Google Places' | 'UNAVAILABLE' =
+    osmGreen !== null ? 'OpenStreetMap Overpass' : places !== null ? 'Google Places' : 'UNAVAILABLE';
+
+  const minDistToRouteKm = (points: [number, number][], lat: number, lng: number) => {
+    let minKm = Infinity;
+    for (let i = 0; i < points.length - 1; i++) {
+      const d = pointToSegmentDistanceKm(lat, lng, points[i][0], points[i][1], points[i + 1][0], points[i + 1][1]);
+      if (d < minKm) minKm = d;
+    }
+    return minKm;
+  };
 
   const countAlong = (points: [number, number][]) => {
-    const c = { water: 0, cooling: 0, shade: 0, healthcare: 0 };
+    const c = { water: 0, cooling: 0, shade: 0, healthcare: 0, osmGreen: 0 };
     let nearest: number | null = null;
+    const seenGreenCoords: Array<[number, number]> = [];
     for (const place of places || []) {
       if (place.category === 'UNVERIFIED_GENERAL_PLACE') continue;
-      let minKm = Infinity;
-      for (let i = 0; i < points.length - 1; i++) {
-        const d = pointToSegmentDistanceKm(
-          place.lat,
-          place.lng,
-          points[i][0],
-          points[i][1],
-          points[i + 1][0],
-          points[i + 1][1]
-        );
-        if (d < minKm) minKm = d;
-      }
+      const minKm = minDistToRouteKm(points, place.lat, place.lng);
       if (minKm <= PROTECTION_RADIUS_KM) {
         if (place.category === 'WATER_POINT') c.water++;
         else if (place.category === 'COOLING_CENTER') c.cooling++;
-        else if (place.category === 'SHADE_CANOPY') c.shade++;
-        else if (place.category === 'HEALTHCARE') c.healthcare++;
+        else if (place.category === 'SHADE_CANOPY') {
+          c.shade++;
+          seenGreenCoords.push([place.lat, place.lng]);
+        } else if (place.category === 'HEALTHCARE') c.healthcare++;
         const m = Math.round(minKm * 1000);
         if (nearest === null || m < nearest) nearest = m;
       }
     }
-    return { ...c, nearest, total: c.water + c.cooling + c.shade + c.healthcare };
+    // Add unique OSM forests/woods/parks/tree_rows within 300m of this route (skip duplicates < 80m from a Google park)
+    if (osmGreen) {
+      for (const gf of osmGreen) {
+        const minKm = minDistToRouteKm(points, gf.lat, gf.lng);
+        if (minKm <= PROTECTION_RADIUS_KM) {
+          const isDup = seenGreenCoords.some(([gl, gn]) => calculateDistanceKm(gl, gn, gf.lat, gf.lng) < 0.08);
+          if (!isDup) {
+            c.osmGreen++;
+            seenGreenCoords.push([gf.lat, gf.lng]);
+          }
+          const m = Math.round(minKm * 1000);
+          if (nearest === null || m < nearest) nearest = m;
+        }
+      }
+    }
+    const greenTotal = osmGreen !== null ? c.shade + c.osmGreen : places !== null ? c.shade : null;
+    const total = c.water + c.cooling + (greenTotal ?? c.shade) + c.healthcare;
+    return { ...c, greenTotal, nearest, total };
   };
 
-  const enriched = parsed.map((p, i) => ({ ...p, idx: i, counts: places ? countAlong(p.points) : null }));
+  const enriched = parsed.map((p, i) => ({
+    ...p,
+    idx: i,
+    counts: places !== null || osmGreen !== null ? countAlong(p.points) : null,
+  }));
   const fastestIdx = enriched.reduce((b, r) => (r.durationSec < enriched[b].durationSec ? r.idx : b), 0);
   const fastest = enriched[fastestIdx];
   const others = enriched.filter((r) => r.idx !== fastestIdx);
-  const candidateProtected = places && others.length
+  const candidateProtected = (places !== null || osmGreen !== null) && others.length
     ? others.reduce((b, r) => ((r.counts?.total ?? 0) > (b.counts?.total ?? 0) ? r : b), others[0])
     : null;
   const mostProtected =
@@ -233,6 +371,9 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
     (candidateProtected.counts?.total ?? 0) > (fastest.counts?.total ?? 0)
       ? candidateProtected
       : null;
+
+  const municipalCoolingNotice =
+    'Municipal department has not yet published verified cooling centre locations for this area. Exact cooling-shelter availability is hard to determine, so route comparison currently references real mapped parks, gardens, forests, tree rows (OpenStreetMap), and water/medical places (Google Places) as proxy guidance.';
 
   const toOption = (r: (typeof enriched)[number], routeType: 'fastest' | 'balanced' | 'safe', name: string, tag: string): SafeRouteOption => {
     const steps: any[] = r.raw.legs?.[0]?.steps || [];
@@ -243,6 +384,9 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
     const heatDoseWbgtMin = ambientWbgt !== null
       ? Math.round(ambientWbgt * durationMins)
       : null;
+    const isCoolerReference =
+      routeType === 'safe' &&
+      (r.counts?.greenTotal ?? 0) > (fastest.counts?.greenTotal ?? 0);
     let cum = 0;
     return {
       id: `route-${routeType}`,
@@ -254,18 +398,28 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
       durationMinutes: durationMins,
       durationSeconds: r.durationSec,
       heatExposureLevel: ambientRisk,
+      greenCoverCount: r.counts ? r.counts.greenTotal : null,
+      greenCoverSource,
+      isCoolerReference,
       ...(heatDoseWbgtMin !== null && ambientWbgt !== null
         ? { heatDoseWbgtMin, ambientWbgtC: ambientWbgt }
         : {}),
       protectionPointsCount: r.counts
-        ? { water: r.counts.water, cooling: r.counts.cooling, shade: r.counts.shade, healthcare: r.counts.healthcare }
+        ? {
+            water: r.counts.water,
+            cooling: r.counts.cooling,
+            shade: r.counts.greenTotal ?? r.counts.shade,
+            healthcare: r.counts.healthcare,
+            parks: r.counts.greenTotal ?? r.counts.shade,
+            greenCover: r.counts.greenTotal,
+          }
         : undefined,
       protectionSummary: r.counts
         ? {
             waterCount: r.counts.water,
             coolingCount: r.counts.cooling,
-            shadeCount: r.counts.shade,
-            parkCount: 0,
+            shadeCount: r.counts.greenTotal ?? r.counts.shade,
+            parkCount: r.counts.greenTotal ?? r.counts.shade,
             healthcareCount: r.counts.healthcare,
             nearestProtectionMeters: r.counts.nearest ?? undefined,
           }
@@ -286,8 +440,9 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
           } as any;
         }),
       warnings: [
-        'Canopy / shade and route-specific heat exposure are not available for this route. Heat level shown is the current ambient category, identical for all routes.',
-        ...(r.counts ? [] : ['Nearby protection points could not be retrieved; counts are unknown (not zero).']),
+        municipalCoolingNotice,
+        'Satellite tree-canopy percentage and street-level temperature sensors are not integrated. Park/tree counts reflect mapped OpenStreetMap/Google Places proximity only.',
+        ...(r.counts ? [] : ['Nearby protection points and parks could not be retrieved; counts are unknown (not zero).']),
       ],
       dataSource: 'LIVE',
     };
@@ -297,35 +452,59 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
     toOption(enriched[fastestIdx], 'fastest', 'FASTEST ROUTE', 'FASTEST'),
   ];
   if (mostProtected) {
-    routes.push(toOption(mostProtected, 'safe', 'MOST PROTECTION POINTS', 'MOST_PROTECTED'));
+    const safeLabel =
+      (mostProtected.counts?.greenTotal ?? 0) > (fastest.counts?.greenTotal ?? 0)
+        ? 'GREENER / MORE TREES & PARKS'
+        : 'MOST PROTECTION POINTS';
+    routes.push(toOption(mostProtected, 'safe', safeLabel, 'MOST_PROTECTED'));
     const rest = others.find((r) => r.idx !== mostProtected.idx);
     if (rest) routes.push(toOption(rest, 'balanced', 'ALTERNATIVE ROUTE', 'ALTERNATIVE'));
   } else if (others[0]) {
     routes.push(toOption(others[0], 'balanced', 'ALTERNATIVE ROUTE', 'ALTERNATIVE'));
   }
 
-  const nearbyResources: RouteResourcePoint[] = (places || [])
+  const placeResources: RouteResourcePoint[] = (places || [])
     .filter((p) => p.category !== 'UNVERIFIED_GENERAL_PLACE')
     .slice(0, 8)
     .map((p) => ({
-    id: p.id,
-    name: p.name,
-    type:
-      p.category === 'COOLING_CENTER'
-        ? 'COOLING_CENTER'
-        : p.category === 'WATER_POINT'
-        ? 'WATER_BOOTH'
-        : p.category === 'SHADE_CANOPY'
-        ? 'TREE_CANOPY'
-        : 'HEALTHCARE',
-    lat: p.lat,
-    lng: p.lng,
-    coords: [p.lat, p.lng],
-    distanceMeters: p.distanceMeters,
-    isOpen: p.openNow,
-    capacityOrStatus: p.protectiveFeature,
-    routeSegmentKm: Number((p.distanceMeters / 1000).toFixed(2)),
-  }));
+      id: p.id,
+      name: p.name,
+      type:
+        p.category === 'COOLING_CENTER'
+          ? 'COOLING_CENTER'
+          : p.category === 'WATER_POINT'
+          ? 'WATER_BOOTH'
+          : p.category === 'SHADE_CANOPY'
+          ? 'TREE_CANOPY'
+          : 'HEALTHCARE',
+      lat: p.lat,
+      lng: p.lng,
+      coords: [p.lat, p.lng],
+      distanceMeters: p.distanceMeters,
+      isOpen: p.openNow,
+      capacityOrStatus: p.protectiveFeature,
+      routeSegmentKm: Number((p.distanceMeters / 1000).toFixed(2)),
+    }));
+
+  const greenResources: RouteResourcePoint[] = (osmGreen || [])
+    .filter((g) => !placeResources.some((pr) => typeof pr.lat === 'number' && typeof pr.lng === 'number' && calculateDistanceKm(pr.lat, pr.lng, g.lat, g.lng) < 0.08))
+    .slice(0, 8)
+    .map((g) => {
+      const distM = Math.round(calculateDistanceKm(midLat, midLng, g.lat, g.lng) * 1000);
+      return {
+        id: g.id,
+        name: g.name,
+        type: 'TREE_CANOPY',
+        lat: g.lat,
+        lng: g.lng,
+        coords: [g.lat, g.lng],
+        distanceMeters: distM,
+        capacityOrStatus: `OpenStreetMap mapped ${g.kind.replace('_', ' ')} (shade proxy)`,
+        routeSegmentKm: Number((distM / 1000).toFixed(2)),
+      };
+    });
+
+  const nearbyResources: RouteResourcePoint[] = [...placeResources, ...greenResources];
 
   return {
     routes,
@@ -333,10 +512,12 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
     assessment: {
       routeSource: 'Google Routes API v2',
       protectionSource: 'Google Places',
+      greenCoverSource,
       protectionRadiusMeters: PROTECTION_RADIUS_KM * 1000,
       canopyData: 'NOT AVAILABLE',
       routeHeatScoring: 'NOT AVAILABLE',
-      note: 'Routes are ranked only by duration and by the number of mapped protection points within 300 m. No canopy or street-level thermal data is integrated.',
+      municipalCoolingNotice,
+      note: 'Routes are ranked by duration plus mapped water, medical, and tree/park/forest proximity within 300 m. Municipal cooling-centre data is not yet published.',
     },
   };
 }

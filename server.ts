@@ -446,7 +446,7 @@ async function resolveLocationOrWard(
     const wardToUse = customName && customName.trim()
       ? { ...matchedWard, name: customName.trim() }
       : matchedWard;
-    wardToUse.profileAvailable = true; // curated ward dataset (municipalData) — attributes are real curated values
+    wardToUse.profileAvailable = matchedWard.profileAvailable !== false && matchedWard.vulnerabilityIndex !== null; // true only for wards with curated demographic/UHI profiles
     return {
       ward: wardToUse,
       city: matchedWard.city || 'Urban District',
@@ -917,7 +917,8 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
     // 7. Nearby Ward Risk (For Local Risk Map)
     // Curated wards exist only for the Pune pilot area: list them only when the user is inside it (and their
     // weather is representative of them). Elsewhere there are no ward comparisons.
-    const nearbyWardRisk = (ward.profileAvailable ? PUNE_WARDS : []).map((w) => {
+    const inPuneMetro = calculateDistanceKm(lat, lng, 18.5204, 73.8567) <= 35;
+    const nearbyWardRisk = (inPuneMetro ? PUNE_WARDS : []).map((w) => {
       const wComposite = calculateCompositeRiskScore(wbgt, utci, w.vulnerabilityIndex, currentHour, w.uhiOffsetDegC);
       let status = 'Normal heat conditions';
       if (wComposite.level === 'Extreme') status = 'Avoid unnecessary outdoor exposure';
@@ -1089,10 +1090,13 @@ app.get('/api/citizen/local-risk-map', async (req: Request, res: Response) => {
     const now = new Date();
     const currentHour = locationLocalHour(current.utcOffsetSeconds);
 
-    // Areas shown on the map: ONLY real areas. Inside the curated ward dataset -> the curated wards within 15 km.
+    // Areas shown on the map: ONLY real areas. Inside Pune metro or near a curated ward -> show all real wards within 20 km.
     // Elsewhere -> just the resolved location itself (no synthetic neighbouring "sectors" with invented attributes).
-    const wardsList: WardInfo[] = currentWard.profileAvailable
-      ? ALL_REGIONAL_WARDS.filter((w) => calculateDistanceKm(lat, lon, w.center[0], w.center[1]) <= 15)
+    const inWardRegion =
+      currentWard.profileAvailable ||
+      calculateDistanceKm(lat, lon, 18.5204, 73.8567) <= 35;
+    const wardsList: WardInfo[] = inWardRegion
+      ? ALL_REGIONAL_WARDS.filter((w) => calculateDistanceKm(lat, lon, w.center[0], w.center[1]) <= 20)
       : [currentWard];
     if (wardsList.length === 0) wardsList.push(currentWard);
 

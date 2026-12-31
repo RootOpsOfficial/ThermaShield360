@@ -168,7 +168,7 @@ export async function buildGroundedHeatContext(params: {
   // Ward resolution (strictly within 8 km; never borrow Pune for distant coordinates!)
   const nearestWard = resolveWardByCoords(lat, lng);
   const distKm = calculateDistanceKm(lat, lng, nearestWard.center[0], nearestWard.center[1]);
-  const isCuratedMatch = distKm <= 8;
+  const isCuratedMatch = distKm <= 8 && nearestWard.profileAvailable !== false && nearestWard.vulnerabilityIndex !== null;
   const resolvedName =
     params.locationName?.trim() ||
     (isCuratedMatch ? nearestWard.name : `Location (${lat.toFixed(3)}°N, ${lng.toFixed(3)}°E)`);

@@ -330,7 +330,11 @@ export interface SafeRouteOption {
     shade: number;
     healthcare: number;
     parks?: number;
+    greenCover?: number | null;
   };
+  greenCoverCount?: number | null;
+  greenCoverSource?: 'OpenStreetMap Overpass' | 'Google Places' | 'UNAVAILABLE';
+  isCoolerReference?: boolean;
   protectionSummary?: RouteProtectionSummary;
   pathCoordinates: [number, number][]; // [lat, lng]
   waypoints: RouteWaypoint[];
@@ -364,6 +368,16 @@ export interface RouteApiResponse {
   departureAdvice?: DepartureAdvice;
   routes: SafeRouteOption[];
   nearbyResources?: RouteResourcePoint[];
+  assessment?: {
+    routeSource: string;
+    protectionSource: string;
+    greenCoverSource?: string;
+    protectionRadiusMeters: number;
+    canopyData: string;
+    routeHeatScoring: string;
+    municipalCoolingNotice?: string;
+    note: string;
+  };
 }
 
 export interface AdaptiveRecommendation {
