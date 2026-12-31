@@ -10,7 +10,12 @@ import {
   Database,
   Loader2,
   AlertTriangle,
+  Copy,
+  Check,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
+import { MarkdownMessage } from './MarkdownMessage.js';
 import { useAiAdvisor } from '../../context/AiAdvisorContext.js';
 import { useWorkspace } from '../../context/WorkspaceContext.js';
 import { useCitizen } from '../../context/CitizenContext.js';
@@ -275,7 +280,19 @@ export const HeatAdvisorWidget: React.FC = () => {
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
+
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1500);
+    } catch {
+      // Clipboard blocked in restricted contexts
+    }
+  };
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -390,14 +407,16 @@ export const HeatAdvisorWidget: React.FC = () => {
         )}
       </button>
 
-      {/* Responsive Chat Drawer (Full-width safe on 360px mobile, crisp floating panel on desktop) */}
+      {/* Responsive Chat Drawer (Full-width safe on 360px mobile, expandable on desktop) */}
       {isOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="ThermaShield 360 AI Heat Advisor"
           data-testid="ai-advisor-panel"
-          className="fixed z-50 right-2 left-2 sm:left-auto sm:right-5 bottom-[72px] md:bottom-20 w-auto sm:w-[400px] max-h-[75vh] sm:h-[560px] bg-white rounded-3xl shadow-2xl border border-black/10 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+          className={`fixed z-50 right-2 left-2 sm:left-auto sm:right-5 bottom-[72px] md:bottom-20 w-auto ${
+            isExpanded ? 'sm:w-[560px] max-h-[85vh] sm:h-[680px]' : 'sm:w-[420px] max-h-[75vh] sm:h-[580px]'
+          } bg-white rounded-3xl shadow-2xl border border-black/10 flex flex-col overflow-hidden transition-[width,height] duration-150 animate-in fade-in zoom-in-95`}
         >
           {/* Header */}
           <div className="p-3.5 bg-gradient-to-r from-slate-900 via-slate-900 to-orange-900 text-white flex items-center justify-between gap-2 shrink-0">
@@ -416,6 +435,15 @@ export const HeatAdvisorWidget: React.FC = () => {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsExpanded((v) => !v)}
+                aria-label={isExpanded ? 'Compact chat panel' : 'Expand chat panel'}
+                title={isExpanded ? 'Compact view' : 'Expand view'}
+                className="hidden sm:inline-flex p-1.5 rounded-lg hover:bg-white/15 text-white/80 cursor-pointer"
+              >
+                {isExpanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              </button>
               {messages.length > 0 && (
                 <button
                   type="button"
@@ -509,19 +537,19 @@ export const HeatAdvisorWidget: React.FC = () => {
                 </div>
               </div>
             ) : (
-              messages.map((m) => (
+              messages.map((m, idx) => (
                 <div key={m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                   <div
-                    className={`max-w-[90%] rounded-2xl px-3 py-2 whitespace-pre-wrap leading-relaxed ${
+                    className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
                       m.role === 'user'
-                        ? 'bg-slate-900 text-white rounded-br-sm'
-                        : 'bg-slate-50 border border-slate-200/80 text-slate-800 rounded-bl-sm'
+                        ? 'bg-slate-900 text-white rounded-br-sm whitespace-pre-wrap break-words'
+                        : 'bg-slate-50 border border-slate-200/80 text-slate-800 rounded-bl-sm shadow-2xs'
                     }`}
                   >
-                    {m.content}
+                    {m.role === 'user' ? m.content : <MarkdownMessage content={m.content} />}
                   </div>
                   {m.meta && (
-                    <div className="mt-1 max-w-[92%] space-y-1 px-1">
+                    <div className="mt-1 max-w-[94%] space-y-1.5 px-1">
                       <div className="flex flex-wrap items-center gap-1">
                         <span
                           className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
@@ -534,6 +562,25 @@ export const HeatAdvisorWidget: React.FC = () => {
                             ? 'Rule-Based Fallback'
                             : `${m.meta.providerUsed} · ${m.meta.modelUsed}`}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy(m.id, m.content)}
+                          aria-label="Copy response"
+                          title="Copy response"
+                          className="inline-flex items-center gap-0.5 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 cursor-pointer transition-colors"
+                        >
+                          {copiedId === m.id ? (
+                            <>
+                              <Check className="w-2.5 h-2.5 text-emerald-600" />
+                              <span className="text-emerald-700">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-2.5 h-2.5" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
                         {m.meta.sourcesCited.slice(0, 3).map((src) => (
                           <span
                             key={src}
@@ -550,6 +597,24 @@ export const HeatAdvisorWidget: React.FC = () => {
                           <a href="tel:108" className="underline">Call 108 Ambulance</a>
                           <span>·</span>
                           <a href="tel:112" className="underline">Call 112 Emergency</a>
+                        </div>
+                      )}
+                      {idx === messages.length - 1 && !isSending && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {QUICK_PROMPTS[role].map((qp, qIdx) => {
+                            const txt = qp[language];
+                            if (messages.some((prev) => prev.role === 'user' && prev.content === txt)) return null;
+                            return (
+                              <button
+                                key={qIdx}
+                                type="button"
+                                onClick={() => void sendMessage(txt)}
+                                className="text-left px-2 py-1 rounded-lg bg-orange-50/90 hover:bg-orange-100 text-orange-950 border border-orange-200/80 text-[10px] font-semibold transition-colors cursor-pointer"
+                              >
+                                {txt}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                       <p className="text-[9px] text-slate-400 leading-snug">{m.meta.disclaimer}</p>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Sparkles, Loader2, AlertTriangle, ChevronDown, ChevronUp, Database } from 'lucide-react';
 import { useAiAdvisor } from '../../context/AiAdvisorContext.js';
 import { AiInsightResponse, AiInsightSurface, AiWorkspaceRole } from '../../types/ai.js';
+import { MarkdownMessage } from './MarkdownMessage.js';
 
 interface AiInsightButtonProps {
   surface: AiInsightSurface;
@@ -128,13 +129,17 @@ export const AiInsightButton: React.FC<AiInsightButtonProps> = ({
                 </div>
               </div>
 
-              <p className="text-slate-700 leading-relaxed">{insight.summary}</p>
+              <div className="text-slate-700 leading-relaxed">
+                <MarkdownMessage content={insight.summary} />
+              </div>
 
               {insight.recommendations.length > 0 && (
                 <ul className="space-y-1 list-disc list-inside text-slate-700">
                   {insight.recommendations.map((rec, i) => (
                     <li key={i} className="leading-relaxed">
-                      {rec}
+                      <span className="inline">
+                        <MarkdownMessage content={rec} />
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -142,7 +147,7 @@ export const AiInsightButton: React.FC<AiInsightButtonProps> = ({
 
               <div className="p-2.5 rounded-xl bg-white/80 border border-slate-200/80 text-[11px] text-slate-600">
                 <span className="font-bold text-slate-800">Historical Context: </span>
-                {insight.historicalComparison}
+                <MarkdownMessage content={insight.historicalComparison} />
               </div>
 
               {insight.sourcesCited.length > 0 && (
