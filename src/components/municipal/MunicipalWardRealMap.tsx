@@ -137,15 +137,18 @@ export const MunicipalWardRealMap: React.FC<MunicipalWardRealMapProps> = ({
 
     // Ensure tiles render correctly after container sizing settles
     const initTimer = setTimeout(() => {
-      if (mapInstanceRef.current === map) map.invalidateSize();
+      if (mapInstanceRef.current === map && (map as any)._loaded && (map as any)._mapPane) {
+        try { map.invalidateSize(); } catch { /* ignore */ }
+      }
     }, 120);
 
     return () => {
       clearTimeout(initTimer);
-      try { map.stop(); } catch { /* ignore */ }
-      map.remove();
       mapInstanceRef.current = null;
       layerGroupRef.current = null;
+      try { map.off(); } catch { /* ignore */ }
+      try { map.stop(); } catch { /* ignore */ }
+      try { map.remove(); } catch { /* ignore */ }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

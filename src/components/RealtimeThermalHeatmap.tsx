@@ -159,14 +159,21 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
 
   // 1. Fetch Spatial Heatmap for current viewport bounds (cancels stale pan/zoom requests)
   const fetchViewportHeatmap = useCallback(async (map: L.Map) => {
+    if (!(map as any)?._loaded || !(map as any)?._mapPane) return;
     if (viewportAbortRef.current) {
       viewportAbortRef.current.abort();
     }
     const controller = new AbortController();
     viewportAbortRef.current = controller;
 
-    const bounds = map.getBounds();
-    const zoom = map.getZoom();
+    let bounds: L.LatLngBounds;
+    let zoom: number;
+    try {
+      bounds = map.getBounds();
+      zoom = map.getZoom();
+    } catch {
+      return;
+    }
 
     const north = bounds.getNorth();
     const south = bounds.getSouth();
@@ -517,10 +524,10 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
     return () => {
       if (viewportAbortRef.current) viewportAbortRef.current.abort();
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
-      map.off('click', handleMapClick);
-      try { map.stop(); } catch { /* ignore */ }
-      map.remove();
       mapInstanceRef.current = null;
+      try { map.off(); } catch { /* ignore */ }
+      try { map.stop(); } catch { /* ignore */ }
+      try { map.remove(); } catch { /* ignore */ }
     };
   }, []);
 

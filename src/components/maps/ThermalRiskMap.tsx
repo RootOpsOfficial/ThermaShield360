@@ -260,14 +260,25 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
   // Fetch smooth gridded model heatmap for visible viewport
   const fetchViewportHeatmap = useCallback(
     async (map: L.Map, clearLoadingOnDone = false) => {
+      if (!(map as any)?._loaded || !(map as any)?._mapPane) {
+        if (clearLoadingOnDone) setIsLoading(false);
+        return;
+      }
       if (heatAbortRef.current) {
         heatAbortRef.current.abort();
       }
       const controller = new AbortController();
       heatAbortRef.current = controller;
 
-      const b = map.getBounds();
-      const z = map.getZoom();
+      let b: L.LatLngBounds;
+      let z: number;
+      try {
+        b = map.getBounds();
+        z = map.getZoom();
+      } catch {
+        if (clearLoadingOnDone) setIsLoading(false);
+        return;
+      }
       try {
         const res = await fetch(
           `/api/weather/spatial-heatmap?north=${b.getNorth().toFixed(4)}&south=${b.getSouth().toFixed(4)}&east=${b.getEast().toFixed(4)}&west=${b.getWest().toFixed(4)}&zoom=${z}`,
@@ -441,9 +452,14 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
   const drawSmoothHeatmap = useCallback(() => {
     const map = mapInstanceRef.current;
     const canvas = canvasRef.current;
-    if (!map || !canvas) return;
+    if (!map || !canvas || !(map as any)._loaded || !(map as any)._mapPane) return;
 
-    const size = map.getSize();
+    let size: L.Point;
+    try {
+      size = map.getSize();
+    } catch {
+      return;
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.round(size.x * dpr));
     canvas.height = Math.max(1, Math.round(size.y * dpr));
@@ -466,10 +482,15 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
     );
     if (validCells.length === 0) return;
 
-    const pts = validCells.map((c) => ({
-      pt: map.latLngToContainerPoint([c.lat, c.lng]),
-      score: c.riskScore as number,
-    }));
+    let pts: Array<{ pt: L.Point; score: number }>;
+    try {
+      pts = validCells.map((c) => ({
+        pt: map.latLngToContainerPoint([c.lat, c.lng]),
+        score: c.riskScore as number,
+      }));
+    } catch {
+      return;
+    }
 
     let avgSpacing = 140;
     if (pts.length >= 2) {
@@ -559,9 +580,13 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
     });
 
     const initTimer = setTimeout(() => {
-      if (mapInstanceRef.current !== map) return;
-      map.invalidateSize();
-      fetchViewportHeatmap(map, role === 'disaster' && !hasInitialCoords);
+      if (mapInstanceRef.current !== map || !(map as any)._loaded || !(map as any)._mapPane) return;
+      try {
+        map.invalidateSize();
+      } catch {
+        return;
+      }
+      void fetchViewportHeatmap(map, role === 'disaster' && !hasInitialCoords);
     }, 200);
 
     return () => {
@@ -569,13 +594,18 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
       if (panTimerRef.current) clearTimeout(panTimerRef.current);
       if (heatAbortRef.current) heatAbortRef.current.abort();
       if (dataAbortRef.current) dataAbortRef.current.abort();
+      mapInstanceRef.current = null;
       if (canvasRef.current) {
         canvasRef.current.remove();
         canvasRef.current = null;
       }
+      try { map.off(); } catch { /* ignore */ }
       try { map.stop(); } catch { /* ignore */ }
-      map.remove();
-      mapInstanceRef.current = null;
+      try { map.remove(); } catch { /* ignore */ }
+      if (panTimerRef.current) {
+        clearTimeout(panTimerRef.current);
+        panTimerRef.current = null;
+      }
       tileLayerRef.current = null;
       markersLayerRef.current = null;
       hospitalsLayerRef.current = null;
