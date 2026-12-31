@@ -25,7 +25,7 @@
 >
 > **Note on `readBaseUrl()`:** `src/services/data/imd/imdApiGateway.ts:374` checks `/^https:\/\/[a-z0-9.-]+(:\d+)?$/i`, so it silently discards `https://api.imd.gov.in/api/v1` from line 15 and falls back to `DEFAULT_BASE_URL` (`https://api.imd.gov.in`). That prevents double-prefixing, but masks the misconfiguration.
 >
-> **Fix:** Manually remove the obsolete duplicate lines 15–16 from local `.env` (keep line 34 & line 37, and confirm unused legacy DEV/PROD keys in the IMD portal are rotated/deleted per User Guide §11 — portal cap is 2 DEV + 2 PROD keys).
+> **2026-12-31 Resolution Update:** Obsolete duplicate lines `15` (`IMD_API_BASE_URL` with `/api/v1`) and `16` (old HTTP 403 `IMD_API_KEY`) were **removed** from local `.env` (zero secrets printed). Post-edit check verified **`REMAINING_DUPLICATES=NONE`** and `POST /api/oauth/token.php` returned **`HTTP 200`**. Note: local dynamic ISP egress IP subsequently rotated from `152.59.63.85` → **`152.58.16.114`** (`MATCHES_IMD_SERVER_IP=False`), which triggers IP-allowlist HTTP `403` on gated feeds (`districtnowcast`) — confirming again why production IMD access requires a static server IPv4 (and Render's static outbound IPv4 must be verified against Render's `IMD_API_KEY`).
 
 ---
 

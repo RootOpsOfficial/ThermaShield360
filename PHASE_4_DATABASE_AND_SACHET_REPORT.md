@@ -130,7 +130,15 @@ From this read-only/sandbox environment we **cannot** verify:
   - **NEW (lint 0013/0014):** `public.spatial_ref_sys` has RLS disabled (`ERROR`) and `postgis` extension lives in `public` (`WARN`) — standard Supabase PostGIS defaults; handle carefully only during dedicated maintenance.
   - **NEW (Auth warning):** Leaked Password Protection (HaveIBeenPwned) is currently **disabled** in Supabase Auth Dashboard.
   - **NEW (perf lint 0003):** 6 RLS policies re-evaluate `auth.uid()`/`auth.jwt()` per row — wrapped in `(select ...)` in Section 4c of the migration SQL.
-  *(No DDL or DELETE was executed against live Supabase — awaiting explicit user approval + backup confirmation.)*
+
+### Applied Additive Migration Update (`2026-12-31`, Live Verified)
+- **Migration Applied:** **`20261231013043` `phase4_additive_hardening`** on `ThermaShield360-Studio` (`pdrcrtlihvscwzzmrbqn`, `ap-southeast-1`, Postgres `17.6.1.166`).
+- **Pre-migration Checks:** Exact `pg_policies`, 3 `pg_get_functiondef` definitions, and all 14 table row counts captured; `institutional_access_requests` duplicates verified `= 0`; SQL confirmed strictly additive (zero `DROP`, `DELETE`, `TRUNCATE`, or `institutional_approval_configs` overwrites).
+- **Post-migration Row Counts (14/14 Identical — Zero Data Loss):** `civic_protection_assets: 8`, `healthcare_facilities: 0`, `institutional_access_requests: 1`, `institutional_approval_configs: 3`, `municipal_action_queue: 4`, `municipal_alerts: 3`, `profiles: 5`, `spatial_ref_sys: 8500`, `user_onboarding: 3`, `ward_demographics: 7`, `ward_risk_snapshots: 0`, `wards: 7`, `weather_forecasts: 1957`, `weather_observations: 223`.
+- **Post-migration Advisor Verification (`get_advisors`):**
+  - Performance: **`auth_rls_initplan` cleared (`6 → 0`)**; only `unused_index` (`INFO`, 25) remains.
+  - Security: **all 4 custom `SECURITY DEFINER` RPC exposures revoked (`7 → 3`)** (`anon_security_definer_function_executable: 3`, `authenticated_security_definer_function_executable: 3` — solely built-in PostGIS `st_estimatedextent`).
+  - Remaining manual/PostGIS items (unchanged by design): `auth_leaked_password_protection` (`WARN`, count=1 — manual Supabase Auth Dashboard toggle not exposed in MCP), `public.spatial_ref_sys` `rls_disabled_in_public` (`ERROR`, count=1), `postgis` `extension_in_public` (`WARN`, count=1).
 
 ### Live Cloudflare Account Discovery (`cd75b70a088666f004adaefbe7b85557`)
 - **Cloudflare Pages projects:** **`0`** (`pages_projects: []`)

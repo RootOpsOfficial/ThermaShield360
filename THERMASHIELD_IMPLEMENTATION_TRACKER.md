@@ -1,8 +1,23 @@
 # ThermaShield 360 — Implementation & Remediation Tracker
 
 > **Branch:** `feat/thermashield-remediation` (base `0c85196` on `main`, untouched; pushed to `origin/feat/thermashield-remediation`)
-> **Last Updated:** 2026-12-31 (Real Node `v22.24.0` Vercel Sandbox build, typecheck, unit tests & production server smoke test executed!)
+> **Last Updated:** 2026-12-31 (Wave 3 verified @ **`51aa0db`**, Supabase migration `20261231013043` applied, `90/90` CI + Node `v22.24.0` smoke + `verifier` **`PASS`**!)
 > **Total Tracked Audit Findings:** 77 original (`VER-1..8`, `FE-1..14`, `BE-1..9`, `DB-1..10`, `IMD-1..6`, `MET-1..9`, `SCI-1..10`, `GIS-1..11`) + 7 post-implementation verifier findings (`VER-W-1..7`) + 2 live-audit findings (`SEC-FIRMS-1`, `IMD-LIVE-1`)
+
+### Wave 3 & Hardening Closeout (`2026-12-31`, code verified @ `51aa0db`, `verifier` **`PASS`**)
+- **Deferred Features Implemented & Verified (`51aa0db`, 21 files, `+1806/-34`):**
+  - **`SCI-06` closed:** `feelsLike` / `feelsLikeMax` widened to `number | null` across 8 files with zero fallback to `temp` and `'—'` / `'N/A'` UI guards.
+  - **Official IMD + NDMA SACHET UI:** 5 backend-only helpers in `src/lib/api.ts` + reusable `src/components/data/OfficialImdSachetCard.tsx` (`FRESH`/`AGING`/`STALE`/`NOT_CONFIGURED`/`BLOCKED`, `Asia/Kolkata`, `AbortController`, no fake `LIVE`) mounted on **all 5 role command pages**.
+  - **Dedicated Outdoor Worker workspace:** `'worker'` added to `WorkspaceType` (`#worker` / `/worker`), `WorkerSidebar.tsx`, `WorkerDashboardPage.tsx` (`23.48 kB` lazy chunk, NIOSH/ISO 7243 disclaimer gated on `wbgt !== null`, Null-Island guarded).
+- **Live Non-Destructive Operations Completed:**
+  - Local `.env` duplicate lines `15–16` deleted (`REMAINING_DUPLICATES=NONE`, `POST /api/oauth/token.php` HTTP `200`). Dynamic host IP noted as shifted `152.59.63.85` → `152.58.16.114`.
+  - Supabase `pdrcrtlihvscwzzmrbqn` (`ThermaShield360-Studio`): applied additive migration **`20261231013043` `phase4_additive_hardening`** — all 14 table row counts 100% identical, `auth_rls_initplan` `6 → 0`, custom `SECURITY DEFINER` RPCs `4 → 0` (3 PostGIS built-ins remain).
+- **Verification on Exact Code Commit `51aa0db`:**
+  - Vercel Hobby CI `dpl_CGRiTGi66bHUrHUbgi9HXiR3pQWG` **`READY` in `18.8s`** (`vite build` `928ms`).
+  - Isolated Node `v22.24.0` sandbox: `FE_TSC=PASS`, `BE_TSC=PASS`, `FULL_BUILD=PASS server_js=696K`, **`90/90` unit tests PASS**, `NODE_ENV=production node server.js` smoke (`SMOKE_COMPLETE=OK`).
+  - Unauthenticated browser E2E (`1280x800` on `https://thermashield360-verify.vercel.app`): `/`, `/citizen`, `/worker`, `/municipal`, `/healthcare`, `/disaster` → HTTP `200`, `#login`, `0` `/api/*`, `0` console errors (low `FE-FLASH-1` 1-frame shell flash logged).
+  - Independent `verifier` Red-Team Audit (`#77`): **`PASS`** (1 low defense-in-depth note: `OfficialImdSachetCard.tsx:138` `(0,0)` guard).
+- **External Blockers (Why PR #1 Remains Open / Production Untouched):** No Render MCP/API access (`ALLOWED_ORIGINS` + static outbound IPv4 check), no Google Cloud / CARTO console access (historical key rotation), Supabase Auth Dashboard `auth_leaked_password_protection` toggle, Cloudflare Worker `bindings: []` (`VITE_SUPABASE_*` needed at build time), and authenticated 5-role browser E2E.
 
 ### Ultra Validation Campaign Checkpoint (`2026-12-31`, code verified @ `37c9f75`)
 - **4 Specialist Swarm Audits Completed:** `imd-live` (22-endpoint live IMD matrix + `.env` duplicate trap + `99.9` sentinels), `backend-sec` (199-file secret scan PASS + `SEC-1..8`/`RES-1..14` + `imdResilience.test.ts`), `science-gis` (`SCI-01..03`, `HW-01/02`, `XP-01..03`, `TZ-03`, GIS), `frontend-roles` (5-role matrix + Healthcare/Municipal/Disaster/Citizen honesty), plus independent `verifier` Gate 9 review (`#67`, `82235df`, **0 P0 code bugs, 0 secret hits**).
