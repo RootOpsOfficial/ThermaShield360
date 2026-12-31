@@ -496,6 +496,11 @@ const MainContent: React.FC = () => {
     workspace === 'healthcare' ||
     workspace === 'disaster';
 
+  // FE-FLASH-1: Never flash an empty dashboard shell before the auth-redirect effect runs.
+  if (!isAuthenticated && isDashboardWorkspace) {
+    return <LoginPage />;
+  }
+
   if (isAuthenticated && !isLoading && isDashboardWorkspace && !isIntelligenceBooted) {
     return (
       <IntelligenceBootScreen

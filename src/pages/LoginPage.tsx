@@ -30,7 +30,7 @@ import {
   Check,
 } from 'lucide-react';
 
-type AuthViewMode = 'signin' | 'signup' | 'otp' | 'institutional' | 'approvals';
+type AuthViewMode = 'signin' | 'signup' | 'otp' | 'forgot' | 'reset' | 'institutional' | 'approvals';
 
 export const LoginPage: React.FC = () => {
   const {
@@ -39,6 +39,10 @@ export const LoginPage: React.FC = () => {
     loginWithOtp,
     verifyOtp,
     loginWithGoogle,
+    resetPassword,
+    updatePassword,
+    isPasswordRecovery,
+    clearPasswordRecovery,
     register,
     submitInstitutionalRequest,
     demoLogin,
@@ -71,7 +75,14 @@ export const LoginPage: React.FC = () => {
   const [regFullName, setRegFullName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
   const [regRole, setRegRole] = useState<'citizen' | 'worker'>('citizen');
+
+  // Password Reset / Recovery state
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
 
   // Institutional Request state
   const [instName, setInstName] = useState('');
@@ -91,6 +102,10 @@ export const LoginPage: React.FC = () => {
 
   // Check if current user is already authenticated and needs redirection
   useEffect(() => {
+    if (isPasswordRecovery) {
+      setMode('reset');
+      return;
+    }
     if (user) {
       if (user.approval_status === 'pending') {
         // user is pending institutional approval
@@ -102,7 +117,7 @@ export const LoginPage: React.FC = () => {
         handleRouteToDashboard(user.role);
       }
     }
-  }, [user, setWorkspace]);
+  }, [user, isPasswordRecovery, setWorkspace]);
 
   const handleRouteToDashboard = (targetRole: UserRole) => {
     switch (targetRole) {
@@ -112,9 +127,8 @@ export const LoginPage: React.FC = () => {
         setWorkspace('citizen');
         break;
       case 'worker':
-        setActivePage('thermal');
-        recordNavigation('#citizen/thermal');
-        setWorkspace('citizen');
+        recordNavigation('#worker');
+        setWorkspace('worker');
         break;
       case 'municipal':
         setActiveMunicipalPage('command-center');
@@ -212,16 +226,69 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
+    if (regPassword !== regConfirmPassword) {
+      setValidationError('Passwords do not match.');
+      return;
+    }
+
     const res = await register(regEmail.trim(), regPassword, regFullName.trim(), regRole);
     if (res.success) {
       if (res.requiresEmailConfirmation) {
         setInfoMessage(
-          `Confirmation email sent to ${regEmail}. Please click the link in your email to activate your account.`
+          `Confirmation email sent to ${regEmail.trim()}. Please click the link in your email to activate your account before signing in.`
         );
+        setEmail(regEmail.trim());
+        setRegPassword('');
+        setRegConfirmPassword('');
         setMode('signin');
       } else {
         setWorkspace('onboarding');
       }
+    }
+  };
+
+  // Password Reset Request Handler
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setValidationError(null);
+    setInfoMessage(null);
+    clearError();
+
+    const target = forgotEmail.trim() || email.trim();
+    if (!target) {
+      setValidationError('Please enter your account email address.');
+      return;
+    }
+
+    const res = await resetPassword(target);
+    if (res.success) {
+      setInfoMessage(`Password reset link sent to ${target}. Open the email link to set a new password.`);
+      setMode('signin');
+    }
+  };
+
+  // Complete Password Recovery Handler
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setValidationError(null);
+    setInfoMessage(null);
+    clearError();
+
+    if (newPassword.length < 6) {
+      setValidationError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setValidationError('Passwords do not match.');
+      return;
+    }
+
+    const res = await updatePassword(newPassword);
+    if (res.success) {
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setInfoMessage('Password updated successfully. You can now sign in with your new password.');
+      setMode('signin');
     }
   };
 
@@ -492,7 +559,7 @@ export const LoginPage: React.FC = () => {
                   clearError();
                 }}
                 className={`flex-1 py-1.5 px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                  mode === 'signin' || mode === 'otp'
+                  mode === 'signin' || mode === 'otp' || mode === 'forgot' || mode === 'reset'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -610,13 +677,27 @@ export const LoginPage: React.FC = () => {
                       <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700">
                         Password
                       </label>
-                      <button
-                        type="button"
-                        onClick={handleRequestOtp}
-                        className="text-xs font-bold text-orange-600 hover:text-orange-700 hover:underline"
-                      >
-                        Sign in with OTP code
-                      </button>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForgotEmail(email);
+                            setValidationError(null);
+                            clearError();
+                            setMode('forgot');
+                          }}
+                          className="text-xs font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                        >
+                          Forgot?
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRequestOtp}
+                          className="text-xs font-bold text-orange-600 hover:text-orange-700 hover:underline cursor-pointer"
+                        >
+                          Use OTP
+                        </button>
+                      </div>
                     </div>
                     <div className="relative">
                       <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -629,8 +710,9 @@ export const LoginPage: React.FC = () => {
                       />
                       <button
                         type="button"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
                         onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -770,6 +852,138 @@ export const LoginPage: React.FC = () => {
             )}
 
             {/* ============================================================== */}
+            {/* VIEW 2B: FORGOT PASSWORD MODE                                  */}
+            {/* ============================================================== */}
+            {mode === 'forgot' && (
+              <div>
+                <div className="mb-4">
+                  <div className="w-8 h-8 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center mb-2">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                    Reset Password
+                  </h2>
+                  <p className="text-xs text-slate-500 font-medium mt-0.5">
+                    Enter your registered email and we will send a secure reset link via Supabase Auth.
+                  </p>
+                </div>
+
+                <form onSubmit={handleForgotPassword} className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1">
+                      Email address
+                    </label>
+                    <input
+                      type="email"
+                      value={forgotEmail}
+                      onChange={(e) => setForgotEmail(e.target.value)}
+                      placeholder="name@email.com"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
+                      required
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-orange-600/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {isLoading ? (
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <span>Send Reset Link</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMode('signin')}
+                    className="w-full text-xs text-slate-600 hover:underline pt-1 cursor-pointer"
+                  >
+                    ← Back to sign in
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* VIEW 2C: SET NEW PASSWORD (RECOVERY CALLBACK)                  */}
+            {/* ============================================================== */}
+            {mode === 'reset' && (
+              <div>
+                <div className="mb-4">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center mb-2">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                    Set New Password
+                  </h2>
+                  <p className="text-xs text-slate-500 font-medium mt-0.5">
+                    Choose a strong new password (at least 6 characters).
+                  </p>
+                </div>
+
+                <form onSubmit={handleUpdatePassword} className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1">
+                      New Password
+                    </label>
+                    <input
+                      type="password"
+                      minLength={6}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="At least 6 characters"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1">
+                      Confirm New Password
+                    </label>
+                    <input
+                      type="password"
+                      minLength={6}
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+                      required
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-orange-600/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {isLoading ? (
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <span>Update Password</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearPasswordRecovery();
+                      setMode('signin');
+                    }}
+                    className="w-full text-xs text-slate-600 hover:underline pt-1 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* ============================================================== */}
             {/* VIEW 3: CITIZEN / WORKER REGISTRATION                         */}
             {/* ============================================================== */}
             {mode === 'signup' && (
@@ -848,23 +1062,59 @@ export const LoginPage: React.FC = () => {
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
                       Create Password
                     </label>
+                    <div className="relative">
+                      <input
+                        type={showRegPassword ? 'text' : 'password'}
+                        minLength={6}
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="At least 6 characters"
+                        className="w-full pl-3.5 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium"
+                        required
+                      />
+                      <button
+                        type="button"
+                        aria-label={showRegPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowRegPassword(!showRegPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                      >
+                        {showRegPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+                      Confirm Password
+                    </label>
                     <input
-                      type="password"
-                      value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      placeholder="At least 6 characters"
+                      type={showRegPassword ? 'text' : 'password'}
+                      minLength={6}
+                      value={regConfirmPassword}
+                      onChange={(e) => setRegConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password"
                       className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium"
                       required
                     />
                   </div>
 
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    Email verification is required before first sign-in. You can also use <strong>Continue with Google</strong> from the Sign In tab.
+                  </p>
+
                   <button
                     type="submit"
                     disabled={isLoading}
-                    className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-orange-600/25 flex items-center justify-center gap-2 cursor-pointer mt-1"
+                    className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-orange-600/25 flex items-center justify-center gap-2 cursor-pointer mt-1 disabled:opacity-60"
                   >
-                    <span>Create Account & Continue</span>
-                    <ArrowRight className="w-4 h-4" />
+                    {isLoading ? (
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <span>Create Account & Continue</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
                   </button>
                 </form>
               </div>

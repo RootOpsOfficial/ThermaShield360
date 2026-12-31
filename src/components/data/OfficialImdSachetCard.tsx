@@ -135,7 +135,12 @@ export const OfficialImdSachetCard: React.FC<OfficialImdSachetCardProps> = ({
   compact = false,
   className = '',
 }) => {
-  const hasCoords = typeof lat === 'number' && Number.isFinite(lat) && typeof lng === 'number' && Number.isFinite(lng);
+  const hasCoords =
+    typeof lat === 'number' &&
+    Number.isFinite(lat) &&
+    typeof lng === 'number' &&
+    Number.isFinite(lng) &&
+    !(lat === 0 && lng === 0);
 
   const [loading, setLoading] = useState(true);
   const [imdCurrent, setImdCurrent] = useState<ImdCurrentResponse | null>(null);
@@ -151,7 +156,7 @@ export const OfficialImdSachetCard: React.FC<OfficialImdSachetCardProps> = ({
       setLoading(true);
       const validLat = typeof lat === 'number' && Number.isFinite(lat) ? lat : null;
       const validLng = typeof lng === 'number' && Number.isFinite(lng) ? lng : null;
-      const hasValidPair = validLat !== null && validLng !== null;
+      const hasValidPair = validLat !== null && validLng !== null && !(validLat === 0 && validLng === 0);
 
       const [cur, fc, nc, sc] = await Promise.all([
         hasValidPair ? fetchImdCurrent(validLat, validLng, controller.signal) : Promise.resolve(null),

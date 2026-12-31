@@ -65,11 +65,15 @@ interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isPasswordRecovery: boolean;
   error: string | null;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   loginWithOtp: (email: string) => Promise<{ success: boolean; error?: string }>;
   verifyOtp: (email: string, token: string) => Promise<{ success: boolean; error?: string }>;
   loginWithGoogle: () => Promise<void>;
+  resetPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
+  updatePassword: (newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  clearPasswordRecovery: () => void;
   register: (
     email: string,
     password: string,
@@ -91,22 +95,15 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const AUTH_STORAGE_KEY = 'thermashield_session';
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserProfile | null>(() => {
-    try {
-      const saved = localStorage.getItem(AUTH_STORAGE_KEY);
-      if (saved) {
-        return JSON.parse(saved);
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  });
+  // Never trust unverified localStorage profile before getSession() confirms a real session.
+  const [user, setUser] = useState<UserProfile | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const clearError = useCallback(() => setError(null), []);
+  const clearPasswordRecovery = useCallback(() => setIsPasswordRecovery(false), []);
 
   const getAuthToken = useCallback(async (): Promise<string | null> => {
     if (!supabase) return null;
@@ -347,6 +344,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ? supabase.auth.onAuthStateChange(async (event, session) => {
           if (!mounted) return;
 
+          if (event === 'PASSWORD_RECOVERY') {
+            setIsPasswordRecovery(true);
+            setIsLoading(false);
+            return;
+          }
+
           if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session?.user) {
             setIsLoading(true);
             const profile = await fetchProfileForUser(
@@ -566,6 +569,85 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err: any) {
       setError(err?.message || 'Failed to launch Google Sign-In.');
       setIsLoading(false);
+    }
+  }, []);
+
+  // Send Password Reset email via Supabase Auth
+  const resetPassword = useCallback(async (email: string): Promise<{ success: boolean; error?: string }> => {
+    setError(null);
+    setIsLoading(true);
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      const msg = 'Please enter your email address.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+
+    if (!supabase) {
+      const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+
+    try {
+      const { error: sbError } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+        redirectTo: window.location.origin,
+      });
+
+      if (sbError) {
+        setError(sbError.message);
+        setIsLoading(false);
+        return { success: false, error: sbError.message };
+      }
+
+      setIsLoading(false);
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to send password reset email.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+  }, []);
+
+  // Update Password after clicking Supabase recovery link
+  const updatePassword = useCallback(async (newPassword: string): Promise<{ success: boolean; error?: string }> => {
+    setError(null);
+    setIsLoading(true);
+
+    if (!newPassword || newPassword.length < 6) {
+      const msg = 'Password must be at least 6 characters long.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+
+    if (!supabase) {
+      const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+
+    try {
+      const { error: sbError } = await supabase.auth.updateUser({ password: newPassword });
+      if (sbError) {
+        setError(sbError.message);
+        setIsLoading(false);
+        return { success: false, error: sbError.message };
+      }
+
+      setIsPasswordRecovery(false);
+      setIsLoading(false);
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to update password.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
     }
   }, []);
 
@@ -826,10 +908,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
     saveLocalUser(null);
+    setIsPasswordRecovery(false);
     setError(null);
     try {
       localStorage.removeItem(AUTH_STORAGE_KEY);
       localStorage.removeItem('thermashield_workspace');
+      sessionStorage.removeItem('thermashield_booted');
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        window.history.replaceState(null, '', '#login');
+      }
     } catch {
       // ignore
     }
@@ -842,11 +929,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         isAuthenticated: !!user,
         isLoading,
+        isPasswordRecovery,
         error,
         login,
         loginWithOtp,
         verifyOtp,
         loginWithGoogle,
+        resetPassword,
+        updatePassword,
+        clearPasswordRecovery,
         register,
         submitInstitutionalRequest,
         completeOnboarding,
