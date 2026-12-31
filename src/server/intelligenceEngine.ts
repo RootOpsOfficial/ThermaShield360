@@ -261,7 +261,7 @@ export function getCitizenAlerts(
   if (isModerate || isHigh || isExtreme) {
     alerts.push({
       id: 'alert-hr-2',
-      type: 'High Heat-Risk Alert',
+      type: isHigh || isExtreme ? 'High Heat-Risk Alert' : 'Moderate Heat Advisory',
       title: `${isExtreme ? 'EXTREME' : isHigh ? 'HIGH' : 'MODERATE'} THERMAL STRAIN IN ${wardShort.toUpperCase()}`,
       shortMessage: `Calculated WBGT is ${wbgtR !== null ? `${wbgtR}°C` : 'unavailable'}${utciR !== null ? ` and UTCI ${utciR}°C` : ' (UTCI out of bounds)'} right now.`,
       severity: isExtreme ? 'Harmful / Heat Alert' : isHigh ? 'High / Prepare' : 'Developing / Awareness',

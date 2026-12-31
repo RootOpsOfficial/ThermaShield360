@@ -371,10 +371,10 @@ app.get('/api/health/diagnostics', async (_req: Request, res: Response) => {
 // Helper to parse query coords. Missing/invalid coordinates are an error (HTTP 400) — never a silent default.
 function parseCoords(req: Request): { lat: number; lng: number } {
   let lat = parseFloat(req.query.lat as string);
-  let lng = parseFloat(req.query.lng as string);
+  let lng = parseFloat((req.query.lng ?? req.query.lon) as string);
   if (isNaN(lat) || isNaN(lng)) {
     const bodyLat = (req as any).body?.lat;
-    const bodyLng = (req as any).body?.lng;
+    const bodyLng = (req as any).body?.lng ?? (req as any).body?.lon;
     if (bodyLat !== undefined && bodyLng !== undefined) {
       lat = parseFloat(bodyLat);
       lng = parseFloat(bodyLng);
