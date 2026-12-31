@@ -134,12 +134,13 @@ export const AiInsightButton: React.FC<AiInsightButtonProps> = ({
               </div>
 
               {insight.recommendations.length > 0 && (
-                <ul className="space-y-1 list-disc list-inside text-slate-700">
+                <ul className="space-y-1 text-slate-700">
                   {insight.recommendations.map((rec, i) => (
-                    <li key={i} className="leading-relaxed">
-                      <span className="inline">
+                    <li key={i} className="flex items-start gap-2 leading-relaxed">
+                      <span className="mt-[7px] w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0" />
+                      <div className="min-w-0 flex-1">
                         <MarkdownMessage content={rec} />
-                      </span>
+                      </div>
                     </li>
                   ))}
                 </ul>
