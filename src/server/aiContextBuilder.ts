@@ -236,7 +236,7 @@ export async function buildGroundedHeatContext(params: {
       utciC: utci,
       heatIndexC: hi,
       thermalCategory: category,
-      riskScore: score,
+      riskScore: score.available ? score.score : null,
       peakPeriod: null,
       observedOrValidAt: w.current.observedAt ?? w.current.lastUpdated ?? null,
       source: 'Open-Meteo (model analysis)',
