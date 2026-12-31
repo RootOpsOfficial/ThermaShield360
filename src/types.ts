@@ -377,6 +377,7 @@ export interface HealthcareRouteResponse {
 export interface RouteWaypoint {
   lat: number;
   lng: number;
+  coords?: [number, number];
   instruction: string;
   distanceMeters: number;
   durationSeconds?: number;
