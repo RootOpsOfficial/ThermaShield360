@@ -252,7 +252,9 @@ export async function computeRoutesGoogle(input: ComputeRoutesInput): Promise<Ro
       durationMinutes: durationMins,
       durationSeconds: r.durationSec,
       heatExposureLevel: ambientRisk,
-      ...(heatDoseWbgtMin !== null ? { heatDoseWbgtMin, ambientWbgtC: ambientWbgt } : {}),
+      ...(heatDoseWbgtMin !== null && ambientWbgt !== null
+        ? { heatDoseWbgtMin, ambientWbgtC: ambientWbgt }
+        : {}),
       protectionPointsCount: r.counts
         ? { water: r.counts.water, cooling: r.counts.cooling, shade: r.counts.shade, healthcare: r.counts.healthcare }
         : undefined,
