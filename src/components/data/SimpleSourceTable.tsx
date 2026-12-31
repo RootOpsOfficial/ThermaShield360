@@ -7,7 +7,17 @@ export const SimpleSourceTable: React.FC<{ lat?: number; lng?: number }> = ({ la
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (lat === undefined || lng === undefined) return;
+    const hasValidCoords =
+      typeof lat === 'number' &&
+      typeof lng === 'number' &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      !(lat === 0 && lng === 0);
+    if (!hasValidCoords) {
+      setSources([]);
+      setLoading(false);
+      return;
+    }
     const fetchSources = async () => {
       setLoading(true);
       try {

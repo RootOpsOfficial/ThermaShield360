@@ -1,3 +1,4 @@
+import { ThermalRiskMap } from '../maps/ThermalRiskMap.js';
 import { NOT_AVAILABLE_TEXT, fmtNum } from './NoValidatedFeed';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -149,17 +150,32 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
     }
   };
 
-  // If no API key configured, provide a clear, non-blank error state
+  // If no Google Maps API key is configured, fall back to the free pan-India ThermalRiskMap
   if (!apiKey || apiKey.trim() === '') {
     return (
-      <div className="bg-white rounded-3xl p-8 border border-amber-200 shadow-xs text-center space-y-3">
-        <AlertTriangle className="w-8 h-8 text-amber-600 mx-auto" />
-        <h3 className="text-base font-black text-slate-900">
-          GOOGLE MAPS PLATFORM CONFIGURATION REQUIRED
-        </h3>
-        <p className="text-xs text-slate-500 max-w-md mx-auto">
-          The real Google Maps Platform JavaScript API key is not currently initialized in your environment.
-        </p>
+      <div className="bg-white rounded-3xl border border-black/5 shadow-xs overflow-hidden">
+        <div className="p-3.5 sm:p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-slate-50 via-white to-red-50/20">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-red-600 shrink-0" />
+            <div>
+              <span className="text-xs font-black uppercase tracking-wider text-slate-800 block">
+                Pan-India Live Thermal Risk Map
+              </span>
+              <p className="text-[11px] text-slate-400 font-medium">
+                {selectedRegion.name} • Free open basemap (no Google Maps API key required)
+              </p>
+            </div>
+          </div>
+          <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+            Live Heat Grid
+          </span>
+        </div>
+        <ThermalRiskMap
+          role="disaster"
+          initialZoom={5}
+          heightClass="h-[420px]"
+          showWards={false}
+        />
       </div>
     );
   }

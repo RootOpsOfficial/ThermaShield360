@@ -105,8 +105,19 @@ export const SourceDataTable: React.FC<SourceDataTableProps> = ({
   // View Mode: 'summary' (compact summary columns) vs 'full25' (all 25 columns side-by-side)
   const [viewMode, setViewMode] = useState<'summary' | 'full25'>('summary');
 
+  const hasValidCoords =
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    !(lat === 0 && lng === 0);
+
   const loadData = async (force = false) => {
-    if (lat === undefined || lng === undefined) return;
+    if (!hasValidCoords) {
+      setLedger(null);
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
       const res = await fetch(getApiUrl(`/api/data/provenance?lat=${lat}&lng=${lng}${force ? '&refresh=true' : ''}`));
@@ -124,10 +135,13 @@ export const SourceDataTable: React.FC<SourceDataTableProps> = ({
   };
 
   useEffect(() => {
-    if (lat !== undefined && lng !== undefined) {
+    if (hasValidCoords) {
       loadData();
+    } else {
+      setLedger(null);
+      setIsLoading(false);
     }
-  }, [lat, lng]);
+  }, [hasValidCoords, lat, lng]);
 
   // Extract raw entries and apply DEMO quarantine
   const rawEntries = useMemo(() => ledger?.entries || [], [ledger]);
