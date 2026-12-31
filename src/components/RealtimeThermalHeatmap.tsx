@@ -518,6 +518,7 @@ export const RealtimeThermalHeatmap: React.FC<RealtimeThermalHeatmapProps> = ({
       if (viewportAbortRef.current) viewportAbortRef.current.abort();
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       map.off('click', handleMapClick);
+      try { map.stop(); } catch { /* ignore */ }
       map.remove();
       mapInstanceRef.current = null;
     };

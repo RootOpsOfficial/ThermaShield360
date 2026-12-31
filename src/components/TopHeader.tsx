@@ -147,7 +147,7 @@ export const TopHeader: React.FC = () => {
     <header className="sticky top-0 z-30 w-full bg-white/85 backdrop-blur-xl border-b border-black/5 px-3 sm:px-6 py-2.5 sm:py-3 transition-all">
       <div className="max-w-7xl mx-auto flex flex-wrap md:flex-nowrap items-center justify-between gap-2 sm:gap-3 min-w-0">
         {/* Brand Logo & Name + History Nav Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink overflow-hidden">
           <HistoryNavControls />
 
           <button
@@ -155,45 +155,45 @@ export const TopHeader: React.FC = () => {
               recordNavigation('#select');
               setWorkspace('portal');
             }}
-            className="flex items-center gap-2.5 text-left group cursor-pointer"
+            className="flex items-center gap-2 text-left group cursor-pointer min-w-0 max-w-full overflow-hidden"
             title="Return to Workspace Selector"
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-orange-500 via-amber-500 to-red-500 flex items-center justify-center text-white shadow-md shadow-orange-500/20 shrink-0 group-hover:scale-105 transition-transform">
               <ShieldAlert className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="min-w-0 overflow-hidden">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <span className="font-bold tracking-tight text-slate-900 text-sm sm:text-lg whitespace-nowrap">
                   ThermaShield<span className="text-orange-600 font-extrabold">360</span>
                 </span>
                 {isDisaster && (
-                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-red-800 border border-red-200">
-                    DISASTER AUTHORITY
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-red-800 border border-red-200 shrink-0 whitespace-nowrap">
+                    DISASTER
                   </span>
                 )}
                 {isMunicipal && (
-                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-orange-100 text-orange-800 border border-orange-200">
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-orange-100 text-orange-800 border border-orange-200 shrink-0 whitespace-nowrap">
                     MUNICIPAL
                   </span>
                 )}
                 {isHealthcare && (
-                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0 whitespace-nowrap">
                     HEALTHCARE
                   </span>
                 )}
                 {isCitizen && (
-                  <span className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                  <span className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 shrink-0 whitespace-nowrap">
                     CITIZEN
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400 font-medium leading-none hidden sm:block">
+              <p className="text-[11px] text-slate-400 font-medium leading-none hidden sm:block truncate max-w-[180px] xl:max-w-[230px]">
                 {isDisaster
-                  ? 'Disaster Management Authority • Regional Emergency Operations Center'
+                  ? 'Disaster Authority • Regional EOC'
                   : isMunicipal
-                  ? 'Pune Municipal Corporation • Disaster Management Cell'
+                  ? 'Pune Municipal Corp • DMC'
                   : isHealthcare
-                  ? 'Emergency Medical Grid • Hospital Heat Preparedness'
+                  ? 'Emergency Medical Grid'
                   : 'Climate & Heat Risk Protection'}
               </p>
             </div>
@@ -412,10 +412,10 @@ export const TopHeader: React.FC = () => {
         )}
 
         {/* Right Actions: Updated Time, Refresh, Unit (Citizen), Notifications, Clear Workspace Switcher */}
-        <div className="flex items-center gap-1.5 sm:gap-3 order-2 md:order-3 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 order-2 md:order-3 shrink-0">
           {/* Last Updated & Refresh */}
-          <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 font-medium bg-slate-50 px-2.5 py-1 rounded-xl border border-black/5">
-            <span>
+          <div className="hidden xl:flex items-center gap-1.5 text-xs text-slate-500 font-medium bg-slate-50 px-2.5 py-1 rounded-xl border border-black/5 max-w-[190px] shrink-0">
+            <span className="truncate max-w-[140px]">
               Updated{' '}
               {isDisaster
                 ? disasterSummary?.lastUpdated?.split('via')[0]?.trim() || 'Live'
@@ -428,7 +428,7 @@ export const TopHeader: React.FC = () => {
             <button
               onClick={handleRefresh}
               disabled={isAnyRefreshing}
-              className={`p-1 text-slate-500 hover:text-slate-800 rounded-lg transition-transform ${
+              className={`p-1 text-slate-500 hover:text-slate-800 rounded-lg transition-transform shrink-0 ${
                 isAnyRefreshing ? 'animate-spin text-red-600' : ''
               }`}
               title="Refresh Live Data"
@@ -516,9 +516,9 @@ export const TopHeader: React.FC = () => {
 
           {/* SEPARATED WORKSPACE SWITCHER: Distinct role indicator + Switch button, NO dropdown list! */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Active Workspace Pill (xl+ only to keep header uncluttered on narrow laptops/mobile) */}
+            {/* Active Workspace Pill (2xl+ only; compact badge beside brand covers smaller widths without overlap) */}
             <div
-              className={`hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold shrink-0 ${
+              className={`hidden 2xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold shrink-0 ${
                 isDisaster
                   ? 'bg-red-50 border-red-200 text-red-950'
                   : isMunicipal

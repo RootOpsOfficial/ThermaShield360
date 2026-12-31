@@ -136,9 +136,13 @@ export const MunicipalWardRealMap: React.FC<MunicipalWardRealMapProps> = ({
     mapInstanceRef.current = map;
 
     // Ensure tiles render correctly after container sizing settles
-    setTimeout(() => map.invalidateSize(), 120);
+    const initTimer = setTimeout(() => {
+      if (mapInstanceRef.current === map) map.invalidateSize();
+    }, 120);
 
     return () => {
+      clearTimeout(initTimer);
+      try { map.stop(); } catch { /* ignore */ }
       map.remove();
       mapInstanceRef.current = null;
       layerGroupRef.current = null;

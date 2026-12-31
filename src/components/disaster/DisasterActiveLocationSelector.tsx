@@ -144,7 +144,7 @@ export const DisasterActiveLocationSelector: React.FC<DisasterActiveLocationSele
           <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-white animate-ping" />
         </div>
 
-        <div className="flex flex-col min-w-0 max-w-[130px] sm:max-w-[210px] md:max-w-[270px]">
+        <div className="flex flex-col min-w-0 max-w-[155px] sm:max-w-[190px] md:max-w-[170px] xl:max-w-[200px]">
           <div className="flex items-center gap-1.5">
             <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-red-700 leading-none">
               ACTIVE LOCATION

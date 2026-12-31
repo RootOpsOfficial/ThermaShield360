@@ -293,11 +293,13 @@ export const LocationHeatRiskMap: React.FC = () => {
 
     mapInstanceRef.current = map;
 
-    setTimeout(() => {
-      map.invalidateSize();
+    const initTimer = setTimeout(() => {
+      if (mapInstanceRef.current === map) map.invalidateSize();
     }, 250);
 
     return () => {
+      clearTimeout(initTimer);
+      try { map.stop(); } catch { /* ignore */ }
       map.remove();
       mapInstanceRef.current = null;
     };

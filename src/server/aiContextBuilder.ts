@@ -284,9 +284,17 @@ export async function buildGroundedHeatContext(params: {
     sourcesCited.add('NASA POWER (2001–2020 MERRA-2 monthly climatology)');
     const monthIdx = new Date().getUTCMonth();
     const curMonth = (cb.monthlyNormals || []).find((m) => m.monthIndex === monthIdx) ?? null;
+    // Compare same-basis daily maximums (today's forecast max vs 20-yr monthly mean daily max),
+    // never instantaneous nighttime air temperature vs daily maximum normal.
+    const todayForecastMaxC =
+      weatherSettled.status === 'fulfilled' &&
+      typeof weatherSettled.value.daily?.[0]?.tempMax === 'number' &&
+      Number.isFinite(weatherSettled.value.daily[0].tempMax)
+        ? weatherSettled.value.daily[0].tempMax
+        : null;
     const departure =
-      current.tempC !== null && curMonth && typeof curMonth.normalMaxTempC === 'number'
-        ? Math.round((current.tempC - curMonth.normalMaxTempC) * 10) / 10
+      todayForecastMaxC !== null && curMonth && typeof curMonth.normalMaxTempC === 'number'
+        ? Math.round((todayForecastMaxC - curMonth.normalMaxTempC) * 10) / 10
         : null;
 
     historical = {

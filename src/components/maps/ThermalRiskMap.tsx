@@ -559,6 +559,7 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
     });
 
     const initTimer = setTimeout(() => {
+      if (mapInstanceRef.current !== map) return;
       map.invalidateSize();
       fetchViewportHeatmap(map, role === 'disaster' && !hasInitialCoords);
     }, 200);
@@ -572,6 +573,7 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
         canvasRef.current.remove();
         canvasRef.current = null;
       }
+      try { map.stop(); } catch { /* ignore */ }
       map.remove();
       mapInstanceRef.current = null;
       tileLayerRef.current = null;

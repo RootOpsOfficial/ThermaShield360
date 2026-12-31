@@ -37,8 +37,8 @@ export function buildDeterministicChatFallback(
   const urgent = detectEmergencySymptom(userMessage);
 
   const histLineEn = h.climatologyAvailable
-    ? `20-yr NASA POWER normal (this month, MERRA-2): max ${fmtNum(h.currentMonthNormalMaxC, '°C')}` +
-      (h.departureFromNormalC !== null ? ` (departure ${h.departureFromNormalC >= 0 ? '+' : ''}${h.departureFromNormalC.toFixed(1)}°C)` : '')
+    ? `20-yr NASA POWER normal (this month, MERRA-2): daily max ${fmtNum(h.currentMonthNormalMaxC, '°C')}` +
+      (h.departureFromNormalC !== null ? ` (today's forecast max departure ${h.departureFromNormalC >= 0 ? '+' : ''}${h.departureFromNormalC.toFixed(1)}°C)` : '')
     : '20-yr climatology baseline: Not available.';
 
   const era5LineEn = h.era5RecentMeanTempC !== null
@@ -116,8 +116,8 @@ export function buildDeterministicInsightFallback(
   const c = ctx.current;
   const h = ctx.historical;
   const historicalComparison = h.climatologyAvailable
-    ? `NASA POWER 20-yr normal max (this month, MERRA-2): ${fmtNum(h.currentMonthNormalMaxC, '°C')}` +
-      (h.departureFromNormalC !== null ? ` · Departure: ${h.departureFromNormalC >= 0 ? '+' : ''}${h.departureFromNormalC.toFixed(1)}°C` : '') +
+    ? `NASA POWER 20-yr normal daily max (this month, MERRA-2): ${fmtNum(h.currentMonthNormalMaxC, '°C')}` +
+      (h.departureFromNormalC !== null ? ` · Today's forecast max departure: ${h.departureFromNormalC >= 0 ? '+' : ''}${h.departureFromNormalC.toFixed(1)}°C` : '') +
       (h.era5RecentMeanTempC !== null ? ` · ERA5 T-7d mean: ${fmtNum(h.era5RecentMeanTempC, '°C')}` : '')
     : 'Historical climatology comparison: Not available.';
 
