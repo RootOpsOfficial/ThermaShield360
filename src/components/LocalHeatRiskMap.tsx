@@ -6,6 +6,7 @@ export interface LocalHeatRiskMapProps {
   initialLon?: number;
   onSelectWardId?: (wardId: string) => void;
   heightClass?: string;
+  hideEngineToggle?: boolean;
 }
 
 /**
@@ -16,6 +17,7 @@ export const LocalHeatRiskMap: React.FC<LocalHeatRiskMapProps> = ({
   initialLon,
   onSelectWardId,
   heightClass,
+  hideEngineToggle,
 }) => {
   const props: ThermalRiskMapProps = {
     role: 'citizen',
@@ -23,6 +25,7 @@ export const LocalHeatRiskMap: React.FC<LocalHeatRiskMapProps> = ({
     initialLon,
     onSelectWardId,
     heightClass,
+    hideEngineToggle,
     showWards: true,
   };
   return <ThermalRiskMap {...props} />;

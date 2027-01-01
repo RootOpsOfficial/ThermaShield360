@@ -2,6 +2,17 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
 import { LocalRiskMapResponse, LocalRiskMapAreaFeature, RiskLevel } from '../../types.js';
 import {
+  APIProvider,
+  Map as GoogleMap,
+  AdvancedMarker,
+} from '@vis.gl/react-google-maps';
+import { MapEngineToggle } from './MapEngineToggle.js';
+import {
+  MapEngineChoice,
+  markGoogleMapsFailed,
+  useGoogleMapsStatus,
+} from '../../lib/useGoogleMapsStatus.js';
+import {
   ZoomIn,
   ZoomOut,
   RefreshCw,
@@ -29,6 +40,7 @@ export interface ThermalRiskMapProps {
   initialZoom?: number;
   heightClass?: string;
   showWards?: boolean;
+  hideEngineToggle?: boolean;
   hospitals?: ThermalRiskMapHospital[];
   onSelectWardId?: (wardId: string) => void;
 }
@@ -156,9 +168,31 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
   initialZoom,
   heightClass = 'h-[420px] sm:h-[500px]',
   showWards,
+  hideEngineToggle = false,
   hospitals,
   onSelectWardId,
 }) => {
+  const { apiKey, failed: googleFailed, canUseGoogle, defaultEngine } = useGoogleMapsStatus();
+  const [mapEngine, setMapEngine] = useState<MapEngineChoice>(hideEngineToggle ? 'osm' : defaultEngine);
+  const [engineHint, setEngineHint] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!canUseGoogle && mapEngine === 'google') setMapEngine('osm');
+  }, [canUseGoogle, mapEngine]);
+
+  const handleEngineSwitch = (next: MapEngineChoice) => {
+    if (next === 'google' && !canUseGoogle) {
+      setEngineHint(
+        googleFailed
+          ? 'Google Maps failed to load — showing OpenStreetMap fallback.'
+          : 'Google Maps key not configured yet — add VITE_GOOGLE_MAPS_API_KEY in Cloudflare Builds to enable Google Maps. Showing OpenStreetMap.'
+      );
+      setMapEngine('osm');
+      return;
+    }
+    setEngineHint(null);
+    setMapEngine(next);
+  };
   const defaultShowWards = showWards ?? role !== 'disaster';
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -904,8 +938,24 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
       )}
 
       <div className="relative rounded-3xl overflow-hidden border border-black/10 bg-slate-100 shadow-sm">
+        {engineHint && (
+          <div className="px-3.5 py-1.5 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 font-medium z-50 relative">
+            {engineHint}
+          </div>
+        )}
         {/* Top-left compact basemap & layer toggles */}
         <div className="absolute top-3.5 left-3.5 z-40 flex flex-wrap items-center gap-1.5 pointer-events-auto">
+          {!hideEngineToggle && (
+            <div className="bg-white/95 backdrop-blur-md border border-black/10 rounded-2xl p-0.5 shadow-md">
+              <MapEngineToggle
+                value={mapEngine === 'google' && canUseGoogle ? 'google' : 'osm'}
+                onChange={handleEngineSwitch}
+                googleAvailable={canUseGoogle}
+                googleFailed={googleFailed}
+                compact
+              />
+            </div>
+          )}
           <div className="inline-flex items-center bg-white/95 backdrop-blur-md border border-black/10 rounded-2xl p-0.5 shadow-md">
             {(['light', 'satellite', 'dark'] as BasemapMode[]).map((mode) => (
               <button
@@ -1004,6 +1054,60 @@ export const ThermalRiskMap: React.FC<ThermalRiskMapProps> = ({
 
         {/* Leaflet Map Container (heatmap canvas mounted inside at z-index 350) */}
         <div ref={mapContainerRef} className={`w-full ${heightClass} z-10`} />
+
+        {/* Optional Google Maps priority overlay when key is configured & user selects Google Maps */}
+        {!hideEngineToggle && mapEngine === 'google' && canUseGoogle && (
+          <div className="absolute inset-0 z-30 bg-slate-100">
+            <APIProvider apiKey={apiKey} onError={() => markGoogleMapsFailed()}>
+              <GoogleMap
+                defaultCenter={coords ? { lat: coords.lat, lng: coords.lon } : { lat: INDIA_DEFAULT_CENTER[0], lng: INDIA_DEFAULT_CENTER[1] }}
+                defaultZoom={initialZoom ?? (coords ? 12 : INDIA_DEFAULT_ZOOM)}
+                mapId="THERMASHIELD_360_THERMAL_MAP"
+                gestureHandling="greedy"
+                mapTypeId={basemap === 'satellite' ? 'satellite' : 'roadmap'}
+                style={{ width: '100%', height: '100%' }}
+              >
+                {coords && (
+                  <AdvancedMarker position={{ lat: coords.lat, lng: coords.lon }} title="Active Location">
+                    <div className="w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-md" />
+                  </AdvancedMarker>
+                )}
+                {showWardMarkers &&
+                  (mapData?.features || []).map((f) => {
+                    const c = f.geometry?.coordinates;
+                    if (!c || c.length < 2 || !isValidCoord(c[1], c[0])) return null;
+                    const colors = getRiskColors(f.properties.risk_level);
+                    return (
+                      <AdvancedMarker
+                        key={f.properties.area_id}
+                        position={{ lat: c[1], lng: c[0] }}
+                        title={`${f.properties.area_name} (${f.properties.risk_level})`}
+                        onClick={() => {
+                          setSelectedArea(f.properties);
+                          if (onSelectWardId) onSelectWardId(f.properties.area_id);
+                        }}
+                      >
+                        <div
+                          className="w-5 h-5 rounded-full border-2 border-white shadow-md text-[8px] font-black text-white flex items-center justify-center cursor-pointer"
+                          style={{ background: colors.dot }}
+                        >
+                          {typeof f.properties.risk_score === 'number' ? Math.round(f.properties.risk_score) : '•'}
+                        </div>
+                      </AdvancedMarker>
+                    );
+                  })}
+                {showHospitalMarkers &&
+                  validHospitals.map((h) => (
+                    <AdvancedMarker key={h.id} position={{ lat: h.lat, lng: h.lng }} title={h.name}>
+                      <div className="w-5 h-5 rounded-full bg-emerald-600 border-2 border-white shadow-md text-white text-[10px] font-black flex items-center justify-center">
+                        +
+                      </div>
+                    </AdvancedMarker>
+                  ))}
+              </GoogleMap>
+            </APIProvider>
+          </div>
+        )}
 
         {/* Bottom-left compact gradient legend */}
         <div className="absolute bottom-3 left-3 z-40 pointer-events-none bg-white/92 backdrop-blur-md border border-black/10 rounded-2xl px-3 py-2 shadow-md">

@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { LocalHeatRiskMap } from './LocalHeatRiskMap.js';
+import { MapEngineToggle } from './maps/MapEngineToggle.js';
+import {
+  MapEngineChoice,
+  markGoogleMapsFailed,
+  useGoogleMapsStatus,
+} from '../lib/useGoogleMapsStatus.js';
 import {
   APIProvider,
   Map,
@@ -53,6 +59,7 @@ export interface StyledRoutePolyline {
 interface GoogleThermalGisMapProps {
   heightClass?: string;
   showLayerSelector?: boolean;
+  hideEngineToggle?: boolean;
   centerLat?: number;
   centerLng?: number;
   zoom?: number;
@@ -210,24 +217,84 @@ const RoutePolylines: React.FC<{
 };
 
 export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = (props) => {
-  const heightClass = props.heightClass ?? 'h-[500px]';
-  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
+  const { apiKey, failed, canUseGoogle, defaultEngine } = useGoogleMapsStatus();
+  const [engine, setEngine] = useState<MapEngineChoice>(defaultEngine);
+  const [googleHint, setGoogleHint] = useState<string | null>(null);
 
-  if (!apiKey) {
+  useEffect(() => {
+    if (!canUseGoogle && engine === 'google') {
+      setEngine('osm');
+    }
+  }, [canUseGoogle, engine]);
+
+  const handleEngineChange = (next: MapEngineChoice) => {
+    if (next === 'google' && !canUseGoogle) {
+      setGoogleHint(
+        failed
+          ? 'Google Maps failed to load (key/billing/network) — automatically using OpenStreetMap.'
+          : 'Google Maps key not configured yet — add VITE_GOOGLE_MAPS_API_KEY in Cloudflare Builds to enable Google Maps. Showing OpenStreetMap.'
+      );
+      setEngine('osm');
+      return;
+    }
+    setGoogleHint(null);
+    setEngine(next);
+  };
+
+  if (engine === 'osm' || !canUseGoogle) {
     return (
       <div className="w-full space-y-2">
+        {!props.hideEngineToggle && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <MapEngineToggle
+              value="osm"
+              onChange={handleEngineChange}
+              googleAvailable={canUseGoogle}
+              googleFailed={failed}
+              compact
+            />
+            <span className="text-[11px] text-slate-500">
+              {canUseGoogle
+                ? 'OpenStreetMap active · switch to Google Maps anytime'
+                : failed
+                ? 'Auto-fallback to OpenStreetMap (Google Maps error)'
+                : 'OpenStreetMap active (add VITE_GOOGLE_MAPS_API_KEY to prioritize Google Maps)'}
+            </span>
+          </div>
+        )}
+        {googleHint && (
+          <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
+            {googleHint}
+          </p>
+        )}
         <LocalHeatRiskMap
           initialLat={props.centerLat}
           initialLon={props.centerLng}
+          hideEngineToggle
         />
-        <p className="text-[11px] text-slate-500 px-1">
-          Showing free OpenStreetMap + smooth gridded model heat layer (Google Maps key not configured on this build).
-        </p>
       </div>
     );
   }
 
-  return <GoogleThermalGisMapInner {...props} apiKey={apiKey} />;
+  return (
+    <div className="w-full space-y-2">
+      {!props.hideEngineToggle && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <MapEngineToggle
+            value="google"
+            onChange={handleEngineChange}
+            googleAvailable={canUseGoogle}
+            googleFailed={failed}
+            compact
+          />
+          <span className="text-[11px] text-slate-500">
+            Google Maps active · automatic OpenStreetMap fallback enabled
+          </span>
+        </div>
+      )}
+      <GoogleThermalGisMapInner {...props} apiKey={apiKey} />
+    </div>
+  );
 };
 
 const GoogleThermalGisMapInner: React.FC<GoogleThermalGisMapProps & { apiKey: string }> = ({
@@ -341,7 +408,7 @@ const GoogleThermalGisMapInner: React.FC<GoogleThermalGisMapProps & { apiKey: st
 
   return (
     <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden shadow-sm border border-slate-200 bg-slate-100`}>
-      <APIProvider apiKey={apiKey}>
+      <APIProvider apiKey={apiKey} onError={() => markGoogleMapsFailed()}>
         <Map
           defaultCenter={mapCenter}
           defaultZoom={zoom}

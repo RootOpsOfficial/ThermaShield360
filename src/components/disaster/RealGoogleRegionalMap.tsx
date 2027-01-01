@@ -1,4 +1,10 @@
 import { ThermalRiskMap } from '../maps/ThermalRiskMap.js';
+import { MapEngineToggle } from '../maps/MapEngineToggle.js';
+import {
+  MapEngineChoice,
+  markGoogleMapsFailed,
+  useGoogleMapsStatus,
+} from '../../lib/useGoogleMapsStatus.js';
 import { NOT_AVAILABLE_TEXT, fmtNum } from './NoValidatedFeed';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -150,8 +156,30 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
     }
   };
 
-  // If no Google Maps API key is configured, fall back to the free pan-India ThermalRiskMap
-  if (!apiKey || apiKey.trim() === '') {
+  const { failed: googleFailed, canUseGoogle } = useGoogleMapsStatus();
+  const [engine, setEngine] = useState<MapEngineChoice>(canUseGoogle ? 'google' : 'osm');
+  const [engineHint, setEngineHint] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!canUseGoogle && engine === 'google') setEngine('osm');
+  }, [canUseGoogle, engine]);
+
+  const handleEngineSwitch = (next: MapEngineChoice) => {
+    if (next === 'google' && !canUseGoogle) {
+      setEngineHint(
+        googleFailed
+          ? 'Google Maps failed to load — showing OpenStreetMap fallback.'
+          : 'Google Maps key not configured yet — add VITE_GOOGLE_MAPS_API_KEY in Cloudflare to enable Google Maps.'
+      );
+      setEngine('osm');
+      return;
+    }
+    setEngineHint(null);
+    setEngine(next);
+  };
+
+  // Fallback to free pan-India ThermalRiskMap if Google Maps key is missing, failed, or user selected OpenStreetMap
+  if (engine === 'osm' || !canUseGoogle) {
     return (
       <div className="bg-white rounded-3xl border border-black/5 shadow-xs overflow-hidden">
         <div className="p-3.5 sm:p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-slate-50 via-white to-red-50/20">
@@ -162,19 +190,29 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
                 Pan-India Live Thermal Risk Map
               </span>
               <p className="text-[11px] text-slate-400 font-medium">
-                {selectedRegion.name} • Free open basemap (no Google Maps API key required)
+                {selectedRegion.name} • {googleFailed ? 'Auto-fallback to OpenStreetMap' : 'OpenStreetMap active'}
               </p>
             </div>
           </div>
-          <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-            Live Heat Grid
-          </span>
+          <MapEngineToggle
+            value="osm"
+            onChange={handleEngineSwitch}
+            googleAvailable={canUseGoogle}
+            googleFailed={googleFailed}
+            compact
+          />
         </div>
+        {engineHint && (
+          <div className="px-4 py-1.5 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900">
+            {engineHint}
+          </div>
+        )}
         <ThermalRiskMap
           role="disaster"
           initialZoom={5}
           heightClass="h-[420px]"
           showWards={false}
+          hideEngineToggle
         />
       </div>
     );
@@ -271,6 +309,15 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
               <span className="hidden sm:inline">Recenter</span>
             </button>
 
+            {/* Map Provider Switcher */}
+            <MapEngineToggle
+              value="google"
+              onChange={handleEngineSwitch}
+              googleAvailable={canUseGoogle}
+              googleFailed={googleFailed}
+              compact
+            />
+
             {/* Map Type Toggle */}
             <div className="flex items-center bg-slate-100 rounded-xl p-0.5 border border-black/5 text-[11px]">
               <button
@@ -304,7 +351,7 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
 
       {/* 2. REAL GOOGLE MAPS JAVASCRIPT API CONTAINER */}
       <div className={`relative w-full ${heightClass} bg-slate-100`}>
-        <APIProvider apiKey={apiKey} libraries={['marker']}>
+        <APIProvider apiKey={apiKey} libraries={['marker']} onError={() => markGoogleMapsFailed()}>
           <Map
             mapId="thermashield-disaster-map-id"
             defaultCenter={{
