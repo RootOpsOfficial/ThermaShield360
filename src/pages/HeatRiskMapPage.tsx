@@ -3,6 +3,7 @@ import { useCitizen } from '../context/CitizenContext.js';
 import { RealtimeThermalHeatmap } from '../components/RealtimeThermalHeatmap.js';
 import { GoogleThermalGisMap } from '../components/GoogleThermalGisMap.js';
 import { InteractiveGisMap } from '../components/InteractiveGisMap.js';
+import { useGoogleMapsStatus } from '../lib/useGoogleMapsStatus.js';
 import { WardInfo } from '../types.js';
 import {
   Map,
@@ -24,8 +25,9 @@ import {
 
 export const HeatRiskMapPage: React.FC = () => {
   const { location, selectWard, protectionPoints, healthcareFacilities, riskCurrent } = useCitizen();
+  const { canUseGoogle } = useGoogleMapsStatus();
   const [selectedWard, setSelectedWard] = useState<WardInfo>(location.ward);
-  const [mapEngine, setMapEngine] = useState<'heatmap' | 'google' | 'vector'>('heatmap');
+  const [mapEngine, setMapEngine] = useState<'heatmap' | 'google' | 'vector'>(canUseGoogle ? 'google' : 'heatmap');
 
   const wardProtection = protectionPoints.filter((p) => p.wardId === selectedWard.id);
   const wardHealthcare = healthcareFacilities.filter((h) => h.wardId === selectedWard.id);

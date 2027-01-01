@@ -1,54 +1,28 @@
 # ThermaShield 360 — Execution Progress
 
-Branch: `fix/real-data-integrity` (local; based on main `d9ee6ed`). Nothing pushed, nothing deployed, no Render/Supabase/DNS change.
+- **PR #1 (`fix/real-data-integrity`):** Merged into `main` at `6ef19c3` (followed by `0c85196 deployment`).
+- **Current remediation branch:** `feat/thermashield-remediation` (based on `main` @ `0c85196`). Nothing pushed to `origin`, nothing deployed, no live Supabase/Render/Cloudflare settings changed.
 
-## Status (verified in the sandbox)
-- `npm run lint` (tsc --noEmit): PASS (0 errors)
-- `npm run build`: PASS
-- `npm run test:unit`: 41 passed, 0 failed (offline, fixtures built to Open-Meteo's documented schema; NOT live data)
-- `npm test` (existing `src/testPipeline.ts`): FAILS offline — it asserts live provider data; the sandbox cannot reach providers (pre-existing, environmental)
-- Server smoke test (dummy Supabase env, no provider access): `/health` 200; weather endpoints return structured 503 "NOT AVAILABLE" (never synthetic values); invalid coords return 400.
+## Wave 1 Commits (on `feat/thermashield-remediation`)
+- `34f98a6` — `phase(0-1)`: security hardening, fail-closed CORS, role-gated write routes, CSP headers, CARTO key removal, honest APIs, API JSON 404 catch-all.
+- `52c0357` — `phase(2)`: removed fabricated hospitals/beds, synthetic Places/Geocoding fallbacks, fake curved healthcare route, BKC Mumbai coordinate typo (`18.0664` → `19.0664`), point-to-segment route distance, `MunicipalWardRealMap` fit bug.
+- `e2f3352` — `phase(3)`: UTCI/HI/Tw/WBGT physics & domain-bound fixes, `wind10mTo2m`, IMD coastal/2-day/warm-night rules, GHI switch, IST/UTC-offset TZ fixes, ERA5 honest labeling, single-source fusion fix, bounded LRU caches.
+- `502a1cd` — `phase(4,6)`: added NDMA SACHET CAP v1.2 client (`src/services/data/sachet/sachetCapClient.ts`), aligned IMD v1 types, documented IMD prerequisites.
 
-## Phases
-| # | Phase | State |
-|---|-------|-------|
-| 1 | Re-audit | Done (see technical audit) |
-| 2 | Remove fake data | Done for weather, alerts, history, heat-wave status, disaster module, spatial heatmap, IMD stub, misattributed labels |
-| 3 | UI/UX | Partial: null-safe "Not available" states in Disaster module, citizen failure handling, heat-wave page. No visual/responsive review possible (no browser run) |
-| 4 | Providers | Static review only; live verification impossible here. IMD disabled |
-| 5 | Orchestration | Existing single-flight/cooldown reused; error not cached; STALE serving; bounded area-weather endpoint with 5-min cache |
-| 6 | Engines | Heat-wave classifier (IMD criteria) + real hourly thermal indices. WBGT/UTCI/HI formulas unchanged. Mortality/hospitalization engines NOT reviewed in depth |
-| 7 | Role distribution | Partial: citizen + disaster consume the shared weather service; healthcare/municipal not fully reviewed |
-| 8 | DB integrity | No migration. Guard added in `saveWeatherObservations`. Synthetic data cannot reach Supabase (writers had no callers) |
-| 9 | Performance | Not performed beyond bounded queries / caching |
-| 10 | Security | Review only; findings in the audit doc, no behavior changes except demo-toggle gate |
-| 11 | Testing | See Status |
-| 12 | Final report | See final message |
+## Wave 2 (in progress on `feat/thermashield-remediation`)
+- Frontend UI fake-default scrubbing, lazy provider mounting, `DataValidationCenter`/`SourceDataTable` server-import decoupling, `PHASE_1_IMPLEMENTATION_REPORT.md`.
+- Additive Supabase hardening migration SQL (not applied to production), `databaseService.ts`/`municipalData.ts`/`healthcareWorkspaceService.ts` fixes, `PHASE_4_DATABASE_AND_SACHET_REPORT.md`.
+- `GET /api/alerts/official-sachet`, `package.json` Node 22 + `@google/genai` cleanup, `tsconfig.server.json`, `.node-version`, `.env.example`, `render.yaml`, `PHASE_2_REAL_DATA_INTEGRITY_REPORT.md`.
+- `src/types.ts` union updates, `scientificVectors.test.ts`, offline test updates, `PHASE_3_SCIENTIFIC_VALIDATION_REPORT.md`.
+- Dead-code deletion (`RegionalHeatMap.tsx`, `FutureRiskPage.tsx`), `src/lib/geoUtils.ts`, disaster static-string cleanup, doc refresh (`README.md`, `report.md`, `docs/*`), `PHASE_5_QUALITY_AND_PERFORMANCE_REPORT.md`.
 
-## Next actions
-1. Run the app against real network and verify Open-Meteo / NASA POWER paths live.
-2. Review remaining pages for responsive glitches in a real browser.
-3. Healthcare/municipal engines: remove or label any invented demographics.
-4. Decide IMD registration (one static IPv4) when ready.
+## Verification Caveat
+The remediation sandbox has **Python 3.14** and `psql` (no live DB), but **no `node`, `npm`, `npx`, `tsc`, `vite`, `docker`, or `supabase` CLI**. Static checks and Python numerical/regex/coordinate verifications were run; all Node `22.x` builds and tests (`npm run lint`, `npm run build`, `npm run test:unit`, browser/CSP/CORS checks) remain **PENDING** in a Node `22.x` environment before merging/deploying.
 
-## Continuation log
-- Batch 2 (commit 2): early-warning classifier unification, pseudo-ward removal, My Heat Risk / local-risk-map rewrite, MyHeatRisk unavailable state. See audit doc "Batch 2".
-- Next: reconcile remaining 38/40 °C triggers (healthcare, ladder, citizen home, routing), review heat-impact/mortality engines, healthcare dynamic wards, long-range confidence zeros, then a networked live-verification pass.
-
-
-## THERMASHIELD 360 — EXECUTION STATUS (final-completion mission)
-- Overall locally achievable completion: 88%
-- Current phase: Final gate
-- Current task: Final report
-- Completed phases: repo inspection; GEFS daily-Tmax; long-range confidence; healthcare, citizen, municipal de-fabrication; safe routes; human-impact engine; CORS and error boundary; Supabase-unconfigured startup; env validation; demo-seed filters; checklist
-- Files modified: see `git diff d9ee6ed --stat`
-- Bugs identified / fixed: see the technical audit
-- Tests passed: 45 unit (41 heat-wave/weather + 4 readiness)
-- Tests failed: 0 (`npm test` pipeline needs live providers and fails offline)
-- TypeScript: 0 errors
-- Frontend build / Backend build: PASS (last verified before the final env-check commit; re-run in final gate)
-- Production deployment: UNCHANGED
-- Latest local commit: see `git log -1`
-- Next action: user review and push
-- Blockers: no provider network access, no browser, no ESLint config, IMD authorisation postponed
-- Not done: Outdoor Worker and Disaster page sweep for remaining hard-coded bands (`ThermalStressBlock` display bands, `RegionalHeatMap` legend); healthcare facility profile defaults (placeholder contact details)
+## Remaining Live / External Verification Items
+1. Rotate the previously exposed CARTO basemap key (removed from HEAD) and any historical Google API keys if still active.
+2. Run read-only Supabase live schema introspection queries (see `PHASE_0_READINESS_REPORT.md`) before applying any additive migration.
+3. Run `npm ci && npm run lint && npm run build && npm run test:unit` on Node `22.x`.
+4. Verify live Open-Meteo, NASA POWER, NOAA GEFS, OpenAQ, and NDMA SACHET responses from a networked environment.
+5. Verify Render dashboard region (`oregon` vs Singapore) and configure `ALLOWED_ORIGINS` + `VITE_API_BASE_URL` for split hosting.
+6. Confirm browser rendering, CSP headers, auth/email-confirmation flow, and role-gated write endpoints.

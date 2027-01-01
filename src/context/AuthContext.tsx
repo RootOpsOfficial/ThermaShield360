@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { supabase } from '../lib/supabase.js';
+import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
+
+export const isJudgePreviewEnabled =
+  (import.meta as any).env?.VITE_ENABLE_JUDGE_PREVIEW !== 'false';
+
+// Kept as alias for backward compatibility across existing imports.
+export const isDemoLoginEnabled = isJudgePreviewEnabled;
 
 export type UserRole = 'citizen' | 'worker' | 'municipal' | 'healthcare' | 'disaster_management';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'disabled';
@@ -59,18 +65,24 @@ export interface OnboardingPayload {
 interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
+  isJudgePreview: boolean;
   isLoading: boolean;
+  isInitializing: boolean;
+  isPasswordRecovery: boolean;
   error: string | null;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   loginWithOtp: (email: string) => Promise<{ success: boolean; error?: string }>;
   verifyOtp: (email: string, token: string) => Promise<{ success: boolean; error?: string }>;
   loginWithGoogle: () => Promise<void>;
+  resetPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
+  updatePassword: (newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  clearPasswordRecovery: () => void;
   register: (
     email: string,
     password: string,
     fullName: string,
     role: 'citizen' | 'worker'
-  ) => Promise<{ success: boolean; error?: string; requiresEmailConfirmation?: boolean }>;
+  ) => Promise<{ success: boolean; error?: string; requiresEmailConfirmation?: boolean; alreadyExists?: boolean }>;
   submitInstitutionalRequest: (
     payload: InstitutionalRequestPayload
   ) => Promise<{ success: boolean; error?: string; data?: any }>;
@@ -84,26 +96,42 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const AUTH_STORAGE_KEY = 'thermashield_session';
+const JUDGE_PREVIEW_STORAGE_KEY = 'thermashield_judge_preview';
+
+function readStoredJudgePreview(): UserProfile | null {
+  if (!isJudgePreviewEnabled) return null;
+  try {
+    const raw = sessionStorage.getItem(JUDGE_PREVIEW_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.id === 'string' &&
+      parsed.id.startsWith('judge_') &&
+      typeof parsed.role === 'string'
+    ) {
+      return parsed as UserProfile;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserProfile | null>(() => {
-    try {
-      const saved = localStorage.getItem(AUTH_STORAGE_KEY);
-      if (saved) {
-        return JSON.parse(saved);
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  });
+  // Never trust unverified localStorage profile before getSession() confirms a real session.
+  const [user, setUser] = useState<UserProfile | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isInitializing, setIsInitializing] = useState<boolean>(true);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const clearError = useCallback(() => setError(null), []);
+  const clearPasswordRecovery = useCallback(() => setIsPasswordRecovery(false), []);
 
   const getAuthToken = useCallback(async (): Promise<string | null> => {
+    if (!supabase) return null;
     try {
       const { data } = await supabase.auth.getSession();
       return data?.session?.access_token || null;
@@ -146,28 +174,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     // Try direct Supabase query
-    try {
-      const { data } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
+    if (supabase) {
+      try {
+        const { data } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', userId)
+          .maybeSingle();
 
-      if (data) {
-        return {
-          id: data.id,
-          email: data.email || email,
-          name: data.full_name || 'User',
-          role: data.role || 'citizen',
-          approval_status: data.approval_status || 'approved',
-          onboarding_completed: Boolean(data.onboarding_completed),
-          organization: data.organization,
-          department: data.department,
-          city: data.city,
-        };
+        if (data) {
+          return {
+            id: data.id,
+            email: data.email || email,
+            name: data.full_name || 'User',
+            role: data.role || 'citizen',
+            approval_status: data.approval_status || 'approved',
+            onboarding_completed: Boolean(data.onboarding_completed),
+            organization: data.organization,
+            department: data.department,
+            city: data.city,
+          };
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
 
     // Safe default profile: only 'worker' if requested during public registration, otherwise 'citizen'.
@@ -228,6 +258,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(profile);
     try {
       if (profile) {
+        sessionStorage.removeItem(JUDGE_PREVIEW_STORAGE_KEY);
         localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(profile));
       } else {
         localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -243,6 +274,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     async function initAuth() {
       setIsLoading(true);
+
+      if (!isSupabaseConfigured || !supabase) {
+        if (mounted) {
+          const storedPreview = readStoredJudgePreview();
+          if (storedPreview) {
+            setUser(storedPreview);
+          } else {
+            saveLocalUser(null);
+            setError('Authentication service is not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+          }
+          setIsLoading(false);
+          setIsInitializing(false);
+        }
+        return;
+      }
 
       // 1. Check for OAuth callback error parameters in URL query or hash
       try {
@@ -271,6 +317,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const { data: exchangeData, error: exchangeErr } = await supabase.auth.exchangeCodeForSession(authCode);
           if (exchangeErr) {
             console.warn('[AuthContext] Exchange code notice:', exchangeErr.message);
+            if (mounted) {
+              setError(
+                'Verification link could not be completed on this device/browser. Open the email link in the same browser where you requested it, or sign in with password/Google.'
+              );
+            }
+            if (window.history?.replaceState) {
+              window.history.replaceState({}, document.title, window.location.pathname + '#login');
+            }
           } else if (exchangeData?.session?.user && mounted) {
             const profile = await fetchProfileForUser(
               exchangeData.session.user.id,
@@ -280,6 +334,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (mounted) {
               saveLocalUser(profile);
               setIsLoading(false);
+              setIsInitializing(false);
               if (window.history?.replaceState) {
                 window.history.replaceState({}, document.title, window.location.pathname);
               }
@@ -299,6 +354,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         if (data?.session?.user && mounted) {
+          try {
+            sessionStorage.removeItem(JUDGE_PREVIEW_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
           const authUser = data.session.user;
           const profile = await fetchProfileForUser(
             authUser.id,
@@ -309,8 +369,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             saveLocalUser(profile);
           }
         } else if (mounted) {
-          // If no active Supabase session exists, clear any stale cached session
-          saveLocalUser(null);
+          // Restore same-tab Judge Preview ONLY if no real Supabase session exists
+          const storedPreview = readStoredJudgePreview();
+          if (storedPreview) {
+            try {
+              localStorage.removeItem(AUTH_STORAGE_KEY);
+            } catch {
+              // ignore
+            }
+            setUser(storedPreview);
+          } else {
+            // If no active Supabase session exists, clear any stale cached session
+            saveLocalUser(null);
+          }
         }
       } catch (err: any) {
         console.warn('[AuthContext] init error:', err);
@@ -320,42 +391,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } finally {
         if (mounted) {
           setIsLoading(false);
+          setIsInitializing(false);
         }
       }
     }
 
     initAuth();
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (!mounted) return;
+    const authListener = supabase
+      ? supabase.auth.onAuthStateChange(async (event, session) => {
+          if (!mounted) return;
 
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session?.user) {
-        setIsLoading(true);
-        const profile = await fetchProfileForUser(
-          session.user.id,
-          session.user.email || '',
-          session.user.user_metadata
-        );
-        if (mounted) {
-          saveLocalUser(profile);
-          setIsLoading(false);
-        }
-      } else if (event === 'SIGNED_OUT') {
-        if (mounted) {
-          saveLocalUser(null);
-          setIsLoading(false);
-        }
-      }
-    });
+          if (event === 'PASSWORD_RECOVERY') {
+            setIsPasswordRecovery(true);
+            setIsLoading(false);
+            return;
+          }
+
+          if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session?.user) {
+            setIsLoading(true);
+            const profile = await fetchProfileForUser(
+              session.user.id,
+              session.user.email || '',
+              session.user.user_metadata
+            );
+            if (mounted) {
+              saveLocalUser(profile);
+              setIsLoading(false);
+            }
+          } else if (event === 'SIGNED_OUT') {
+            if (mounted && !readStoredJudgePreview()) {
+              saveLocalUser(null);
+              setIsLoading(false);
+            }
+          }
+        })
+      : null;
 
     return () => {
       mounted = false;
-      authListener?.subscription?.unsubscribe();
+      authListener?.data?.subscription?.unsubscribe();
     };
   }, [fetchProfileForUser, saveLocalUser]);
 
   const refreshProfile = useCallback(async () => {
-    if (!user) return;
+    if (!user || user.id.startsWith('judge_')) return;
     try {
       const updated = await fetchProfileForUser(user.id, user.email);
       saveLocalUser(updated);
@@ -373,6 +453,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const trimmedEmail = email.trim();
       if (!trimmedEmail || !password) {
         const msg = 'Please enter both your email address and password.';
+        setError(msg);
+        setIsLoading(false);
+        return { success: false, error: msg };
+      }
+
+      if (!supabase) {
+        const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
         setError(msg);
         setIsLoading(false);
         return { success: false, error: msg };
@@ -421,6 +508,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setError(null);
     setIsLoading(true);
 
+    if (!supabase) {
+      const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+
     try {
       const { error: sbError } = await supabase.auth.signInWithOtp({
         email: email.trim(),
@@ -450,6 +544,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (email: string, token: string): Promise<{ success: boolean; error?: string }> => {
       setError(null);
       setIsLoading(true);
+
+      if (!supabase) {
+        const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
+        setError(msg);
+        setIsLoading(false);
+        return { success: false, error: msg };
+      }
 
       try {
         const { data, error: sbError } = await supabase.auth.verifyOtp({
@@ -492,6 +593,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setError(null);
     setIsLoading(true);
 
+    if (!supabase) {
+      setError('Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.');
+      setIsLoading(false);
+      return;
+    }
+
     try {
       const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
       const redirectUrl = window.location.origin;
@@ -514,12 +621,91 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // accounts.google.com blocks iframe rendering via X-Frame-Options: SAMEORIGIN.
       // Opening data.url in a top-level tab bypasses this restriction cleanly.
       if (isInIframe && data?.url) {
-        window.open(data.url, '_blank');
+        window.open(data.url, '_blank', 'noopener,noreferrer');
         setIsLoading(false);
       }
     } catch (err: any) {
       setError(err?.message || 'Failed to launch Google Sign-In.');
       setIsLoading(false);
+    }
+  }, []);
+
+  // Send Password Reset email via Supabase Auth
+  const resetPassword = useCallback(async (email: string): Promise<{ success: boolean; error?: string }> => {
+    setError(null);
+    setIsLoading(true);
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      const msg = 'Please enter your email address.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+
+    if (!supabase) {
+      const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+
+    try {
+      const { error: sbError } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+        redirectTo: window.location.origin,
+      });
+
+      if (sbError) {
+        setError(sbError.message);
+        setIsLoading(false);
+        return { success: false, error: sbError.message };
+      }
+
+      setIsLoading(false);
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to send password reset email.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+  }, []);
+
+  // Update Password after clicking Supabase recovery link
+  const updatePassword = useCallback(async (newPassword: string): Promise<{ success: boolean; error?: string }> => {
+    setError(null);
+    setIsLoading(true);
+
+    if (!newPassword || newPassword.length < 6) {
+      const msg = 'Password must be at least 6 characters long.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+
+    if (!supabase) {
+      const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
+    }
+
+    try {
+      const { error: sbError } = await supabase.auth.updateUser({ password: newPassword });
+      if (sbError) {
+        setError(sbError.message);
+        setIsLoading(false);
+        return { success: false, error: sbError.message };
+      }
+
+      setIsPasswordRecovery(false);
+      setIsLoading(false);
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to update password.';
+      setError(msg);
+      setIsLoading(false);
+      return { success: false, error: msg };
     }
   }, []);
 
@@ -530,7 +716,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       password: string,
       fullName: string,
       role: 'citizen' | 'worker' = 'citizen'
-    ): Promise<{ success: boolean; error?: string; requiresEmailConfirmation?: boolean }> => {
+    ): Promise<{ success: boolean; error?: string; requiresEmailConfirmation?: boolean; alreadyExists?: boolean }> => {
       setError(null);
       setIsLoading(true);
 
@@ -539,6 +725,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (!trimmedEmail || !password || !trimmedName) {
         const msg = 'Please fill in all required fields (Name, Email, Password).';
+        setError(msg);
+        setIsLoading(false);
+        return { success: false, error: msg };
+      }
+
+      if (!supabase) {
+        const msg = 'Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
         setError(msg);
         setIsLoading(false);
         return { success: false, error: msg };
@@ -558,12 +751,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
 
         if (sbError) {
-          setError(sbError.message);
+          const lower = (sbError.message || '').toLowerCase();
+          const isExisting =
+            lower.includes('already registered') ||
+            lower.includes('already exists') ||
+            lower.includes('user_already_exists');
+          const msg = isExisting
+            ? 'Account already exists for this email. Please sign in using Continue with Google, Forgot Password, or Email OTP instead.'
+            : sbError.message;
+          setError(msg);
           setIsLoading(false);
-          return { success: false, error: sbError.message };
+          return { success: false, error: msg, alreadyExists: isExisting };
         }
 
         if (data?.user) {
+          // Anti-enumeration check: Supabase returns an obfuscated user with identities: []
+          // and sends NO email when registering an email already linked to another account (e.g. Google OAuth).
+          if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+            const msg =
+              'Account already exists for this email (for example, via Google Sign-In). Please sign in using Continue with Google, Forgot Password, or Email OTP instead.';
+            setError(msg);
+            setIsLoading(false);
+            return { success: false, error: msg, alreadyExists: true };
+          }
+
           // If session is immediately available (email confirmation disabled or auto-confirmed)
           if (data.session) {
             const profile = await fetchProfileForUser(
@@ -633,69 +844,48 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { success: false, error: 'No authenticated user session found.' };
       }
 
+      if (user.id.startsWith('judge_')) {
+        return {
+          success: false,
+          error: 'Judge Preview is read-only — sign in with an approved institutional account to save changes.',
+        };
+      }
+
       setError(null);
       setIsLoading(true);
 
       const token = await getAuthToken();
+      if (!token) {
+        const msg = 'Your session token is unavailable. Please sign in again to complete onboarding.';
+        setError(msg);
+        setIsLoading(false);
+        return { success: false, error: msg };
+      }
 
       try {
-        let savedSuccessfully = false;
+        const res = await fetch('/api/auth/onboarding', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            ...payload,
+            city: payload.city || user.city || 'Pune',
+            organization: payload.organization || user.organization,
+            department: payload.department || user.department,
+          }),
+        });
 
-        if (token) {
-          const res = await fetch('/api/auth/onboarding', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              ...payload,
-              city: payload.city || user.city || 'Pune',
-              organization: payload.organization || user.organization,
-              department: payload.department || user.department,
-            }),
-          });
-
-          if (res.ok) {
-            savedSuccessfully = true;
-          } else {
-            const data = await res.json().catch(() => null);
-            console.warn('[AuthContext] Backend onboarding error:', data?.error);
-          }
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          const msg = data?.error || `Failed to save onboarding data (HTTP ${res.status}).`;
+          setError(msg);
+          setIsLoading(false);
+          return { success: false, error: msg };
         }
 
-        // Direct Supabase fallback if backend fails or table not synced
-        if (!savedSuccessfully) {
-          try {
-            const now = new Date().toISOString();
-            const { error: sbErr } = await supabase
-              .from('user_onboarding')
-              .upsert(
-                {
-                  user_id: user.id,
-                  ...payload,
-                  city: payload.city || user.city || 'Pune',
-                  organization: payload.organization || user.organization,
-                  department: payload.department || user.department,
-                  onboarding_completed: true,
-                  updated_at: now,
-                },
-                { onConflict: 'user_id' }
-              );
-
-            if (!sbErr) {
-              await supabase
-                .from('profiles')
-                .update({ onboarding_completed: true, updated_at: now })
-                .eq('id', user.id);
-              savedSuccessfully = true;
-            }
-          } catch (sbEx) {
-            console.warn('[AuthContext] Direct onboarding fallback error:', sbEx);
-          }
-        }
-
-        // Update local user state
+        // Update local user state only after backend confirms persistence
         const updatedUser: UserProfile = {
           ...user,
           onboarding_completed: true,
@@ -717,122 +907,107 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [user, getAuthToken, saveLocalUser]
   );
 
-  // Instant Demo Switcher for fast verification of all 5 roles
+  // Read-only Judge Preview switcher (enabled unless VITE_ENABLE_JUDGE_PREVIEW=false)
   const demoLogin = useCallback(
     async (role: UserRole): Promise<boolean> => {
+      if (!isJudgePreviewEnabled) {
+        setError('Judge Preview is disabled in this environment.');
+        return false;
+      }
+
       setIsLoading(true);
       setError(null);
 
-      let displayName = 'Authorized Citizen';
-      let email = 'citizen@thermashield.org';
-      let org = 'Community Climate Grid';
-      let dept = 'Public Safety';
-      let approval: ApprovalStatus = 'approved';
-
+      let label = 'Citizen';
       switch (role) {
         case 'citizen':
-          displayName = 'Aarav Sharma';
-          email = 'citizen.aarav@thermashield.org';
-          org = 'Citizen Heat Watch';
-          dept = 'Resident Member';
-          approval = 'approved';
+          label = 'Citizen';
           break;
         case 'worker':
-          displayName = 'Rajesh Pawar';
-          email = 'worker.rajesh@thermashield.org';
-          org = 'Urban Infrastructure Works';
-          dept = 'Civil Construction Field Crew';
-          approval = 'approved';
+          label = 'Outdoor Worker';
           break;
         case 'municipal':
-          displayName = 'Suresh Patil (Addl. Commissioner)';
-          email = 'director@pmc.gov.in';
-          org = 'Pune Municipal Corporation';
-          dept = 'Disaster Management & Climate Resilience Cell';
-          approval = 'approved';
+          label = 'Municipal';
           break;
         case 'healthcare':
-          displayName = 'Dr. Sunita Kulkarni (CMO)';
-          email = 'cmo@sgh-hospital.org';
-          org = 'Sassoon General Hospital';
-          dept = 'Department of Emergency Medicine';
-          approval = 'approved';
+          label = 'Healthcare';
           break;
         case 'disaster_management':
-          displayName = 'Commander R. V. Deshmukh';
-          email = 'commander@ddma-eoc.gov.in';
-          org = 'District Disaster Management Authority';
-          dept = 'Emergency Operations Command Center (EOC)';
-          approval = 'approved';
+          label = 'Disaster EOC';
           break;
       }
 
-      const demoUser: UserProfile = {
-        id: 'demo_' + role + '_' + Date.now().toString(36),
-        name: displayName,
-        email,
+      const previewUser: UserProfile = {
+        id: 'judge_' + role + '_' + Date.now().toString(36),
+        name: 'Judge Preview (' + label + ')',
+        email: 'preview-' + role + '@thermashield360.local',
         role,
-        approval_status: approval,
-        onboarding_completed: true, // demo users are pre-onboarded
-        organization: org,
-        department: dept,
+        approval_status: 'approved',
+        onboarding_completed: true,
+        organization: 'Read-Only Live Data Preview',
+        department: 'Evaluation Sandbox',
         city: 'Pune',
       };
 
-      // Persist in backend
       try {
-        await fetch('/api/auth/profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: demoUser.id,
-            email: demoUser.email,
-            full_name: demoUser.name,
-            role: demoUser.role,
-            approval_status: demoUser.approval_status,
-            onboarding_completed: demoUser.onboarding_completed,
-          }),
-        });
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+        sessionStorage.setItem(JUDGE_PREVIEW_STORAGE_KEY, JSON.stringify(previewUser));
       } catch {
-        // ignore
+        // ignore storage errors
       }
 
-      saveLocalUser(demoUser);
+      setUser(previewUser);
       setIsLoading(false);
       return true;
     },
-    [saveLocalUser]
+    []
   );
 
   const logout = useCallback(async () => {
     setIsLoading(true);
-    try {
-      await supabase.auth.signOut();
-    } catch {
-      // ignore
+    if (supabase) {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // ignore
+      }
     }
     saveLocalUser(null);
+    setIsPasswordRecovery(false);
     setError(null);
     try {
       localStorage.removeItem(AUTH_STORAGE_KEY);
       localStorage.removeItem('thermashield_workspace');
+      sessionStorage.removeItem(JUDGE_PREVIEW_STORAGE_KEY);
+      sessionStorage.removeItem('thermashield_booted');
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        window.history.replaceState(null, '', '#login');
+      }
     } catch {
       // ignore
     }
     setIsLoading(false);
   }, [saveLocalUser]);
 
+  const isJudgePreview = Boolean(user?.id?.startsWith('judge_'));
+
   return (
     <AuthContext.Provider
       value={{
         user,
         isAuthenticated: !!user,
+        isJudgePreview,
         isLoading,
+        isInitializing,
+        isPasswordRecovery,
         error,
         login,
         loginWithOtp,
         verifyOtp,
         loginWithGoogle,
+        resetPassword,
+        updatePassword,
+        clearPasswordRecovery,
         register,
         submitInstitutionalRequest,
         completeOnboarding,

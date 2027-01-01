@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { DataValidationCenter } from '../../components/data/DataValidationCenter.js';
 import { SourceDataTable } from '../../components/data/SourceDataTable.js';
+import { OfficialImdSachetCard } from '../../components/data/OfficialImdSachetCard.js';
+import { AiInsightButton } from '../../components/ai/AiInsightButton.js';
 
 export const MunicipalCommandCenterPage: React.FC = () => {
   const {
@@ -32,6 +34,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
     setSelectedWard,
     setActiveMunicipalPage,
     isRefreshing,
+    apiError,
     refreshMunicipalData,
   } = useMunicipal();
 
@@ -39,10 +42,53 @@ export const MunicipalCommandCenterPage: React.FC = () => {
   const [showValidationCenter, setShowValidationCenter] = useState(false);
   const [previewMapView, setPreviewMapView] = useState<'real' | 'vector'>('real');
 
+  // Error / Unavailable state (prevents infinite spinner on HTTP 503 or network failure)
+  if (!summary && apiError) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[420px] px-4 text-center gap-4">
+        <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+          <AlertTriangle className="w-6 h-6" />
+        </div>
+        <div className="space-y-1 max-w-md">
+          <p className="font-bold text-slate-900 text-base">Municipal Command Feed Unavailable</p>
+          <p className="text-xs text-slate-500 leading-relaxed">{apiError}</p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => void refreshMunicipalData()}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{isRefreshing ? 'Retrying…' : 'Retry Connection'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowValidationCenter(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold border border-slate-200 transition-all cursor-pointer"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Inspect Data Sources</span>
+          </button>
+        </div>
+        {showValidationCenter && (
+          <DataValidationCenter
+            isModal
+            onClose={() => setShowValidationCenter(false)}
+            lat={18.5204}
+            lng={73.8567}
+            locationName="Pune Municipal Corporation"
+          />
+        )}
+      </div>
+    );
+  }
+
   // Loading state
   if (!summary) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[460px] text-slate-500 text-sm gap-3">
+      <div className="flex flex-col items-center justify-center min-h-[460px] text-slate-500 text-sm gap-3 px-4 text-center">
         <div className="w-8 h-8 border-3 border-orange-500 border-t-transparent rounded-full animate-spin"></div>
         <p className="font-bold text-slate-700 text-base">Connecting to Municipal Command Center Feed...</p>
         <p className="text-xs text-slate-400">Loading Municipal Corporation heat risk telemetry</p>
@@ -145,22 +191,26 @@ export const MunicipalCommandCenterPage: React.FC = () => {
           <div className="my-3">
             <div className="flex items-baseline gap-2">
               <span className="text-3xl font-black text-orange-600 tracking-tight">
-                {summary.currentHeatRisk || 'Warning'}
+                {summary.currentHeatRisk ?? 'N/A'}
               </span>
               <span className="text-xs font-bold text-slate-400">
-                ({summary.currentRiskScore || 78}/100)
+                {summary.currentRiskScore !== null && summary.currentRiskScore !== undefined
+                  ? `(${summary.currentRiskScore}/100)`
+                  : '(N/A)'}
               </span>
             </div>
             <p className="text-[11px] text-slate-500 font-medium mt-1 leading-snug">
-              Elevated thermal strain across central urban and industrial corridors.
+              {summary.currentHeatRisk
+                ? 'Model-derived thermal strain indicator across monitored corridors.'
+                : 'Live heat-risk score not available.'}
             </p>
           </div>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
             <span className="text-slate-400">Status</span>
-            <span className="font-bold text-orange-600 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse"></span>
-              Warning Active
+            <span className={`font-bold flex items-center gap-1 ${summary.currentHeatRisk ? 'text-orange-600' : 'text-slate-500'}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${summary.currentHeatRisk ? 'bg-orange-500 animate-pulse' : 'bg-slate-400'}`}></span>
+              {summary.currentHeatRisk ? summary.currentHeatRisk : 'Unavailable'}
             </span>
           </div>
         </div>
@@ -177,20 +227,28 @@ export const MunicipalCommandCenterPage: React.FC = () => {
           <div className="my-3">
             <div className="flex items-baseline gap-1.5">
               <span className="text-3xl font-black text-rose-600 tracking-tight">
-                {summary.highRiskWardsCount || 3}
+                {summary.highRiskWardsCount !== null && summary.highRiskWardsCount !== undefined
+                  ? summary.highRiskWardsCount
+                  : 'N/A'}
               </span>
               <span className="text-base font-bold text-slate-400">
-                / {summary.totalWardsCount || 6} Monitored Wards
+                / {summary.totalWardsCount !== null && summary.totalWardsCount !== undefined ? summary.totalWardsCount : '—'} Monitored Wards
               </span>
             </div>
             <p className="text-[11px] text-slate-500 font-medium mt-1 leading-snug">
-              Kasba Peth, Hadapsar, and Swargate exceed safety thresholds.
+              {priorityWard ? `Top priority: ${priorityWard.name}.` : 'Awaiting ward-level risk breakdown.'}
             </p>
           </div>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
             <span className="text-slate-400">Status</span>
-            <span className="font-bold text-rose-600">Immediate Attention</span>
+            <span className={`font-bold ${summary.highRiskWardsCount && summary.highRiskWardsCount > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
+              {summary.highRiskWardsCount === null || summary.highRiskWardsCount === undefined
+                ? 'Unavailable'
+                : summary.highRiskWardsCount > 0
+                ? 'Attention Needed'
+                : 'None Flagged'}
+            </span>
           </div>
         </div>
 
@@ -206,18 +264,30 @@ export const MunicipalCommandCenterPage: React.FC = () => {
           <div className="my-3">
             <div className="flex items-baseline gap-1.5">
               <span className="text-3xl font-black text-slate-900 tracking-tight">
-                {(summary.totalProtectionGap || 10770).toLocaleString()}
+                {summary.totalProtectionGap !== null && summary.totalProtectionGap !== undefined
+                  ? summary.totalProtectionGap.toLocaleString()
+                  : 'N/A'}
               </span>
-              <span className="text-xs font-bold text-amber-700">Citizens</span>
+              {summary.totalProtectionGap !== null && summary.totalProtectionGap !== undefined && (
+                <span className="text-xs font-bold text-amber-700">Citizens</span>
+              )}
             </div>
             <p className="text-[11px] text-slate-500 font-medium mt-1 leading-snug">
-              Unserved citizens exceeding available cooling & hydration infrastructure.
+              {summary.totalProtectionGap !== null && summary.totalProtectionGap !== undefined
+                ? 'Estimated gap vs registered cooling & hydration capacity.'
+                : 'Protection demand model not available.'}
             </p>
           </div>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
             <span className="text-slate-400">Status</span>
-            <span className="font-bold text-amber-700">Deficit Active</span>
+            <span className={`font-bold ${summary.totalProtectionGap !== null && summary.totalProtectionGap !== undefined && summary.totalProtectionGap > 0 ? 'text-amber-700' : 'text-slate-500'}`}>
+              {summary.totalProtectionGap === null || summary.totalProtectionGap === undefined
+                ? 'Unavailable'
+                : summary.totalProtectionGap > 0
+                ? 'Deficit Active'
+                : 'No Deficit'}
+            </span>
           </div>
         </div>
 
@@ -232,16 +302,20 @@ export const MunicipalCommandCenterPage: React.FC = () => {
 
           <div className="my-3">
             <span className="text-lg font-black text-slate-900 line-clamp-1">
-              Deploy Water Support
+              {priorityWard?.recommendedAction || 'No validated action'}
             </span>
             <p className="text-[11px] text-slate-500 font-medium mt-1 leading-snug">
-              Ward 21 (Kasba Peth) — Deploy cooling and water support during peak-risk window.
+              {priorityWard
+                ? `${priorityWard.name} — priority intervention queue.`
+                : 'Connect verified municipal action data to populate.'}
             </p>
           </div>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
             <span className="text-slate-400">Affected</span>
-            <span className="font-bold text-blue-700">Ward 21 (Kasba Peth)</span>
+            <span className="font-bold text-blue-700">
+              {priorityWard ? priorityWard.name : '—'}
+            </span>
           </div>
         </div>
       </div>
@@ -292,7 +366,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                 {item.riskLevel}
               </span>
               <span className="text-[10px] text-slate-400 mt-1 font-medium">
-                {idx === 0 ? 'Peak Window' : idx === 1 ? '+0.4°C Trend' : 'Thermal Strain'}
+                {item.date || `Forecast Day ${idx + 1}`}
               </span>
             </div>
           ))}
@@ -313,7 +387,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                     GEOGRAPHIC OVERVIEW
                   </span>
                   <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
-                    DEMO / MODELLED
+                    {wards.length > 0 ? 'MODELLED / GIS PREVIEW' : 'UNAVAILABLE'}
                   </span>
                 </div>
                 <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
@@ -494,7 +568,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                     WHERE:
                   </span>
                   <p className="font-bold text-slate-900 mt-0.5">
-                    Ward 21 (Kasba Peth) — Mandai & Transit Hubs
+                    {displayedWard ? `${displayedWard.name}` : 'No ward selected'}
                   </p>
                 </div>
 
@@ -503,7 +577,7 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                     WHEN:
                   </span>
                   <p className="font-bold text-slate-900 mt-0.5">
-                    Peak-risk hours (11:30 AM – 4:30 PM)
+                    Peak-risk window from live forecast (check Actions queue)
                   </p>
                 </div>
               </div>
@@ -513,7 +587,9 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                   WHY:
                 </span>
                 <p className="font-semibold text-amber-950 mt-0.5">
-                  High thermal stress (WBGT 31.8°C) + acute protection shortfall for vulnerable market vendors
+                  {displayedWard?.wbgt !== null && displayedWard?.wbgt !== undefined
+                    ? `Calculated WBGT ${displayedWard.wbgt}°C (${displayedWard.riskLevel}) — review verified action queue before deploying.`
+                    : 'Live ward WBGT unavailable — check Data Validation Center before deploying.'}
                 </p>
               </div>
             </div>
@@ -543,19 +619,20 @@ export const MunicipalCommandCenterPage: React.FC = () => {
                   Active Municipal Alert
                 </h3>
               </div>
-              <span className="flex items-center gap-1.5 text-[10px] font-black text-rose-700 bg-rose-100 px-2.5 py-0.5 rounded-full border border-rose-200">
-                <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse"></span>
-                ACTIVE
+              <span className="flex items-center gap-1.5 text-[10px] font-black text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200">
+                {displayedWard?.riskLevel === 'Critical' || displayedWard?.riskLevel === 'High' ? 'REVIEW NEEDED' : 'CHECK ALERTS'}
               </span>
             </div>
 
             <div className="space-y-3">
               <div>
                 <h4 className="text-base font-black text-slate-900 tracking-tight">
-                  WARD 21 (KASBA PETH) — HIGH HUMAN HEAT RISK
+                  {displayedWard
+                    ? `${displayedWard.name.toUpperCase()} — ${displayedWard.riskLevel.toUpperCase()} HEAT RISK`
+                    : 'SELECT A WARD TO VIEW ALERT STATUS'}
                 </h4>
                 <p className="text-xs text-slate-600 font-medium mt-1 leading-relaxed">
-                  High thermal stress + vulnerable exposure + protection shortfall in central pedestrian corridor.
+                  Review live municipal alerts, NDMA SACHET CAP bulletins, and IMD district nowcasts before issuing public directives.
                 </p>
               </div>
 
@@ -582,6 +659,21 @@ export const MunicipalCommandCenterPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <AiInsightButton
+        surface="municipal_action"
+        role="municipal"
+        lat={displayedWard?.center ? displayedWard.center[0] : undefined}
+        lng={displayedWard?.center ? displayedWard.center[1] : undefined}
+        locationName={displayedWard?.name}
+        label="AI Ward Priority Brief"
+      />
+
+      <OfficialImdSachetCard
+        lat={displayedWard?.center ? displayedWard.center[0] : undefined}
+        lng={displayedWard?.center ? displayedWard.center[1] : undefined}
+        compact
+      />
 
       {/* ============================================================ */}
       {/* DATA SOURCE & VALIDATION PROVENANCE TABLE                    */}

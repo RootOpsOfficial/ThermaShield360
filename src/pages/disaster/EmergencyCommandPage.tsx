@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import { DataValidationCenter } from '../../components/data/DataValidationCenter.js';
 import { SourceDataTable } from '../../components/data/SourceDataTable.js';
+import { OfficialImdSachetCard } from '../../components/data/OfficialImdSachetCard.js';
+import { AiInsightButton } from '../../components/ai/AiInsightButton.js';
 
 const RESPONSE_STAGES: RegionalResponseStage[] = [
   'MONITOR',
@@ -152,7 +154,7 @@ export const EmergencyCommandPage: React.FC = () => {
             REGIONAL EMERGENCY DECISION FLOW
           </span>
           <span className="text-[11px] font-bold text-red-700">
-            Current Active Posture: {currentResponseStage}
+            Current Active Posture: {currentResponseStage ?? 'Not available'}
           </span>
         </div>
 
@@ -215,7 +217,7 @@ export const EmergencyCommandPage: React.FC = () => {
             {summary.regionalHeatStatus.tier}
           </p>
           <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-500">
-            <span>Trend: {summary.regionalHeatStatus.trend}</span>
+            <span>Trend: {summary.regionalHeatStatus.trend ?? 'Not available'}</span>
             <span className="text-red-700 font-bold group-hover:underline flex items-center gap-0.5">
               <span>Inspect</span>
               <ArrowRight className="w-2.5 h-2.5" />
@@ -286,7 +288,7 @@ export const EmergencyCommandPage: React.FC = () => {
             ~{summary.healthImpact.estimatedDailyExcessAdmissions} excess admissions/day
           </p>
           <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-500">
-            <span>Trend: {summary.healthImpact.trend}</span>
+            <span>Trend: {summary.healthImpact.trend ?? 'Not available'}</span>
             <span className="text-rose-700 font-bold group-hover:underline flex items-center gap-0.5">
               <span>Epidemic View</span>
               <ArrowRight className="w-2.5 h-2.5" />
@@ -774,6 +776,21 @@ export const EmergencyCommandPage: React.FC = () => {
 
 
       </div>
+
+      <AiInsightButton
+        surface="disaster_sitrep"
+        role="disaster"
+        lat={selectedRegion?.center?.lat}
+        lng={selectedRegion?.center?.lng}
+        locationName={selectedRegion?.name}
+        label="AI Executive SitRep Brief"
+      />
+
+      <OfficialImdSachetCard
+        lat={selectedRegion?.center?.lat}
+        lng={selectedRegion?.center?.lng}
+        compact={false}
+      />
 
       {/* ============================================================ */}
       {/* DATA SOURCE & VALIDATION PROVENANCE TABLE                    */}

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { fmtInt, fmtThousands, fmtSignedPct, fmtOrNA } from '../../lib/fmt.js';
 import { useHealthcare } from '../../context/HealthcareContext.js';
 import { LocationHeatRiskMap } from '../../components/healthcare/LocationHeatRiskMap.js';
+import { ThermalRiskMap, type ThermalRiskMapHospital } from '../../components/maps/ThermalRiskMap.js';
 import {
   Users,
   ArrowRight,
@@ -59,7 +60,13 @@ const InfoTooltip: React.FC<{ text: string }> = ({ text }) => {
   );
 };
 
-export const HighRiskAreasPage: React.FC = () => {
+export type HighRiskAreasSection = 'areas' | 'vulnerability';
+
+interface HighRiskAreasPageProps {
+  initialSection?: HighRiskAreasSection;
+}
+
+export const HighRiskAreasPage: React.FC<HighRiskAreasPageProps> = ({ initialSection = 'areas' }) => {
   const {
     summary,
     selectedRiskArea,
@@ -72,6 +79,68 @@ export const HighRiskAreasPage: React.FC = () => {
   } = useHealthcare();
 
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
+  const [activeSection, setActiveSection] = useState<HighRiskAreasSection>(initialSection);
+
+  useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
+  const [nearbyHospitals, setNearbyHospitals] = useState<ThermalRiskMapHospital[]>([]);
+  const [hospitalsLoading, setHospitalsLoading] = useState(false);
+  const [hospitalsError, setHospitalsError] = useState<string | null>(null);
+
+  const hasValidCoords =
+    Number.isFinite(currentLocation?.lat) &&
+    Number.isFinite(currentLocation?.lng) &&
+    !(currentLocation.lat === 0 && currentLocation.lng === 0);
+
+  useEffect(() => {
+    if (!hasValidCoords) {
+      setNearbyHospitals([]);
+      setHospitalsError(null);
+      return;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    setHospitalsLoading(true);
+    setHospitalsError(null);
+
+    fetch(
+      `/api/healthcare/nearby?lat=${encodeURIComponent(currentLocation.lat)}&lng=${encodeURIComponent(currentLocation.lng)}&radius=8000`,
+      { signal: controller.signal }
+    )
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data) => {
+        if (cancelled || controller.signal.aborted) return;
+        const list = Array.isArray(data) ? data : [];
+        const mapped: ThermalRiskMapHospital[] = list
+          .filter((h: any) => typeof h?.lat === 'number' && typeof h?.lng === 'number' && Number.isFinite(h.lat) && Number.isFinite(h.lng))
+          .map((h: any) => ({
+            id: String(h.id || `${h.lat}_${h.lng}`),
+            name: String(h.name || 'Healthcare Facility'),
+            lat: h.lat,
+            lng: h.lng,
+            distanceKm: typeof h.distanceKm === 'number' ? h.distanceKm : null,
+            type: h.type ? String(h.type) : undefined,
+            phone: h.phone ? String(h.phone) : undefined,
+          }));
+        setNearbyHospitals(mapped);
+        setHospitalsLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled || controller.signal.aborted || err?.name === 'AbortError') return;
+        setNearbyHospitals([]);
+        setHospitalsError('Nearby healthcare facility feed is temporarily unavailable.');
+        setHospitalsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [hasValidCoords, currentLocation?.lat, currentLocation?.lng]);
 
   const locationDemandDrivers = summary?.locationDemandDrivers;
   const areas = summary?.highRiskAreas || [];
@@ -123,25 +192,49 @@ export const HighRiskAreasPage: React.FC = () => {
           </button>
 
           <button
-            onClick={() => setActiveHealthcarePage('vulnerability')}
+            onClick={() => setActiveHealthcarePage('facility-readiness')}
             className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-black text-white text-xs font-bold shadow-xs transition-all"
           >
             <Users className="w-3.5 h-3.5 text-orange-400" />
-            <span>Vulnerability Breakdown</span>
+            <span>Readiness &amp; Capacity</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
+      {/* Section Switcher: High-Risk Areas vs Vulnerability Profile */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-white rounded-2xl p-2 border border-black/5 shadow-xs">
+        {([
+          { id: 'areas', label: 'High-Risk Areas Map', page: 'risk-areas' },
+          { id: 'vulnerability', label: 'Vulnerability & Demand Drivers', page: 'vulnerability' },
+        ] as const).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => {
+              setActiveSection(tab.id);
+              setActiveHealthcarePage(tab.page);
+            }}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeSection === tab.id
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {/* ============================================================ */}
       {/* LOCATION HEAT RISK MAP & CHECKER (FROM COMMAND CENTER)        */}
       {/* ============================================================ */}
-      <LocationHeatRiskMap />
+      {activeSection === 'areas' && <LocationHeatRiskMap />}
 
       {/* ============================================================ */}
       {/* HEALTH DEMAND RISK & TELEMETRY DRIVERS (FROM COMMAND CENTER) */}
       {/* ============================================================ */}
-      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs">
+      <div className={`bg-white rounded-3xl p-5 sm:p-6 border shadow-xs ${activeSection === 'vulnerability' ? 'border-emerald-400 ring-2 ring-emerald-200/70' : 'border-slate-200/80'}`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 mb-3 gap-2">
           <div>
             <div className="flex flex-wrap items-center gap-1.5 mb-1">
@@ -199,7 +292,7 @@ export const HighRiskAreasPage: React.FC = () => {
             <div className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80">
               <span className="text-[10px] font-bold text-slate-600 block uppercase">Thermal WBGT</span>
               <span className="text-sm font-black text-slate-900 mt-0.5 block">
-                {locationDemandDrivers.wbgt.toFixed(1)}°C
+                {locationDemandDrivers.wbgt !== null ? `${locationDemandDrivers.wbgt.toFixed(1)}°C` : 'N/A'}
               </span>
               <span
                 className={`text-[10px] font-extrabold ${
@@ -253,6 +346,70 @@ export const HighRiskAreasPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Interactive Thermal Risk & Nearby Hospitals Map (Free Basemaps) */}
+      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
+              LIVE HEAT &amp; HOSPITAL OVERLAY
+            </span>
+            <h3 className="text-base font-bold text-slate-900 mt-0.5">
+              Thermal Risk &amp; Nearby Healthcare Facilities (8 km)
+            </h3>
+          </div>
+          <span className="text-[11px] font-semibold text-slate-500">
+            {hospitalsLoading
+              ? 'Loading nearby facilities…'
+              : hospitalsError
+              ? hospitalsError
+              : `${nearbyHospitals.length} facilities found`}
+          </span>
+        </div>
+        <ThermalRiskMap
+          role="healthcare"
+          initialLat={hasValidCoords ? currentLocation.lat : undefined}
+          initialLon={hasValidCoords ? currentLocation.lng : undefined}
+          hospitals={nearbyHospitals}
+          heightClass="h-[380px]"
+        />
+      </div>
+
+      {/* Aggregate Vulnerable Population Summary (merged from VulnerablePopulationPage) */}
+      {areas.length > 0 && (() => {
+        const sumNullable = (vals: Array<number | null | undefined>) => {
+          const finite = vals.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+          return finite.length > 0 ? finite.reduce((a, b) => a + b, 0) : null;
+        };
+        const aggTotal = sumNullable(areas.map((a) => a.totalVulnerable ?? a.vulnerablePopulation));
+        const aggSeniors = sumNullable(areas.map((a) => a.seniors65Plus ?? a.vulnerabilityBreakdown?.elderly65Plus));
+        const aggWorkers = sumNullable(areas.map((a) => a.outdoorWorkers ?? a.vulnerabilityBreakdown?.outdoorWorkers));
+        const aggChronic = sumNullable(areas.map((a) => a.chronicComorbidities ?? a.vulnerabilityBreakdown?.chronicConditions));
+        return (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white rounded-3xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">Total At-Risk</span>
+              <span className="text-2xl font-black text-slate-900 mt-1 block">{aggTotal !== null ? fmtInt(aggTotal) : '—'}</span>
+              <span className="text-[10px] text-slate-500">Aggregated across {areas.length} monitored areas</span>
+            </div>
+            <div className="bg-white rounded-3xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">Elderly (65+)</span>
+              <span className="text-2xl font-black text-rose-600 mt-1 block">{aggSeniors !== null ? fmtInt(aggSeniors) : '—'}</span>
+              <span className="text-[10px] text-slate-500">Impaired thermoregulation cohort</span>
+            </div>
+            <div className="bg-white rounded-3xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">Outdoor Workers</span>
+              <span className="text-2xl font-black text-amber-700 mt-1 block">{aggWorkers !== null ? fmtInt(aggWorkers) : '—'}</span>
+              <span className="text-[10px] text-slate-500">High direct solar exposure cohort</span>
+            </div>
+            <div className="bg-white rounded-3xl p-4 border border-slate-200/80 shadow-xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">Chronic Conditions</span>
+              <span className="text-2xl font-black text-blue-700 mt-1 block">{aggChronic !== null ? fmtInt(aggChronic) : '—'}</span>
+              <span className="text-[10px] text-slate-500">Cardiovascular, renal &amp; diabetic</span>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ============================================================ */}
       {/* WARD-LEVEL VULNERABILITY + HEALTH RISK DISPLAY SECTION       */}
@@ -389,7 +546,7 @@ export const HighRiskAreasPage: React.FC = () => {
                   <InfoTooltip text="Estimated number of people belonging to one or more configured heat-vulnerable groups. Overlap between groups is accounted for where possible." />
                 </span>
                 <span className="text-lg font-black text-rose-700 my-1 block">
-                  {(activeArea.totalVulnerable || activeArea.vulnerablePopulation || 0).toLocaleString()}
+                  {(activeArea.totalVulnerable ?? activeArea.vulnerablePopulation) != null ? fmtInt(activeArea.totalVulnerable ?? activeArea.vulnerablePopulation) : '—'}
                 </span>
                 <span className="text-[9px] font-bold text-rose-800 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
                   {activeArea.sources?.totalVulnerable || 'THERMASHIELD ESTIMATED'}
@@ -401,7 +558,7 @@ export const HighRiskAreasPage: React.FC = () => {
                   Seniors (65+)
                 </span>
                 <span className="text-lg font-black text-slate-900 my-1 block">
-                  {(activeArea.seniors65Plus || activeArea.vulnerabilityBreakdown?.elderly65Plus || 0).toLocaleString()}
+                  {(activeArea.seniors65Plus ?? activeArea.vulnerabilityBreakdown?.elderly65Plus) != null ? fmtInt(activeArea.seniors65Plus ?? activeArea.vulnerabilityBreakdown?.elderly65Plus) : '—'}
                 </span>
                 <span className="text-[9px] font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
                   {activeArea.sources?.seniors65Plus || 'OFFICIAL CENSUS 2011'}
@@ -414,7 +571,7 @@ export const HighRiskAreasPage: React.FC = () => {
                   <InfoTooltip text="Estimated from available occupational/workforce data when direct ward-level outdoor-worker records are unavailable." />
                 </span>
                 <span className="text-lg font-black text-slate-900 my-1 block">
-                  {(activeArea.outdoorWorkers || activeArea.vulnerabilityBreakdown?.outdoorWorkers || 0).toLocaleString()}
+                  {(activeArea.outdoorWorkers ?? activeArea.vulnerabilityBreakdown?.outdoorWorkers) != null ? fmtInt(activeArea.outdoorWorkers ?? activeArea.vulnerabilityBreakdown?.outdoorWorkers) : '—'}
                 </span>
                 <span className="text-[9px] font-bold text-blue-800 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
                   {activeArea.sources?.outdoorWorkers || 'ESTIMATED OUTDOOR-EXPOSED WORKERS'}
@@ -427,7 +584,7 @@ export const HighRiskAreasPage: React.FC = () => {
                   <InfoTooltip text="Source-dependent health estimate. Ward-level values are used when authorized data is available; otherwise an appropriately labelled geographic estimate is shown." />
                 </span>
                 <span className="text-lg font-black text-slate-900 my-1 block">
-                  {(activeArea.chronicComorbidities || activeArea.vulnerabilityBreakdown?.chronicConditions || 0).toLocaleString()}
+                  {(activeArea.chronicComorbidities ?? activeArea.vulnerabilityBreakdown?.chronicConditions) != null ? fmtInt(activeArea.chronicComorbidities ?? activeArea.vulnerabilityBreakdown?.chronicConditions) : '—'}
                 </span>
                 <span className="text-[9px] font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
                   {activeArea.sources?.chronicComorbidities || 'DISTRICT HEALTH ESTIMATE'}
@@ -552,10 +709,10 @@ export const HighRiskAreasPage: React.FC = () => {
           {areas.length > 0 ? (
             areas.map((ward, idx) => {
               const isSelected = activeArea?.wardId === ward.wardId;
-              const totalVuln = ward.totalVulnerable || ward.vulnerablePopulation || 0;
-              const seniors = ward.seniors65Plus || ward.vulnerabilityBreakdown?.elderly65Plus || 0;
-              const outdoor = ward.outdoorWorkers || ward.vulnerabilityBreakdown?.outdoorWorkers || 0;
-              const chronic = ward.chronicComorbidities || ward.vulnerabilityBreakdown?.chronicConditions || 0;
+              const totalVuln = ward.totalVulnerable ?? ward.vulnerablePopulation ?? null;
+              const seniors = ward.seniors65Plus ?? ward.vulnerabilityBreakdown?.elderly65Plus ?? null;
+              const outdoor = ward.outdoorWorkers ?? ward.vulnerabilityBreakdown?.outdoorWorkers ?? null;
+              const chronic = ward.chronicComorbidities ?? ward.vulnerabilityBreakdown?.chronicConditions ?? null;
 
               return (
                 <div
@@ -614,7 +771,7 @@ export const HighRiskAreasPage: React.FC = () => {
                         <InfoTooltip text="Estimated number of people belonging to one or more configured heat-vulnerable groups. Overlap between groups is accounted for where possible." />
                       </span>
                       <span className="text-base sm:text-lg font-black text-rose-700 my-0.5 block">
-                        {totalVuln.toLocaleString()}
+                        {totalVuln != null ? fmtInt(totalVuln) : '—'}
                       </span>
                       <span className="text-[9px] font-bold text-rose-800 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 truncate">
                         {ward.sources?.totalVulnerable || 'THERMASHIELD ESTIMATED'}
@@ -627,7 +784,7 @@ export const HighRiskAreasPage: React.FC = () => {
                         SENIORS (65+)
                       </span>
                       <span className="text-base sm:text-lg font-black text-slate-900 my-0.5 block">
-                        {seniors.toLocaleString()}
+                        {seniors != null ? fmtInt(seniors) : '—'}
                       </span>
                       <span className="text-[9px] font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 truncate">
                         {ward.sources?.seniors65Plus || 'OFFICIAL CENSUS 2011'}
@@ -641,7 +798,7 @@ export const HighRiskAreasPage: React.FC = () => {
                         <InfoTooltip text="Estimated from available occupational/workforce data when direct ward-level outdoor-worker records are unavailable." />
                       </span>
                       <span className="text-base sm:text-lg font-black text-slate-900 my-0.5 block">
-                        {outdoor.toLocaleString()}
+                        {outdoor != null ? fmtInt(outdoor) : '—'}
                       </span>
                       <span className="text-[9px] font-bold text-blue-800 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 truncate">
                         {ward.sources?.outdoorWorkers || 'ESTIMATED OUTDOOR-EXPOSED WORKERS'}
@@ -655,7 +812,7 @@ export const HighRiskAreasPage: React.FC = () => {
                         <InfoTooltip text="Source-dependent health estimate. Ward-level values are used when authorized data is available; otherwise an appropriately labelled geographic estimate is shown." />
                       </span>
                       <span className="text-base sm:text-lg font-black text-slate-900 my-0.5 block">
-                        {chronic.toLocaleString()}
+                        {chronic != null ? fmtInt(chronic) : '—'}
                       </span>
                       <span className="text-[9px] font-bold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 truncate">
                         {ward.sources?.chronicComorbidities || 'DISTRICT HEALTH ESTIMATE'}

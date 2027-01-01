@@ -80,7 +80,7 @@ export const AlertsPage: React.FC = () => {
     ? primaryAlert.peakPeriod
     : primaryAlert?.when
     ? primaryAlert.when.replace(/Expected:\s*/i, '')
-    : '12:30 PM – 4:30 PM';
+    : 'Window unavailable';
 
   // Loading skeleton state
   if (isLoading) {
@@ -147,7 +147,7 @@ export const AlertsPage: React.FC = () => {
         {
           priority: 'PRIORITY 1',
           title: 'Avoid unnecessary outdoor activity',
-          desc: 'Stay indoors during peak heat hours (12:30 PM – 4:30 PM).',
+          desc: `Stay indoors during peak heat hours (${timePeriod}).`,
           icon: AlertTriangle,
           bgClass: 'bg-red-50/60 border-red-200 text-red-950',
           badgeClass: 'bg-red-600 text-white',

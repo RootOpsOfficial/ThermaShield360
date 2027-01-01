@@ -2,9 +2,15 @@ services:
   - type: web
     name: thermashield-360
     env: node
+    # NOTE (approval required before changing):
+    # - plan: free spins down on idle (wipes in-memory caches, rate limits, healthcare workspace
+    #   state, and municipal fallback stores) and provides NO static outbound IPv4 (required if
+    #   direct api.imd.gov.in IP whitelisting is later enabled).
+    # - region: oregon — verify against intended Singapore region in the Render dashboard.
     plan: free
     region: oregon
-    buildCommand: npm install && npm run build
+    # --include=dev ensures vite/esbuild/typescript build tools install even when NODE_ENV=production.
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /health
     autoDeploy: true
@@ -19,6 +25,8 @@ services:
         sync: false
       - key: FRONTEND_URL
         sync: false
+      - key: ALLOWED_ORIGIN_PATTERNS
+        sync: false
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
@@ -29,12 +37,14 @@ services:
         sync: false
       - key: GOOGLE_MAPS_API_KEY
         sync: false
-      - key: VITE_GOOGLE_MAPS_API_KEY
+      - key: GOOGLE_PLACES_API_KEY
         sync: false
-      - key: CARTO_API_KEY
+      - key: VITE_GOOGLE_MAPS_API_KEY
         sync: false
       - key: VITE_CARTO_API_KEY
         sync: false
+      - key: PROVIDER_REQUEST_TIMEOUT_MS
+        value: 6000
       - key: COPERNICUS_CDS_URL
         value: https://cds.climate.copernicus.eu/api
       - key: COPERNICUS_CDS_API_KEY

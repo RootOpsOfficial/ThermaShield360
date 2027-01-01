@@ -1,4 +1,7 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useAuth } from './AuthContext.js';
+import { useWorkspace } from './WorkspaceContext.js';
+import { supabase } from '../lib/supabase.js';
 import {
   HealthcareNavPage,
   HealthcareSummary,
@@ -35,15 +38,19 @@ interface HealthcareContextType {
   setUserRole: (role: 'authorized' | 'readonly') => void;
   refreshHealthcareData: () => Promise<void>;
   updateFacilityProfile: (updates: Partial<FacilityProfileData>, updatedBy?: string) => Promise<void>;
-  toggleDemoMode: (enable: boolean) => Promise<void>;
   toggleChecklistItem: (id: string, isReady: boolean) => Promise<void>;
   settings: HealthcareSettings | null;
   updateSettings: (updates: Partial<HealthcareSettings>) => Promise<void>;
 }
 
+const JUDGE_PREVIEW_READONLY_MSG =
+  'Judge Preview is read-only — sign in with an approved healthcare account to save changes.';
+
 const HealthcareContext = createContext<HealthcareContextType | undefined>(undefined);
 
 export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthenticated, isJudgePreview } = useAuth();
+  const { workspace } = useWorkspace();
   const [activeHealthcarePage, setActiveHealthcarePageState] = useState<HealthcareNavPage>('command-center');
   const [summary, setSummary] = useState<HealthcareSummary | null>(null);
   const [facilityProfile, setFacilityProfile] = useState<FacilityProfileData | null>(null);
@@ -54,12 +61,14 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [apiError, setApiError] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<'authorized' | 'readonly'>('authorized');
   const [isLocatingGps, setIsLocatingGps] = useState<boolean>(false);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const fetchRequestIdRef = useRef<number>(0);
 
   const [currentLocation, setCurrentLocation] = useState<ActiveLocationState>({
-    name: 'Gangapur Road, Canada Corner, Nashik',
-    shortName: 'Gangapur Road, Nashik',
-    lat: 20.0082,
-    lng: 73.7691,
+    name: 'No location selected',
+    shortName: 'Select location',
+    lat: NaN,
+    lng: NaN,
     isUserLocation: false,
   });
 
@@ -74,6 +83,14 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     locationQuery?: string,
     isUserLocation = false
   ) => {
+    if (fetchAbortRef.current) {
+      fetchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    const requestId = ++fetchRequestIdRef.current;
+    const { signal } = controller;
+
     if (!isSilent) setIsLoading(true);
     else setIsRefreshing(true);
     setApiError(null);
@@ -83,16 +100,32 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const lng = targetLng !== undefined ? targetLng : currentLocation.lng;
       const q = locationQuery !== undefined ? locationQuery : currentLocation.name;
 
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        const [profRes, settRes] = await Promise.all([
+          fetch('/api/healthcare/workspace/profile', { signal }),
+          fetch('/api/healthcare/workspace/settings', { signal }),
+        ]);
+        if (signal.aborted || requestId !== fetchRequestIdRef.current) return;
+        if (profRes.ok) setFacilityProfile(await profRes.json());
+        if (settRes.ok) setSettings(await settRes.json());
+        setSummary(null);
+        setSelectedRiskArea(null);
+        return;
+      }
+
       const summaryUrl = `/api/healthcare/workspace/summary?lat=${lat}&lng=${lng}&q=${encodeURIComponent(q)}&isUserLocation=${isUserLocation ? 'true' : 'false'}`;
 
       const [sumRes, profRes, settRes] = await Promise.all([
-        fetch(summaryUrl),
-        fetch('/api/healthcare/workspace/profile'),
-        fetch('/api/healthcare/workspace/settings'),
+        fetch(summaryUrl, { signal }),
+        fetch('/api/healthcare/workspace/profile', { signal }),
+        fetch('/api/healthcare/workspace/settings', { signal }),
       ]);
+
+      if (signal.aborted || requestId !== fetchRequestIdRef.current) return;
 
       if (sumRes.ok) {
         const sumData: HealthcareSummary = await sumRes.json();
+        if (signal.aborted || requestId !== fetchRequestIdRef.current) return;
         setSummary(sumData);
         setSelectedRiskArea(sumData.highRiskAreas && sumData.highRiskAreas.length > 0 ? sumData.highRiskAreas[0] : null);
         if (sumData.activeLocation) {
@@ -110,25 +143,42 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (profRes.ok) {
         const profData = await profRes.json();
-        setFacilityProfile(profData);
+        if (requestId === fetchRequestIdRef.current) setFacilityProfile(profData);
       }
 
       if (settRes.ok) {
         const settData = await settRes.json();
-        setSettings(settData);
+        if (requestId === fetchRequestIdRef.current) setSettings(settData);
       }
     } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted || requestId !== fetchRequestIdRef.current) return;
       console.error('Failed to load healthcare workspace data:', err);
-      setApiError('Data source connectivity degraded. Operating with IMD-calibrated local medical telemetry.');
+      setApiError('Live healthcare telemetry is currently unavailable. Please retry when backend connectivity is restored.');
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (requestId === fetchRequestIdRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [currentLocation.lat, currentLocation.lng, currentLocation.name]);
 
-  useEffect(() => {
-    fetchHealthcareData(false, 20.0082, 73.7691, 'Gangapur Road, Canada Corner, Nashik', false);
+  const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    if (!supabase) return { 'Content-Type': 'application/json' };
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      return token
+        ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+        : { 'Content-Type': 'application/json' };
+    } catch {
+      return { 'Content-Type': 'application/json' };
+    }
   }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated || workspace !== 'healthcare') return;
+    fetchHealthcareData(false);
+  }, [isAuthenticated, workspace]);
 
   const setLocation = useCallback(async (loc: {
     name: string;
@@ -201,11 +251,16 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
   }, [setLocation]);
 
-  const updateFacilityProfile = async (updates: Partial<FacilityProfileData>, updatedBy = 'Dr. A. Deshmukh (Medical Superintendent)') => {
+  const updateFacilityProfile = useCallback(async (updates: Partial<FacilityProfileData>, updatedBy = 'Authorized Medical Officer') => {
+    if (isJudgePreview) {
+      setApiError(JUDGE_PREVIEW_READONLY_MSG);
+      return;
+    }
     try {
+      const headers = await getAuthHeaders();
       const res = await fetch('/api/healthcare/workspace/profile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ updates, updatedBy }),
       });
       if (res.ok) {
@@ -213,87 +268,113 @@ export const HealthcareProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setFacilityProfile(updated);
         // Refresh summary to recalculate demand vs capacity
         await fetchHealthcareData(true);
+      } else {
+        const errBody = await res.json().catch(() => null);
+        setApiError(errBody?.error || `Failed to update facility profile (HTTP ${res.status}).`);
       }
     } catch (err) {
       console.error('Failed to update facility profile:', err);
+      setApiError(err instanceof Error ? err.message : 'Network error updating facility profile.');
     }
-  };
+  }, [isJudgePreview, getAuthHeaders, fetchHealthcareData]);
 
-  const toggleDemoMode = async (enable: boolean) => {
-    try {
-      const res = await fetch('/api/healthcare/workspace/demo-toggle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enableDemo: enable }),
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        setFacilityProfile(updated);
-        await fetchHealthcareData(true);
-      }
-    } catch (err) {
-      console.error('Failed to toggle demo mode:', err);
+  const toggleChecklistItem = useCallback(async (id: string, isReady: boolean) => {
+    if (isJudgePreview) {
+      setApiError(JUDGE_PREVIEW_READONLY_MSG);
+      return;
     }
-  };
-
-  const toggleChecklistItem = async (id: string, isReady: boolean) => {
     try {
+      const headers = await getAuthHeaders();
       const res = await fetch('/api/healthcare/workspace/readiness/checklist', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ id, isReady }),
       });
       if (res.ok) {
         await fetchHealthcareData(true);
+      } else {
+        const errBody = await res.json().catch(() => null);
+        setApiError(errBody?.error || `Failed to update checklist item (HTTP ${res.status}).`);
       }
     } catch (err) {
       console.error('Failed to update checklist item:', err);
+      setApiError(err instanceof Error ? err.message : 'Network error updating checklist item.');
     }
-  };
+  }, [isJudgePreview, getAuthHeaders, fetchHealthcareData]);
 
-  const updateSettings = async (updates: Partial<HealthcareSettings>) => {
+  const updateSettings = useCallback(async (updates: Partial<HealthcareSettings>) => {
+    if (isJudgePreview) {
+      setApiError(JUDGE_PREVIEW_READONLY_MSG);
+      return;
+    }
     try {
-      setSettings((prev) => (prev ? { ...prev, ...updates } : null));
+      const headers = await getAuthHeaders();
       const res = await fetch('/api/healthcare/workspace/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(updates),
       });
       if (res.ok) {
         const saved = await res.json();
         setSettings(saved);
+      } else {
+        const errBody = await res.json().catch(() => null);
+        setApiError(errBody?.error || `Failed to save healthcare settings (HTTP ${res.status}).`);
       }
     } catch (err) {
       console.error('Failed to save settings:', err);
     }
-  };
+  }, [isJudgePreview, getAuthHeaders]);
+
+  const refreshHealthcareData = useCallback(() => fetchHealthcareData(true), [fetchHealthcareData]);
+
+  const contextValue = useMemo<HealthcareContextType>(
+    () => ({
+      activeHealthcarePage,
+      setActiveHealthcarePage,
+      summary,
+      facilityProfile,
+      selectedRiskArea,
+      setSelectedRiskArea,
+      currentLocation,
+      setLocation,
+      detectUserGpsLocation,
+      isLocatingGps,
+      isLoading,
+      isRefreshing,
+      apiError,
+      userRole,
+      setUserRole,
+      refreshHealthcareData,
+      updateFacilityProfile,
+      toggleChecklistItem,
+      settings,
+      updateSettings,
+    }),
+    [
+      activeHealthcarePage,
+      setActiveHealthcarePage,
+      summary,
+      facilityProfile,
+      selectedRiskArea,
+      currentLocation,
+      setLocation,
+      detectUserGpsLocation,
+      isLocatingGps,
+      isLoading,
+      isRefreshing,
+      apiError,
+      userRole,
+      refreshHealthcareData,
+      updateFacilityProfile,
+      toggleChecklistItem,
+      settings,
+      updateSettings,
+    ]
+  );
 
   return (
-    <HealthcareContext.Provider
-      value={{
-        activeHealthcarePage,
-        setActiveHealthcarePage,
-        summary,
-        facilityProfile,
-        selectedRiskArea,
-        setSelectedRiskArea,
-        currentLocation,
-        setLocation,
-        detectUserGpsLocation,
-        isLocatingGps,
-        isLoading,
-        isRefreshing,
-        apiError,
-        userRole,
-        setUserRole,
-        refreshHealthcareData: () => fetchHealthcareData(true),
-        updateFacilityProfile,
-        toggleDemoMode,
-        toggleChecklistItem,
-        settings,
-        updateSettings,
-      }}
-    >
+    <HealthcareContext.Provider value={contextValue}>
       {children}
     </HealthcareContext.Provider>
   );

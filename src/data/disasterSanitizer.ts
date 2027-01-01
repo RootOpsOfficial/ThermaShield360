@@ -62,7 +62,8 @@ export function sanitizeSummary(s: DisasterRegionalSummary, monitoredAreas: numb
   };
 }
 
-function stripPopulationClaim(text: string): string {
+function stripPopulationClaim(text: string | null | undefined): string {
+  if (typeof text !== 'string') return '';
   return text.replace(/\s*•\s*[\d.,]+\s*[MK]?\s*Monitored Population/i, '').trim();
 }
 

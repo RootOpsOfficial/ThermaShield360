@@ -26,7 +26,7 @@ function createField<T>(
   return {
     value: val,
     lastUpdated: isEntered
-      ? new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) + ' IST'
+      ? new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST'
       : 'Not entered',
     updatedBy: isEntered ? updatedBy : 'Awaiting entry',
     sourceType,
@@ -78,7 +78,7 @@ let healthcareSettings: HealthcareSettings = {
   wbgtWarningThreshold: 30.0,
   alertDispatchPhone: '+91 20 2612 8000',
   autoNotifyERStaff: true,
-  preferredWeatherSource: 'IMD Synoptic & Open-Meteo',
+  preferredWeatherSource: 'Open-Meteo (model analysis; IMD v1 not connected)',
   dataFreshnessMinutes: 10,
 };
 
@@ -97,7 +97,7 @@ export function resolveWardsForLocation(
   lat: number,
   lng: number,
   locationName?: string
-): { wards: CuratedWardInfo[]; resolvedLocationName: string; shortLocationName: string } {
+): { wards: WardInfo[]; resolvedLocationName: string; shortLocationName: string } {
   const q = (locationName || '').toLowerCase();
 
   // 1. Nashik Area Check
@@ -692,15 +692,25 @@ export async function getHealthcareSummary(
   const wbgt = calculateWBGT(current.temp, current.humidity, current.solarIrradiance, windMs);
   const utci = calculateUTCI(current.temp, current.humidity, windMs, current.solarIrradiance);
   const currentCategory = categorizeThermalStress(wbgt, utci, current.temp);
-  const currentHealthRisk = RISK_TO_HEALTH[currentCategory];
+  const currentHealthRisk: 'Low' | 'Moderate' | 'High' | 'Critical' | 'Unknown' =
+    currentCategory !== 'UNKNOWN' && RISK_TO_HEALTH[currentCategory] ? RISK_TO_HEALTH[currentCategory] : 'Unknown';
 
   // 2. Five-day outlook: real forecast values + shared WBGT/UTCI category + shared heat-wave classifier.
   // Hospitalization and mortality outlooks have no validated model and are reported as null.
   const daily = (weather.daily || []).slice(0, 5);
   const fiveDayOutlook: HealthcareDayForecast[] = daily.map((d, idx) => {
-    const dWbgt = calculateWBGT(d.tempMax, d.humidityAvg, d.solarRadiationMax, 2.5);
-    const dUtci = calculateUTCI(d.tempMax, d.humidityAvg, 2.5, d.solarRadiationMax);
-    const healthRisk = RISK_TO_HEALTH[categorizeThermalStress(dWbgt, dUtci, d.tempMax)];
+    const peakWindMs = (d as { windAtPeakMs?: number | null }).windAtPeakMs ?? null;
+    const dWbgt =
+      peakWindMs !== null
+        ? calculateWBGT(d.tempMax, d.humidityAvg, d.solarRadiationMax, peakWindMs)
+        : ((d as { wbgtMax?: number | null }).wbgtMax ?? null);
+    const dUtci =
+      peakWindMs !== null
+        ? calculateUTCI(d.tempMax, d.humidityAvg, peakWindMs, d.solarRadiationMax)
+        : ((d as { utciMax?: number | null }).utciMax ?? null);
+    const dayCategory = categorizeThermalStress(dWbgt, dUtci, d.tempMax);
+    const healthRisk =
+      dayCategory !== 'UNKNOWN' && RISK_TO_HEALTH[dayCategory] ? RISK_TO_HEALTH[dayCategory] : 'Unknown';
     const prev = idx > 0 ? daily[idx - 1].tempMax : null;
     const next = idx < daily.length - 1 ? daily[idx + 1].tempMax : null;
     let trend: HealthcareDayForecast['trend'] = null;
@@ -708,22 +718,27 @@ export async function getHealthcareSummary(
       const delta = d.tempMax - prev;
       trend = delta >= 1 ? 'Increasing' : delta <= -1 ? 'Easing' : next !== null && next - d.tempMax <= -1 ? 'Peak Sustained' : 'Stable';
     }
+    const wbgtLabel = dWbgt !== null ? `${dWbgt.toFixed(1)}°C` : 'N/A';
+    const utciLabel = dUtci !== null ? `${dUtci.toFixed(1)}°C` : 'N/A';
     return {
       dayIndex: idx,
       dayName: idx === 0 ? 'Today' : idx === 1 ? 'Tomorrow' : d.dayName,
       date: d.date,
       tempMax: d.tempMax,
       tempMin: d.tempMin,
-      wbgt: dWbgt,
-      utci: dUtci,
-      healthRisk,
+      wbgt: dWbgt as number,
+      utci: dUtci as number,
+      healthRisk: healthRisk as HealthcareDayForecast['healthRisk'],
       hospitalizationRisk: null,
       hospitalizationIncreasePct: null,
       mortalityRiskSignal: null,
       trend,
       heatwaveStatus: d.heatwaveStatus,
       peakHours: null,
-      clinicalNotes: `Heat-stress category "${healthRisk}" is derived from calculated WBGT ${dWbgt.toFixed(1)}°C and UTCI ${dUtci.toFixed(1)}°C for the forecast daily maximum. No hospitalization or mortality model is applied.`,
+      clinicalNotes:
+        dWbgt === null && dUtci === null
+          ? 'Peak wind/radiation inputs unavailable; WBGT and UTCI cannot be calculated for this day. No hospitalization or mortality model is applied.'
+          : `Heat-stress category "${healthRisk}" is derived from calculated WBGT ${wbgtLabel} and UTCI ${utciLabel} for the forecast daily maximum (model-derived, not direct observation). No hospitalization or mortality model is applied.`,
     };
   });
   const todayOutlook = fiveDayOutlook[0] ?? null;
@@ -733,8 +748,9 @@ export async function getHealthcareSummary(
   const hour = istHour();
   const highRiskAreas: HealthcareRiskArea[] = wards
     .map((w) => {
-      const wWbgt = calculateWBGT(current.temp + w.uhiOffsetDegC * 0.4, current.humidity, current.solarIrradiance, windMs);
-      const wUtci = calculateUTCI(current.temp + w.uhiOffsetDegC * 0.4, current.humidity, windMs, current.solarIrradiance);
+      const uhi = w.uhiOffsetDegC ?? 0;
+      const wWbgt = calculateWBGT(current.temp + uhi * 0.4, current.humidity, current.solarIrradiance, windMs);
+      const wUtci = calculateUTCI(current.temp + uhi * 0.4, current.humidity, windMs, current.solarIrradiance);
       const composite = calculateCompositeRiskScore(wWbgt, wUtci, w.vulnerabilityIndex, hour, w.uhiOffsetDegC);
       const riskLevel = RISK_TO_HEALTH[composite.level];
       return {
@@ -753,10 +769,13 @@ export async function getHealthcareSummary(
         expectedDemand: null,
         expectedDailyAdmissions: null,
         vulnerablePopulation: null,
-        vulnerableExposureNotes: `Ward profile (population, vulnerability index, UHI offset) is an unverified project estimate. Risk uses calculated WBGT ${wWbgt.toFixed(1)}°C.`,
+        vulnerableExposureNotes:
+          w.uhiOffsetDegC !== null
+            ? `Ward profile (population, vulnerability index, UHI offset) is an unverified project estimate. Risk uses calculated WBGT ${wWbgt !== null ? `${wWbgt.toFixed(1)}°C` : 'N/A'}.`
+            : `Municipal demographic/UHI profile not yet published. Risk uses ambient WBGT ${wWbgt !== null ? `${wWbgt.toFixed(1)}°C` : 'N/A'}.`,
         vulnerabilityBreakdown: { elderly65Plus: null, outdoorWorkers: null, chronicConditions: null },
         recommendedHealthAction: 'Follow standard heat-illness protocols for the displayed risk category.',
-        thermalStress: `${composite.level} (WBGT ${wWbgt.toFixed(1)}°C)`,
+        thermalStress: `${composite.level} (WBGT ${wWbgt !== null ? `${wWbgt.toFixed(1)}°C` : 'N/A'})`,
         sources: {
           seniors65Plus: 'NOT AVAILABLE',
           outdoorWorkers: 'NOT AVAILABLE',
@@ -775,13 +794,16 @@ export async function getHealthcareSummary(
     });
 
   // 4. Location-level indicators (no demand, caseload or demographic model is applied)
-  const avgOrNull = (vals: number[]) => (vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null);
+  const avgOrNull = (vals: Array<number | null>) => {
+    const nums = vals.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    return nums.length ? nums.reduce((s, v) => s + v, 0) / nums.length : null;
+  };
   const avgUhi = avgOrNull(wards.map((w) => w.uhiOffsetDegC));
   const avgBuiltDensity = avgOrNull(wards.map((w) => w.builtDensityPct));
-  const thermalStressLevel: 'Critical' | 'High' | 'Moderate' | 'Low' = currentHealthRisk;
+  const thermalStressLevel = currentHealthRisk as 'Critical' | 'High' | 'Moderate' | 'Low' | 'Unknown';
 
   const primaryDemandDrivers = [
-    `Calculated WBGT ${wbgt.toFixed(1)}°C and UTCI ${utci.toFixed(1)}°C (ambient ${current.temp}°C, feels-like ${current.feelsLike}°C, humidity ${current.humidity}%).`,
+    `Calculated WBGT ${wbgt !== null ? `${wbgt.toFixed(1)}°C` : 'N/A'} and UTCI ${utci !== null ? `${utci.toFixed(1)}°C` : 'N/A'} (ambient ${current.temp}°C, feels-like ${current.feelsLike !== null ? `${current.feelsLike}°C` : 'N/A'}, humidity ${current.humidity}%).`,
     ...(avgUhi !== null ? [`Curated ward profile applies an unverified urban heat island offset averaging +${avgUhi.toFixed(1)}°C.`] : []),
   ];
 
@@ -812,8 +834,8 @@ export async function getHealthcareSummary(
     ],
   };
 
-  // 5. Facility-entered capacity (never invented). Patient-demand projection is not available.
-  const isCapacityEntered = facilityProfile.isEntered || facilityProfile.isDemoMode;
+  // 5. Facility-entered capacity (never invented; simulated demo mode permanently removed).
+  const isCapacityEntered = facilityProfile.isEntered;
   const enteredAvailableBeds = facilityProfile.availableBeds.value;
   const enteredEmergencyBeds = facilityProfile.emergencyCapacityBeds.value;
   const availableCapacity = isCapacityEntered ? (enteredAvailableBeds ?? enteredEmergencyBeds ?? null) : null;
@@ -821,11 +843,7 @@ export async function getHealthcareSummary(
     availableCapacity !== null ? 'Adequate' : 'CAPACITY NOT YET PROVIDED';
   void capacityGapStatus;
 
-  const capacityProvenance: ProvenanceTag = facilityProfile.isDemoMode
-    ? 'DEMO / MODELLED'
-    : isCapacityEntered
-    ? 'FACILITY ENTERED'
-    : 'UNAVAILABLE';
+  const capacityProvenance: ProvenanceTag = isCapacityEntered ? 'FACILITY ENTERED' : 'UNAVAILABLE';
 
   const demandCapacity: HealthcareDemandCapacity = {
     expectedDemandPatients: null,
@@ -929,7 +947,7 @@ export async function getHealthcareSummary(
         id: `calc-${new Date().toISOString().slice(0, 10)}-${Math.round(lat * 100)}-${Math.round(lng * 100)}`,
         title: `Calculated heat-stress category: ${todayOutlook!.healthRisk}`,
         severity: todayOutlook!.healthRisk === 'Critical' ? 'Critical' : 'High',
-        what: `WBGT ${todayOutlook!.wbgt.toFixed(1)}°C and UTCI ${todayOutlook!.utci.toFixed(1)}°C at forecast daily maximum (${todayOutlook!.tempMax}°C).`,
+        what: `WBGT ${todayOutlook!.wbgt !== null ? `${todayOutlook!.wbgt.toFixed(1)}°C` : 'N/A'} and UTCI ${todayOutlook!.utci !== null ? `${todayOutlook!.utci.toFixed(1)}°C` : 'N/A'} at forecast daily maximum (${todayOutlook!.tempMax}°C).`,
         where: resolvedLocationName,
         when: `Forecast for ${todayOutlook!.date}`,
         why: 'Category derived by the ThermaShield 360 WBGT/UTCI engine from Open-Meteo model data. This is not an official IMD warning.',
@@ -972,7 +990,7 @@ export async function getHealthcareSummary(
       mortalityRisk: 'UNAVAILABLE',
       facilities: 'LIVE API',
       facilityCapacity: capacityProvenance,
-      readiness: isCapacityEntered ? (facilityProfile.isDemoMode ? 'DEMO / MODELLED' : 'FACILITY ENTERED') : 'UNAVAILABLE',
+      readiness: isCapacityEntered ? 'FACILITY ENTERED' : 'UNAVAILABLE',
     },
     cards: {
       healthRisk: {
@@ -1011,7 +1029,7 @@ export async function getHealthcareSummary(
     fiveDayOutlook,
     diurnal: (weather.hourly || [])
       .filter((h) => h.hour >= 8 && h.hour <= 20 && h.hour % 2 === 0)
-      .map((h) => ({ hour: h.hour, time: h.time, temp: h.temp, wbgt: h.wbgt, utci: h.utci, riskLevel: h.riskLevel as 'Low' | 'Moderate' | 'High' | 'Extreme' })),
+      .map((h) => ({ hour: h.hour, time: h.time, temp: h.temp, wbgt: h.wbgt, utci: h.utci, riskLevel: h.riskLevel })),
     highRiskAreas,
     facilityReadiness,
     demandCapacity,
@@ -1028,12 +1046,20 @@ export function getFacilityProfile(): FacilityProfileData {
 
 export function updateFacilityProfile(
   updates: Partial<FacilityProfileData>,
-  updatedBy = 'Dr. A. Deshmukh (Medical Superintendent)'
+  updatedBy = 'Medical Superintendent'
 ): FacilityProfileData {
-  const timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) + ' IST';
+  const timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST';
 
-  // Apply updates and ensure field audit metadata
-  const nextProfile = { ...facilityProfile, ...updates };
+  // Strict field allowlist prevents mass assignment (e.g. overwriting isDemoMode, audit fields, or internal flags).
+  const allowed: Partial<FacilityProfileData> = {};
+  if (typeof updates.facilityName === 'string') allowed.facilityName = updates.facilityName.slice(0, 160);
+  if (typeof updates.facilityType === 'string') allowed.facilityType = updates.facilityType.slice(0, 80);
+  if (typeof updates.address === 'string') allowed.address = updates.address.slice(0, 240);
+  if (typeof updates.contactPhone === 'string') allowed.contactPhone = updates.contactPhone.slice(0, 40);
+  if (typeof updates.contactEmail === 'string') allowed.contactEmail = updates.contactEmail.slice(0, 120);
+  if (typeof updates.medicalSuperintendent === 'string') allowed.medicalSuperintendent = updates.medicalSuperintendent.slice(0, 120);
+  if (typeof updates.staffNotes === 'string') allowed.staffNotes = updates.staffNotes.slice(0, 500);
+  const nextProfile = { ...facilityProfile, ...allowed };
 
   const wrapIfChanged = <T>(val: any, existingField: FacilityEnteredField<T>): FacilityEnteredField<T> => {
     if (val !== undefined && val !== null) {
@@ -1113,80 +1139,15 @@ export function updateFacilityProfile(
   return facilityProfile;
 }
 
-export function toggleDemoMode(enableDemo: boolean): FacilityProfileData {
-  const timestamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) + ' IST';
-
-  if (enableDemo) {
-    facilityProfile = {
-      facilityName: 'Sassoon General Hospital & Medical College (BJMC)',
-      facilityType: 'Government Tertiary Teaching Hospital & Trauma Center',
-      address: 'Station Road, Near Pune Railway Station, Pune 411001, Maharashtra',
-      contactPhone: '+91 20 2612 8000',
-      contactEmail: 'er-heatcell@bjmcpmc.gov.in',
-      medicalSuperintendent: 'Dr. A. Deshmukh, MD (Medical Superintendent)',
-
-      totalBeds: createField(1250, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      occupiedBeds: createField(1160, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      availableBeds: createField(90, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      totalIcuBeds: createField(60, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      availableIcuBeds: createField(8, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      emergencyCapacityBeds: createField(35, true, 'Sample Simulation', 'DEMO / MODELLED'),
-
-      totalAmbulances: createField(20, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      availableAmbulances: createField(16, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      coolingImmersionTanks: createField(4, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      chilledSalineUnits: createField(250, true, 'Sample Simulation', 'DEMO / MODELLED'),
-
-      staffReadinessPct: createField(92, true, 'Sample Simulation', 'DEMO / MODELLED'),
-      staffNotes: 'Double triage nursing rotation activated for 11:30 AM – 4:30 PM peak heat window.',
-      heatPreparednessStatus: createField('READY', true, 'Sample Simulation', 'DEMO / MODELLED'),
-      emergencyPreparednessStatus: createField('READY', true, 'Sample Simulation', 'DEMO / MODELLED'),
-      outreachReadinessStatus: createField('READY', true, 'Sample Simulation', 'DEMO / MODELLED'),
-      coolingSupportReadinessStatus: createField('READY', true, 'Sample Simulation', 'DEMO / MODELLED'),
-
-      lastEvaluated: timestamp,
-      updatedBy: 'DEMO / MODELLED SIMULATION',
-      isEntered: true,
-      isDemoMode: true,
-    };
-    operationalChecklist = operationalChecklist.map((c) => ({ ...c, isReady: true }));
-  } else {
-    // Reset to unentered
-    facilityProfile = {
-      facilityName: 'Sassoon General Hospital & Medical College (BJMC)',
-      facilityType: 'Government Tertiary Teaching Hospital & Trauma Center',
-      address: 'Station Road, Near Pune Railway Station, Pune 411001, Maharashtra',
-      contactPhone: '+91 20 2612 8000',
-      contactEmail: 'er-heatcell@bjmcpmc.gov.in',
-      medicalSuperintendent: 'Dr. A. Deshmukh, MD (Medical Superintendent)',
-
-      totalBeds: createField<number | null>(null, false),
-      occupiedBeds: createField<number | null>(null, false),
-      availableBeds: createField<number | null>(null, false),
-      totalIcuBeds: createField<number | null>(null, false),
-      availableIcuBeds: createField<number | null>(null, false),
-      emergencyCapacityBeds: createField<number | null>(null, false),
-
-      totalAmbulances: createField<number | null>(null, false),
-      availableAmbulances: createField<number | null>(null, false),
-      coolingImmersionTanks: createField<number | null>(null, false),
-      chilledSalineUnits: createField<number | null>(null, false),
-
-      staffReadinessPct: createField<number | null>(null, false),
-      staffNotes: 'Awaiting daily clinical roster confirmation from nursing supervisor.',
-      heatPreparednessStatus: createField<'READY' | 'NEEDS ATTENTION' | 'CRITICAL' | 'NOT ENTERED'>('NOT ENTERED', false),
-      emergencyPreparednessStatus: createField<'READY' | 'NEEDS ATTENTION' | 'CRITICAL' | 'NOT ENTERED'>('NOT ENTERED', false),
-      outreachReadinessStatus: createField<'READY' | 'NEEDS ATTENTION' | 'CRITICAL' | 'NOT ENTERED'>('NOT ENTERED', false),
-      coolingSupportReadinessStatus: createField<'READY' | 'NEEDS ATTENTION' | 'CRITICAL' | 'NOT ENTERED'>('NOT ENTERED', false),
-
-      lastEvaluated: 'Awaiting update',
-      updatedBy: 'Awaiting entry',
-      isEntered: false,
-      isDemoMode: false,
-    };
-    operationalChecklist = operationalChecklist.map((c) => ({ ...c, isReady: false }));
-  }
-
+/**
+ * Demo simulation mode has been permanently removed (no synthetic beds/capacities ever injected).
+ * Always keeps `isDemoMode: false` and leaves real facility-entered data untouched.
+ */
+export function toggleDemoMode(_enableDemo: boolean): FacilityProfileData {
+  facilityProfile = {
+    ...facilityProfile,
+    isDemoMode: false,
+  };
   return facilityProfile;
 }
 
@@ -1200,9 +1161,25 @@ export function getHealthcareSettings(): HealthcareSettings {
 }
 
 export function updateHealthcareSettings(updates: Partial<HealthcareSettings>): HealthcareSettings {
+  const safe: Partial<HealthcareSettings> = {};
+  if (typeof updates.facilityName === 'string') safe.facilityName = updates.facilityName.slice(0, 160);
+  if (typeof updates.primaryOrganization === 'string') safe.primaryOrganization = updates.primaryOrganization.slice(0, 160);
+  if (typeof updates.primaryDistrict === 'string') safe.primaryDistrict = updates.primaryDistrict.slice(0, 120);
+  if (typeof updates.temperatureThresholdCelsius === 'number' && Number.isFinite(updates.temperatureThresholdCelsius)) {
+    safe.temperatureThresholdCelsius = Math.min(55, Math.max(25, updates.temperatureThresholdCelsius));
+  }
+  if (typeof updates.wbgtWarningThreshold === 'number' && Number.isFinite(updates.wbgtWarningThreshold)) {
+    safe.wbgtWarningThreshold = Math.min(40, Math.max(20, updates.wbgtWarningThreshold));
+  }
+  if (typeof updates.alertDispatchPhone === 'string') safe.alertDispatchPhone = updates.alertDispatchPhone.slice(0, 40);
+  if (typeof updates.autoNotifyERStaff === 'boolean') safe.autoNotifyERStaff = updates.autoNotifyERStaff;
+  if (typeof updates.preferredWeatherSource === 'string') safe.preferredWeatherSource = updates.preferredWeatherSource.slice(0, 80);
+  if (typeof updates.dataFreshnessMinutes === 'number' && Number.isFinite(updates.dataFreshnessMinutes)) {
+    safe.dataFreshnessMinutes = Math.min(120, Math.max(5, Math.round(updates.dataFreshnessMinutes)));
+  }
   healthcareSettings = {
     ...healthcareSettings,
-    ...updates,
+    ...safe,
   };
   return healthcareSettings;
 }

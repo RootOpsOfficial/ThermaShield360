@@ -18,7 +18,8 @@ export interface RoutePoint {
 export async function generateRoutes(
   origin: RoutePoint,
   destination: RoutePoint,
-  ambientRisk: RiskLevel
+  ambientRisk: RiskLevel,
+  ambientWbgtC?: number | null
 ): Promise<RouteAssessmentResult> {
-  return computeRoutesGoogle({ origin, destination, travelMode: 'WALK', ambientRisk });
+  return computeRoutesGoogle({ origin, destination, travelMode: 'WALK', ambientRisk, ambientWbgtC });
 }

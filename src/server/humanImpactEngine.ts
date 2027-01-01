@@ -37,6 +37,8 @@ export interface PersonalHeatImpactInput {
   nearbyShadeCount?: number;
   /** Real peak-heat hour for the location (from the hourly WBGT series); null/undefined = not available */
   peakRiskPeriod?: string | null;
+  /** Real status of the underlying weather/model inputs */
+  dataStatus?: 'LIVE' | 'MODELLED' | 'STALE' | 'UNAVAILABLE' | 'DEMO';
   // Destination comparison
   destinationContext?: {
     name: string;
@@ -53,13 +55,13 @@ export interface PersonalHeatImpactInput {
 }
 
 export interface PersonalHeatImpact {
-  riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical';
+  riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical' | 'UNKNOWN';
   headline: string;
   meaningForUser: string;
   thermalStress: {
-    wbgt: number;
-    utci: number;
-    heatIndex: number;
+    wbgt: number | null;
+    utci: number | null;
+    heatIndex: number | null;
     category: string;
   };
   environmentalFactors: {
@@ -84,13 +86,13 @@ export interface PersonalHeatImpact {
   riskReasons: string[];
   destinationComparison?: {
     destinationName: string;
-    destinationRiskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical';
+    destinationRiskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical' | 'UNKNOWN';
     differenceSummary: string;
     isHigherRisk: boolean;
     factors: string[];
     recommendations: string[];
   };
-  dataStatus: 'LIVE' | 'MODELLED' | 'DEMO';
+  dataStatus: 'LIVE' | 'MODELLED' | 'STALE' | 'UNAVAILABLE' | 'DEMO';
 }
 
 /**
@@ -157,7 +159,7 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
   // Risk level = the shared WBGT/UTCI category. Personal and location factors are reported as reasons and
   // advice only: no validated coefficients exist for numeric personal adjustments, so none are applied
   // (the previous additive +6/+8/-14 point modifiers were arbitrary and have been removed).
-  const finalRiskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' = baseThermalCategory;
+  const finalRiskLevel: RiskLevel = baseThermalCategory;
 
   // 5. Plain Language "What this means for YOU"
   let headline = 'NORMAL THERMAL CONDITIONS';
@@ -273,8 +275,8 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
     const destUtci = dest.utci ?? calculateUTCI(dest.temp, dest.humidity, dest.windSpeedKmH / 3.6, dest.solarRadiation);
     const destRisk = categorizeThermalStress(destWbgt, destUtci, dest.temp);
 
-    const rank = { Low: 0, Moderate: 1, High: 2, Extreme: 3, Critical: 4 } as const;
-    const isHigher = rank[destRisk] > rank[baseThermalCategory];
+    const rank: Record<string, number> = { UNKNOWN: -1, Low: 0, Moderate: 1, High: 2, Extreme: 3, Critical: 4 };
+    const isHigher = (rank[destRisk] ?? -1) > (rank[baseThermalCategory] ?? -1);
     const destFactors: string[] = [];
     if (dest.temp > temp + 0.8) destFactors.push(`Higher ambient temperature (+${(dest.temp - temp).toFixed(1)}°C)`);
     if (dest.humidity > rh + 5) destFactors.push(`Higher relative humidity (+${dest.humidity - rh}%)`);
@@ -305,9 +307,9 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
     headline,
     meaningForUser,
     thermalStress: {
-      wbgt: Number(wbgt.toFixed(1)),
-      utci: Number(utci.toFixed(1)),
-      heatIndex: Number(hi.toFixed(1)),
+      wbgt: wbgt !== null ? Number(wbgt.toFixed(1)) : null,
+      utci: utci !== null ? Number(utci.toFixed(1)) : null,
+      heatIndex: hi !== null ? Number(hi.toFixed(1)) : null,
       category: baseThermalCategory,
     },
     environmentalFactors: {
@@ -331,6 +333,6 @@ export function evaluateHumanHeatImpact(input: PersonalHeatImpactInput): Persona
     protectionFactors,
     riskReasons,
     destinationComparison,
-    dataStatus: 'LIVE',
+    dataStatus: input.dataStatus ?? 'MODELLED',
   };
 }

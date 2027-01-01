@@ -18,13 +18,74 @@ import {
   AlertCircle,
   X,
 } from 'lucide-react';
-import { ProviderHealthReport } from '../../services/data/types.js';
-import { checkAllProvidersHealth } from '../../services/data/providerHealthService.js';
 import { ProvenanceTable } from './ProvenanceTable.js';
-import { generateMultiHorizonLadder, MultiHorizonLadderReport } from '../../services/earlyWarning/multiHorizonLadder.js';
-import { fuseMultiSourceRecords, FusedConsensusMeteorology } from '../../services/fusion/multiSourceFusionEngine.js';
-import { ingestAndAuditAllSources } from '../../services/validation/provenanceLedger.js';
 import { getApiUrl } from '../../lib/api.js';
+
+// Local API response interfaces — keeps browser bundle free of server/provider ingestion clients.
+interface ProviderHealthReport {
+  id: string;
+  name: string;
+  role: string;
+  endpointUrl: string;
+  status: string;
+  priority: string;
+  latencyMs: number;
+  lastChecked: string;
+  supportedVariables: string[];
+}
+
+interface FusedConsensusMeteorology {
+  provenanceSummary: string;
+  fusedTemperatureC: number | null;
+  fusedHumidityPct: number | null;
+  fusedWindSpeedMs: number | null;
+  fusedSolarRadiationWm2: number | null;
+  fusedDewPointC: number | null;
+  fusedPressureHpa: number | null;
+  agreementMatrix: {
+    agreementLevel: string;
+    spreadTempDegC: number | null;
+    spreadRhPct: number | null;
+    divergenceAlert?: {
+      isDivergent: boolean;
+      headline: string;
+      details: string;
+      recommendedAction: string;
+    };
+  };
+  contributingModels: Array<{
+    source: string;
+    weight: number;
+    temperatureC: number;
+    humidityPct: number | null;
+  }>;
+  sourceComparison?: Array<{
+    source: string;
+    dataType: string;
+    temperatureC: number | null;
+    humidityPct: number | null;
+    windSpeedMs: number | null;
+    agreementWithFusedDegC: number | null;
+    inConsensus: boolean;
+    status: string;
+  }>;
+}
+
+interface MultiHorizonLadderReport {
+  horizons: Array<{
+    id: string;
+    leadTimeLabel: string;
+    title: string;
+    scientificNature: string;
+    confidencePct: number | null;
+    confidenceDescriptor: string;
+    primarySources: string[];
+    available: boolean;
+    unavailableReason?: string;
+    displayMode: string;
+    data?: Record<string, any>;
+  }>;
+}
 
 interface DataValidationCenterProps {
   onClose?: () => void;
@@ -57,43 +118,51 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isModal, onClose]);
 
-  // Use provided lat/lng — never hardcode Pune
-  const activeLat = propLat ?? 0;
-  const activeLng = propLng ?? 0;
-  const activeLocationName = propLocationName || `Location (${activeLat.toFixed(4)}°N, ${activeLng.toFixed(4)}°E)`;
+  // Use provided lat/lng — never hardcode Pune, and guard against NaN / non-finite values
+  const hasValidCoords =
+    typeof propLat === 'number' &&
+    typeof propLng === 'number' &&
+    Number.isFinite(propLat) &&
+    Number.isFinite(propLng) &&
+    !(propLat === 0 && propLng === 0);
+  const activeLat = hasValidCoords ? propLat : 0;
+  const activeLng = hasValidCoords ? propLng : 0;
+  const activeLocationName = propLocationName || (hasValidCoords ? `Location (${activeLat.toFixed(4)}°N, ${activeLng.toFixed(4)}°E)` : 'No location selected');
 
   const fetchHealthAndFusion = async (force = false) => {
+    if (!hasValidCoords) {
+      setProviders([]);
+      setFusionData(null);
+      setLadder(null);
+      return;
+    }
     setIsLoadingHealth(true);
     try {
-      // 1. Fetch provider health from server using selected location
+      // 1. Fetch provider health from backend API only (never call provider clients from browser)
       const healthRes = await fetch(getApiUrl(`/api/data/health?lat=${activeLat}&lng=${activeLng}${force ? '&refresh=true' : ''}`));
       if (healthRes.ok) {
         const health = await healthRes.json();
-        setProviders(health);
+        setProviders(Array.isArray(health) ? health : []);
       } else {
-        const health = await checkAllProvidersHealth(activeLat, activeLng, force);
-        setProviders(health);
+        setProviders([]);
       }
 
-      // 2. Fetch multi-source fusion consensus from server using selected location
+      // 2. Fetch multi-source fusion consensus from backend API only
       const fusionRes = await fetch(getApiUrl(`/api/data/fusion?lat=${activeLat}&lng=${activeLng}${force ? '&refresh=true' : ''}`));
       if (fusionRes.ok) {
         const fused = await fusionRes.json();
         setFusionData(fused);
       } else {
-        const ledger = await ingestAndAuditAllSources(activeLat, activeLng, force);
-        const fused = fuseMultiSourceRecords(ledger.records);
-        setFusionData(fused);
+        setFusionData(null);
       }
 
-      // 3. Fetch multi-horizon early warning ladder from server using selected location
+      // 3. Fetch multi-horizon early warning ladder from backend API only
       const ladderRes = await fetch(getApiUrl(`/api/data/ladder?lat=${activeLat}&lng=${activeLng}&location=${encodeURIComponent(activeLocationName)}`));
       if (ladderRes.ok) {
         const ladderData = await ladderRes.json();
         setLadder(ladderData);
       } else {
-        const ladderData = generateMultiHorizonLadder(activeLocationName, activeLat, activeLng);
-        setLadder(ladderData);
+        setLadder(null);
       }
     } catch (err) {
       console.warn('DataValidationCenter fetch error:', err);
@@ -103,7 +172,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
   };
 
   useEffect(() => {
-    if (activeLat !== 0 || activeLng !== 0) {
+    if (hasValidCoords) {
       fetchHealthAndFusion();
     }
   }, [activeLat, activeLng]);
@@ -121,14 +190,14 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-            CONNECTED
+            AUTH OK
           </span>
         );
       case 'DEGRADED':
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-            AVAILABLE
+            DEGRADED
           </span>
         );
       case 'AUTH_ERROR':
@@ -194,7 +263,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
               className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold transition-all shadow-md active:scale-95 disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoadingHealth ? 'animate-spin' : ''}`} />
-              <span>Re-Probe All 11 Providers</span>
+              <span>{providers.length > 0 ? `Re-Probe All ${providers.length} Providers` : 'Re-Probe Providers'}</span>
             </button>
             {isModal && onClose && (
               <button
@@ -214,7 +283,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
       {/* Tabs */}
       <div className="flex items-center gap-2 border-b border-black/5 pb-2 overflow-x-auto text-xs font-semibold">
         {[
-          { id: 'providers', label: '11 External Data Providers', icon: Server },
+          { id: 'providers', label: providers.length > 0 ? `${providers.length} External Data Providers` : 'External Data Providers', icon: Server },
           { id: 'provenance', label: 'Variable Provenance Ledger', icon: Database },
           { id: 'fusion', label: 'Multi-Source Agreement & Consensus', icon: Layers },
           { id: 'ladder', label: 'Multi-Horizon Ladder (0d to 12m)', icon: Activity },
@@ -238,7 +307,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
         })}
       </div>
 
-      {/* TAB 1: 11 DATA PROVIDERS GRID */}
+      {/* TAB 1: DATA PROVIDERS GRID */}
       {activeTab === 'providers' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -282,7 +351,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
                   <div className="mt-3 pt-2.5 border-t border-black/5 flex items-center justify-between text-[11px]">
                     {getPriorityBadge(p.priority)}
                     <span className="text-slate-400 text-[10px]">
-                      {new Date(p.lastChecked).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} IST
+                      {new Date(p.lastChecked).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} IST
                     </span>
                   </div>
                 </div>
@@ -302,7 +371,7 @@ export const DataValidationCenter: React.FC<DataValidationCenterProps> = ({
                 { name: '2. Schema Integrity', desc: 'Strict non-NaN type enforcement across all meteorological values' },
                 { name: '3. Unit Normalization', desc: 'Standardization to °C, %, m/s, W/m², and hPa metric standards' },
                 { name: '4. Physical Bounds Check', desc: 'Temperature (-10°C to 60°C), RH (0-100%), Wind (0-65 m/s)' },
-                { name: '5. Coordinate Tolerance', desc: 'Spatial tolerance check within Pune municipal bounding box' },
+                { name: '5. Coordinate Tolerance', desc: `Spatial tolerance check around active location (${activeLocationName})` },
                 { name: '6. Freshness & Monotonicity', desc: 'Timestamp freshness <= 90 min for live observations' },
                 { name: '7. Provenance Stamping', desc: 'Cryptographic record ID hashing for end-to-end traceability' },
                 { name: '8. Inter-Model Agreement', desc: 'Multi-source spread calculation and divergence alerts' },

@@ -13,12 +13,16 @@
 import assert from 'node:assert/strict';
 import {
   classifyHeatwaveDay,
+  classifyWarmNight,
   detectHeatwaveEpisode,
   heatwaveAlertCode,
+  heatwaveAlertStage,
   interpolateMonthlyNormal,
+  isKnownIndianCoastalCoordinate,
   regionFromElevation,
   DatedAssessment,
 } from '../server/heatwaveClassifier.js';
+import { fuseMultiSourceRecords } from '../services/fusion/multiSourceFusionEngine.js';
 import { freshnessStatus, DataUnavailableError } from '../server/dataStatus.js';
 import { fetchWeatherData } from '../server/weatherService.js';
 import { clearOpenMeteoCooldown } from '../services/data/openMeteoLimiter.js';
@@ -65,6 +69,70 @@ async function classifierTests() {
     assert.equal(classifyHeatwaveDay(36, null, 'PLAINS').category, 'NONE'));
   await test('coastal: Tmax 37.5 with departure 5 => HEATWAVE', () =>
     assert.equal(classifyHeatwaveDay(37.5, 32.5, 'COASTAL').category, 'HEATWAVE'));
+  await test('coastal station lookup: Mumbai maps to COASTAL; Pune stays PLAINS', () => {
+    assert.equal(isKnownIndianCoastalCoordinate(19.076, 72.8777), true);
+    assert.equal(regionFromElevation(14, { lat: 19.076, lng: 72.8777 }), 'COASTAL');
+    assert.equal(regionFromElevation(560, { lat: 18.5204, lng: 73.8567 }), 'PLAINS');
+    assert.equal(regionFromElevation(14, { isCoastal: true }), 'COASTAL');
+  });
+  await test('unrounded departure: 40.0 vs 33.55 (raw 6.45) => HEATWAVE, not SEVERE; 33.5 (6.5) => SEVERE', () => {
+    const hw = classifyHeatwaveDay(40.0, 33.55, 'PLAINS');
+    assert.equal(hw.category, 'HEATWAVE');
+    assert.equal(hw.departureC, 6.5); // rounded for display only
+    assert.equal(classifyHeatwaveDay(40.0, 33.5, 'PLAINS').category, 'SEVERE_HEATWAVE');
+  });
+  await test('warm night: IMD criteria gated by daytime Tmax regional floor', () => {
+    assert.equal(classifyWarmNight(29.0, 24.0, 41.0, 'PLAINS').category, 'WARM_NIGHT');
+    assert.equal(classifyWarmNight(31.0, 24.0, 41.0, 'PLAINS').category, 'SEVERE_WARM_NIGHT');
+    assert.equal(classifyWarmNight(29.0, 24.0, 38.0, 'PLAINS').category, 'NONE');
+    assert.equal(classifyWarmNight(null, 24.0, 41.0, 'PLAINS').category, 'INDETERMINATE');
+  });
+  await test('fusion: single-day ERA5 reanalysis archive never yields a climatologicalAnomalyDegC', () => {
+    const baseRecord: any = {
+      recordId: 'r1',
+      id: 'r1',
+      timestamp: '2026-04-02T06:00:00Z',
+      latitude: 18.52,
+      longitude: 73.85,
+      temperatureC: 36.0,
+      relativeHumidityPercent: 40,
+      windSpeedMs: 3.0,
+      solarRadiationWm2: 750,
+      dewPointC: 20.1,
+      surfacePressureHpa: 950,
+      source: 'ECMWF IFS',
+      provider: 'ECMWF',
+      dataset: 'IFS',
+      model: 'IFS-0.25',
+      run: '2026-04-02T00:00:00Z',
+      issuedAt: '2026-04-02T00:00:00Z',
+      validTime: '2026-04-02T06:00:00Z',
+      forecastLeadHours: 0,
+      sourceLatitude: 18.5,
+      sourceLongitude: 73.75,
+      spatialMethod: 'BILINEAR',
+      spatialDistanceKm: 5,
+      resolution: '0.25 deg',
+      dataType: 'FORECAST',
+      sourceRole: 'OPERATIONAL_FORECAST',
+      retrievedAt: '2026-04-02T06:00:00Z',
+      qualityStatus: 'VALID',
+      validationStatus: 'VERIFIED',
+      availability: 'LIVE',
+      errorCode: null,
+    };
+    const era5SingleDay: any = {
+      ...baseRecord,
+      recordId: 'era5-1',
+      id: 'era5-1',
+      source: 'ERA5',
+      sourceRole: 'REANALYSIS',
+      dataType: 'REANALYSIS',
+      temperatureC: 27.5,
+    };
+    const fused = fuseMultiSourceRecords([baseRecord, era5SingleDay]);
+    assert.equal(fused.climatologicalAnomalyDegC, null);
+  });
   await test('hilly: Tmax 31 with departure 5 => HEATWAVE', () => assert.equal(classifyHeatwaveDay(31, 26, 'HILLY').category, 'HEATWAVE'));
   await test('null Tmax => INDETERMINATE', () => assert.equal(classifyHeatwaveDay(null, 35, 'PLAINS').category, 'INDETERMINATE'));
   await test('elevation >= 1000 m => HILLY, else PLAINS', () => {
@@ -87,12 +155,13 @@ async function classifierTests() {
     assert.equal(ep.meetsTwoDayCondition, true);
     assert.equal(heatwaveAlertCode(ep), 'RED');
   });
-  await test('episode: single qualifying day does not meet the two-day condition', () => {
+  await test('episode: single qualifying day does not meet the two-day condition (YELLOW watch)', () => {
     const series = [mk('2026-04-01', 'NONE'), mk('2026-04-02', 'HEATWAVE'), mk('2026-04-03', 'NONE')];
     const ep = detectHeatwaveEpisode(series, '2026-04-02')!;
     assert.equal(ep.episodeLengthDays, 1);
     assert.equal(ep.meetsTwoDayCondition, false);
-    assert.equal(heatwaveAlertCode(ep), 'ORANGE');
+    assert.equal(heatwaveAlertCode(ep), 'YELLOW');
+    assert.equal(heatwaveAlertStage(ep), 'WATCH');
   });
   await test('episode: upcoming run found and mapped to YELLOW when within 5 days', () => {
     const series = [mk('2026-04-01', 'NONE'), mk('2026-04-02', 'NONE'), mk('2026-04-03', 'NONE'), mk('2026-04-04', 'HEATWAVE'), mk('2026-04-05', 'SEVERE_HEATWAVE')];
@@ -379,6 +448,18 @@ async function riskTests() {
       const { score } = calculateCompositeRiskScore(wbgt, 30, vi, hr, uhi);
       assert.equal(score, Math.min(100, Math.max(5, sum)));
     }
+  });
+  await test('exposure scales multiplicatively with hazard: mild winter midday stays below High, extreme heat is Extreme', () => {
+    const mild = calculateCompositeRiskScore(25.8, null, 58, 13, 1.8);
+    assert.equal(mild.available, true);
+    assert.ok(mild.score < 55 && mild.level !== 'High' && mild.level !== 'Extreme', `expected <55 / non-High, got ${mild.score} (${mild.level})`);
+    const extreme = calculateCompositeRiskScore(34.5, null, 70, 14, 0);
+    assert.equal(extreme.available, true);
+    assert.equal(extreme.level, 'Extreme');
+    assert.equal(extreme.score, 91);
+    const coolPartial = compositeRiskBreakdown(22, null, 13, 0);
+    const expPts = coolPartial.components.find((c) => c.key === 'exposure')?.points ?? -1;
+    assert.equal(expPts, 0);
   });
 }
 

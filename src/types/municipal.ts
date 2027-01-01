@@ -6,7 +6,7 @@ export type MunicipalNavPage =
   | 'municipal-alerts'
   | 'settings';
 
-export type MunicipalRiskLevel = 'Normal' | 'Developing' | 'High' | 'Critical';
+export type MunicipalRiskLevel = 'Normal' | 'Developing' | 'High' | 'Critical' | 'Unknown';
 
 export interface MunicipalWardData {
   id: string;
@@ -16,12 +16,12 @@ export interface MunicipalWardData {
   state?: string;
   center: [number, number];
   bounds: [number, number][];
-  population: number;
+  population: number | null;
   vulnerableCount: number | null;
   riskLevel: MunicipalRiskLevel;
   riskScore: number;
   thermalStress: string;
-  wbgt: number;
+  wbgt: number | null;
   temp: number;
   vulnerableExposure: string;
   /** No validated protection-demand model: always null */

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
 
-export type WorkspaceType = 'login' | 'portal' | 'onboarding' | 'citizen' | 'municipal' | 'healthcare' | 'disaster';
+export type WorkspaceType = 'login' | 'portal' | 'onboarding' | 'citizen' | 'worker' | 'municipal' | 'healthcare' | 'disaster';
 
 interface WorkspaceContextType {
   workspace: WorkspaceType;
@@ -36,6 +36,9 @@ function getInitialWorkspace(): WorkspaceType {
     if (hash.includes('healthcare') || path.includes('healthcare')) {
       return 'healthcare';
     }
+    if (hash.includes('worker') || path.includes('worker')) {
+      return 'worker';
+    }
     if (hash.includes('citizen') || path.includes('citizen')) {
       return 'citizen';
     }
@@ -59,7 +62,7 @@ function getInitialWorkspace(): WorkspaceType {
   // 3. Check localStorage for saved workspace
   try {
     const saved = localStorage.getItem('thermashield_workspace') as WorkspaceType;
-    if (saved === 'municipal' || saved === 'citizen' || saved === 'healthcare' || saved === 'disaster') {
+    if (saved === 'municipal' || saved === 'citizen' || saved === 'worker' || saved === 'healthcare' || saved === 'disaster') {
       return saved;
     }
     if (saved === 'portal') {

@@ -7,7 +7,17 @@ export const SimpleSourceTable: React.FC<{ lat?: number; lng?: number }> = ({ la
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (lat === undefined || lng === undefined) return;
+    const hasValidCoords =
+      typeof lat === 'number' &&
+      typeof lng === 'number' &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      !(lat === 0 && lng === 0);
+    if (!hasValidCoords) {
+      setSources([]);
+      setLoading(false);
+      return;
+    }
     const fetchSources = async () => {
       setLoading(true);
       try {
@@ -54,7 +64,7 @@ export const SimpleSourceTable: React.FC<{ lat?: number; lng?: number }> = ({ la
   if (!sources.length) return null;
 
   return (
-    <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200/60 bg-white/50 shadow-xs">
+    <div className="mt-2 w-full max-w-full min-w-0 overflow-x-auto rounded-xl border border-slate-200/60 bg-white/50 shadow-xs">
       <table className="w-full text-left text-xs whitespace-nowrap">
         <thead className="bg-slate-50/80 text-slate-500 uppercase font-bold text-[10px] tracking-wider border-b border-slate-100">
           <tr>

@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import L from 'leaflet';
 import { useCitizen } from '../context/CitizenContext.js';
 import { GoogleThermalGisMap } from '../components/GoogleThermalGisMap.js';
+import { MapEngineToggle } from '../components/maps/MapEngineToggle.js';
+import { MapEngineChoice, useGoogleMapsStatus } from '../lib/useGoogleMapsStatus.js';
 import {
   SafeRouteOption,
   RouteWaypoint,
@@ -80,7 +82,33 @@ export const SafeRoutePage: React.FC = () => {
   const [destinationSearch, setDestinationSearch] = useState<string>('Mahatma Phule Mandai');
   const [destSearchResults, setDestSearchResults] = useState<any[]>([]);
   const [isSearchingDest, setIsSearchingDest] = useState<boolean>(false);
-  const [mapEngine, setMapEngine] = useState<'google' | 'leaflet'>('google');
+  const { canUseGoogle, failed: googleMapsFailed } = useGoogleMapsStatus();
+  const [mapEngine, setMapEngine] = useState<'google' | 'leaflet'>(canUseGoogle ? 'google' : 'leaflet');
+  const [mapEngineHint, setMapEngineHint] = useState<string | null>(null);
+  const [focusPoint, setFocusPoint] = useState<{ lat: number; lng: number; zoom?: number; key: string } | null>(null);
+
+  useEffect(() => {
+    if (!canUseGoogle && mapEngine === 'google') {
+      setMapEngine('leaflet');
+    }
+  }, [canUseGoogle, mapEngine]);
+
+  const handleMapEngineToggle = (next: MapEngineChoice) => {
+    if (next === 'google' && !canUseGoogle) {
+      setMapEngineHint(
+        googleMapsFailed
+          ? 'Google Maps failed to load — automatically using OpenStreetMap.'
+          : 'Google Maps key not configured yet — add VITE_GOOGLE_MAPS_API_KEY in Cloudflare Builds to enable Google Maps. Showing OpenStreetMap.'
+      );
+      setMapEngine('leaflet');
+      return;
+    }
+    setMapEngineHint(null);
+    setMapEngine(next === 'google' ? 'google' : 'leaflet');
+  };
+  const [municipalCoolingNotice, setMunicipalCoolingNotice] = useState<string>(
+    'Municipal department has not yet published verified cooling centre locations for this area. Exact cooling-shelter availability is hard to determine, so route comparison currently references real mapped parks, gardens, forests, tree rows (OpenStreetMap), and water/medical places (Google Places) as proxy guidance.'
+  );
 
   // Live Google Geocoding search for destination
   useEffect(() => {
@@ -159,6 +187,9 @@ export const SafeRoutePage: React.FC = () => {
 
         const data: RouteApiResponse = await res.json();
         setRoutes(data.routes || []);
+        if (data.assessment?.municipalCoolingNotice) {
+          setMunicipalCoolingNotice(data.assessment.municipalCoolingNotice);
+        }
         if (data.departureAdvice) setDepartureAdvice(data.departureAdvice);
         if (data.nearbyResources) setNearbyResources(data.nearbyResources);
         if (data.currentThermalStress) setCurrentThermalStress(data.currentThermalStress);
@@ -218,8 +249,9 @@ export const SafeRoutePage: React.FC = () => {
     (selectedRouteType === 'balanced' ? balancedRoute : selectedRouteType === 'safe' ? safeRoute : fastestRoute) ?? fastestRoute;
   const alternateRoutes = routes.filter((r) => r.id !== activeRoute?.id);
 
-  // 2. Initialize Leaflet Map
+  // 2. Initialize Leaflet Map whenever mapEngine switches to 'leaflet' (and tear down cleanly on switch away)
   useEffect(() => {
+    if (mapEngine !== 'leaflet') return;
     if (!mapContainerRef.current || mapInstanceRef.current) return;
 
     const map = L.map(mapContainerRef.current, {
@@ -238,16 +270,31 @@ export const SafeRoutePage: React.FC = () => {
     resourceMarkersLayerRef.current = L.layerGroup().addTo(map);
     mapInstanceRef.current = map;
 
+    const initTimer = setTimeout(() => {
+      if (mapInstanceRef.current === map && (map as any)._loaded && (map as any)._mapPane) {
+        try { map.invalidateSize(); } catch { /* ignore */ }
+      }
+    }, 150);
+
     return () => {
-      map.remove();
+      clearTimeout(initTimer);
       mapInstanceRef.current = null;
+      startMarkerRef.current = null;
+      destMarkerRef.current = null;
+      userGpsMarkerRef.current = null;
+      activeRoutePolylineRef.current = null;
+      altRoutePolylinesRef.current = [];
+      resourceMarkersLayerRef.current = null;
+      try { map.off(); } catch { /* ignore */ }
+      try { map.stop(); } catch { /* ignore */ }
+      try { map.remove(); } catch { /* ignore */ }
     };
-  }, []);
+  }, [mapEngine]);
 
   // Handle map click for picking start or destination
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map) return;
+    if (!map || mapEngine !== 'leaflet') return;
 
     const handleMapClick = (e: L.LeafletMouseEvent) => {
       const { lat, lng } = e.latlng;
@@ -280,12 +327,12 @@ export const SafeRoutePage: React.FC = () => {
     return () => {
       map.off('click', handleMapClick);
     };
-  }, [mapPickMode, originCoords, destCoords, originLabel, destLabel, fetchRoutes]);
+  }, [mapPickMode, originCoords, destCoords, originLabel, destLabel, fetchRoutes, mapEngine]);
 
   // 3. Render Route Lines & Markers on Leaflet Map
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map) return;
+    if (!map || mapEngine !== 'leaflet' || !(map as any)._loaded || !(map as any)._mapPane) return;
 
     // A. Start Marker (A / 🟢)
     if (!startMarkerRef.current) {
@@ -528,6 +575,7 @@ export const SafeRoutePage: React.FC = () => {
     resourceFilter,
     location.lat,
     location.lng,
+    mapEngine,
   ]);
 
   // Recenter on active route
@@ -581,9 +629,16 @@ export const SafeRoutePage: React.FC = () => {
   // Step highlight focus
   const handleFocusStep = (step: RouteWaypoint, index: number) => {
     setSelectedStepIndex(index);
+    const lat = typeof step.lat === 'number' ? step.lat : step.coords?.[0];
+    const lng = typeof step.lng === 'number' ? step.lng : step.coords?.[1];
+    if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (mapEngine === 'google') {
+      setFocusPoint({ lat, lng, zoom: 16, key: `${index}-${Date.now()}` });
+      return;
+    }
     const map = mapInstanceRef.current;
-    if (map) {
-      map.setView([step.lat, step.lng], 16, { animate: true });
+    if (map && (map as any)._loaded && (map as any)._mapPane) {
+      map.setView([lat, lng], 16, { animate: true });
     }
   };
 
@@ -606,7 +661,7 @@ export const SafeRoutePage: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Calculates cooler transit corridors with continuous tree canopies, chilled water stations, and AC cooling hubs.
+                Compares walking routes from Google Routes API by duration and nearby mapped water, cooling, shade, and healthcare places. Tree canopy and route-specific heat exposure are not available.
               </p>
             </div>
           </div>
@@ -788,77 +843,136 @@ export const SafeRoutePage: React.FC = () => {
         </div>
       )}
 
-      {/* 3. Route options: real Google Routes geometry/time/distance + real protection-point counts only */}
+      {/* 3. Honest Municipal Cooling-Centre Status Notice + Route Choice Cards */}
       <div className="space-y-3">
+        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300/80 text-amber-950 text-xs flex items-start gap-2.5 shadow-2xs">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="leading-relaxed">
+            <strong className="font-extrabold">Municipal Cooling Centre Data Pending: </strong>
+            {municipalCoolingNotice}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {([
-            { slot: 'fastest' as const, route: fastestRoute, title: 'FASTEST ROUTE' },
-            { slot: 'safe' as const, route: safeRoute, title: 'MOST PROTECTION POINTS' },
-            { slot: 'balanced' as const, route: balancedRoute, title: 'ALTERNATIVE ROUTE' },
-          ]).filter((c) => c.route).map(({ slot, route, title }) => (
-            <div
-              key={slot}
-              onClick={() => setSelectedRouteType(slot)}
-              className={`apple-card p-5 cursor-pointer transition-all border-2 relative overflow-hidden rounded-3xl ${
-                selectedRouteType === slot
-                  ? 'border-indigo-500 shadow-md bg-white ring-2 ring-indigo-500/20'
-                  : 'border-slate-200/80 bg-white/70 hover:bg-white'
-              }`}
-            >
-              <div className="pb-2.5 border-b border-slate-100">
-                <span className="font-black text-xs uppercase tracking-wide text-slate-800">{title}</span>
-              </div>
-              <div className="my-3 flex items-baseline justify-between">
-                <div>
-                  <span className="text-2xl font-black text-slate-900">{route!.timeMins} Mins</span>
-                  <span className="text-xs text-slate-500 ml-2 font-medium">{route!.distanceKm} km</span>
+            {
+              slot: 'fastest' as const,
+              route: fastestRoute,
+              title: 'FASTEST ROUTE',
+            },
+            {
+              slot: 'safe' as const,
+              route: safeRoute,
+              title: safeRoute?.isCoolerReference
+                ? 'GREENER · MORE TREES & PARKS'
+                : 'MOST PROTECTION POINTS',
+            },
+            {
+              slot: 'balanced' as const,
+              route: balancedRoute,
+              title: 'ALTERNATIVE ROUTE',
+            },
+          ]).filter((c) => c.route).map(({ slot, route, title }) => {
+            const treesCount =
+              typeof route!.greenCoverCount === 'number'
+                ? route!.greenCoverCount
+                : route!.protectionPointsCount?.parks ?? route!.protectionPointsCount?.shade ?? null;
+            return (
+              <div
+                key={slot}
+                onClick={() => setSelectedRouteType(slot)}
+                className={`apple-card p-5 cursor-pointer transition-all border-2 relative overflow-hidden rounded-3xl ${
+                  selectedRouteType === slot
+                    ? slot === 'safe'
+                      ? 'border-emerald-500 shadow-md bg-white ring-2 ring-emerald-500/20'
+                      : slot === 'balanced'
+                      ? 'border-indigo-500 shadow-md bg-white ring-2 ring-indigo-500/20'
+                      : 'border-rose-500 shadow-md bg-white ring-2 ring-rose-500/20'
+                    : 'border-slate-200/80 bg-white/70 hover:bg-white'
+                }`}
+              >
+                <div className="pb-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                  <span className="font-black text-xs uppercase tracking-wide text-slate-800">{title}</span>
+                  {route!.isCoolerReference && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold shrink-0">
+                      Tree/Park Proxy
+                    </span>
+                  )}
                 </div>
-                <span className="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
-                  Canopy: not available
-                </span>
-              </div>
-              {route!.protectionPointsCount ? (
-                <div className="mt-3.5 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between text-xs text-slate-700 font-semibold gap-2">
-                  <span className="flex items-center gap-1">
-                    <Droplets className="w-3.5 h-3.5 text-blue-600" />
-                    <strong>{route!.protectionPointsCount.water}</strong> Water
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Snowflake className="w-3.5 h-3.5 text-teal-600" />
-                    <strong>{route!.protectionPointsCount.cooling}</strong> Cooling
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Trees className="w-3.5 h-3.5 text-emerald-600" />
-                    <strong>{route!.protectionPointsCount.shade}</strong> Shade/Parks
+                <div className="my-3 flex items-baseline justify-between gap-2 flex-wrap">
+                  <div>
+                    <span className="text-2xl font-black text-slate-900">{route!.timeMins} Mins</span>
+                    <span className="text-xs text-slate-500 ml-2 font-medium">{route!.distanceKm} km</span>
+                  </div>
+                  <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md">
+                    {treesCount !== null ? `🌳 ${treesCount} Trees/Parks` : 'Trees/Parks: n/a'}
                   </span>
                 </div>
-              ) : (
-                <p className="mt-3.5 pt-3 border-t border-slate-100 text-xs text-slate-500">Nearby protection points not available.</p>
-              )}
-            </div>
-          ))}
+                {route!.protectionPointsCount ? (
+                  <div className="mt-3.5 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between text-xs text-slate-700 font-semibold gap-2">
+                    <span className="flex items-center gap-1">
+                      <Droplets className="w-3.5 h-3.5 text-blue-600" />
+                      <strong>{route!.protectionPointsCount.water}</strong> Water
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Snowflake className="w-3.5 h-3.5 text-teal-600" />
+                      <strong>{route!.protectionPointsCount.cooling}</strong> Cooling
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Trees className="w-3.5 h-3.5 text-emerald-600" />
+                      <strong>{treesCount ?? 'n/a'}</strong> Trees/Parks
+                    </span>
+                  </div>
+                ) : (
+                  <p className="mt-3.5 pt-3 border-t border-slate-100 text-xs text-slate-500">Nearby protection points not available.</p>
+                )}
+              </div>
+            );
+          })}
         </div>
         <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-slate-700 text-xs leading-relaxed">
-          Routes come from the Google Routes API. Counts are mapped water, cooling, shade and healthcare places within 300 m of each route (Google Places).
-          Tree canopy, street-level shade and route-specific heat exposure are <strong>not available</strong>: no validated dataset is integrated, so no
-          route is labelled "cooler" or "safer" and the current heat category applies equally to all routes.
+          Routes come from Google Routes API (English metric). <strong>Trees/Parks</strong> counts reflect real mapped forests, woods, tree rows,
+          gardens &amp; parks within 300 m (OpenStreetMap Overpass + Google Places). Satellite canopy percentage and street-level temperature sensors are
+          not yet integrated, so counts are proxy references rather than guaranteed cooling ratings.
         </div>
       </div>
 
       {/* 4. Large Interactive Navigation Map */}
       <section className="apple-card overflow-hidden relative shadow-sm border border-slate-200/80 bg-slate-100 rounded-3xl">
         {/* Map Container */}
-        {mapEngine === 'google' ? (
+        {mapEngineHint && (
+          <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 font-medium">
+            {mapEngineHint}
+          </div>
+        )}
+        {mapEngine === 'google' && canUseGoogle ? (
           <div className="w-full h-[500px] sm:h-[560px]">
             <GoogleThermalGisMap
               heightClass="h-full"
               showLayerSelector={false}
+              hideEngineToggle
               centerLat={originCoords.lat}
               centerLng={originCoords.lng}
               zoom={14}
-              routeCoordinates={{
-                fastest: fastestRoute?.pathCoordinates,
-                safe: (selectedRouteType === 'balanced' ? balancedRoute : safeRoute)?.pathCoordinates,
+              originPoint={{ lat: originCoords.lat, lng: originCoords.lng, label: originLabel }}
+              destPoint={{ lat: destCoords.lat, lng: destCoords.lng, label: destLabel }}
+              focusPoint={focusPoint}
+              allRoutes={routes
+                .filter((r) => Array.isArray(r.pathCoordinates) && r.pathCoordinates.length >= 2)
+                .map((r) => ({
+                  id: r.id,
+                  coords: r.pathCoordinates,
+                  color:
+                    r.routeType === 'safe'
+                      ? '#059669'
+                      : r.routeType === 'balanced'
+                      ? '#4F46E5'
+                      : '#DC2626',
+                  isActive: r.id === activeRoute?.id,
+                }))}
+              onSelectRoute={(routeId) => {
+                const found = routes.find((r) => r.id === routeId);
+                if (found?.routeType) setSelectedRouteType(found.routeType);
               }}
             />
           </div>
@@ -870,25 +984,12 @@ export const SafeRoutePage: React.FC = () => {
         <div className="absolute top-3 left-3 right-3 z-[1000] flex flex-wrap items-center justify-between gap-2 pointer-events-none">
           {/* Layer Filter Pills */}
           <div className="flex flex-wrap items-center gap-1 bg-white/95 backdrop-blur-md p-1 rounded-2xl shadow-md border border-slate-200/80 pointer-events-auto text-xs">
-            <div className="bg-slate-200/80 p-0.5 rounded-xl flex items-center gap-1 text-[11px] font-bold mr-1">
-              <button
-                onClick={() => setMapEngine('google')}
-                className={`px-2 py-1 rounded-lg transition-all flex items-center gap-1 ${
-                  mapEngine === 'google' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Globe2 className="w-3 h-3" />
-                <span>Google Maps</span>
-              </button>
-              <button
-                onClick={() => setMapEngine('leaflet')}
-                className={`px-2 py-1 rounded-lg transition-all ${
-                  mapEngine === 'leaflet' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span>CartoDB</span>
-              </button>
-            </div>
+            <MapEngineToggle
+              value={mapEngine === 'google' && canUseGoogle ? 'google' : 'osm'}
+              onChange={handleMapEngineToggle}
+              googleAvailable={canUseGoogle}
+              googleFailed={googleMapsFailed}
+            />
 
             <span className="text-[10px] font-bold text-slate-400 uppercase px-1.5 hidden sm:inline">
               Corridor Protection:
@@ -966,7 +1067,7 @@ export const SafeRoutePage: React.FC = () => {
           </span>
           <span className="flex items-center gap-1 text-emerald-700 font-bold">
             <span className="w-3 h-1 rounded-full bg-emerald-600 inline-block"></span>
-            Most protection points
+            Greener / Most protection
           </span>
           <span className="flex items-center gap-1 text-rose-600 font-semibold">
             <span className="w-3 h-1 rounded-full bg-rose-500 inline-block border-t border-dashed"></span>
@@ -1034,18 +1135,26 @@ export const SafeRoutePage: React.FC = () => {
               <span className="text-lg font-black text-slate-900 block">
                 {activeRoute.protectionPointsCount ? activeRoute.protectionPointsCount.cooling : 'N/A'}
               </span>
-              <span className="text-[10px] text-slate-400">AC municipal hubs</span>
+              <span className="text-[10px] text-slate-400">Municipal data pending</span>
             </div>
 
             <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 space-y-0.5">
               <div className="flex items-center gap-1.5 text-emerald-700 font-bold">
                 <Trees className="w-4 h-4 text-emerald-600" />
-                <span>Tree Canopy</span>
+                <span>Trees / Parks</span>
               </div>
               <span className="text-lg font-black text-slate-900 block">
-                Not available
+                {typeof activeRoute.greenCoverCount === 'number'
+                  ? activeRoute.greenCoverCount
+                  : activeRoute.protectionPointsCount
+                  ? activeRoute.protectionPointsCount.shade
+                  : 'N/A'}
               </span>
-              <span className="text-[10px] text-slate-400">No validated canopy dataset</span>
+              <span className="text-[10px] text-slate-400">
+                {activeRoute.greenCoverSource === 'OpenStreetMap Overpass'
+                  ? 'OSM forests, trees & parks'
+                  : 'Google Places parks proxy'}
+              </span>
             </div>
 
             <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 space-y-0.5">

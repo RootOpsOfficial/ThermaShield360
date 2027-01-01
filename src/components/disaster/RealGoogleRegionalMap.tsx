@@ -1,3 +1,10 @@
+import { ThermalRiskMap } from '../maps/ThermalRiskMap.js';
+import { MapEngineToggle } from '../maps/MapEngineToggle.js';
+import {
+  MapEngineChoice,
+  markGoogleMapsFailed,
+  useGoogleMapsStatus,
+} from '../../lib/useGoogleMapsStatus.js';
 import { NOT_AVAILABLE_TEXT, fmtNum } from './NoValidatedFeed';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -63,9 +70,7 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
     mapCenterTarget,
   } = useDisaster();
 
-  const apiKey =
-    import.meta.env.VITE_GOOGLE_MAPS_API_KEY ||
-    (typeof process !== 'undefined' ? process.env?.VITE_GOOGLE_MAPS_API_KEY : '');
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 
   const [activeFilter, setActiveFilter] = useState<'all' | 'critical-high' | 'health-impact' | 'shortfall'>('all');
   const [hoveredArea, setHoveredArea] = useState<DisasterAffectedArea | null>(null);
@@ -151,17 +156,64 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
     }
   };
 
-  // If no API key configured, provide a clear, non-blank error state
-  if (!apiKey || apiKey.trim() === '') {
+  const { failed: googleFailed, canUseGoogle } = useGoogleMapsStatus();
+  const [engine, setEngine] = useState<MapEngineChoice>(canUseGoogle ? 'google' : 'osm');
+  const [engineHint, setEngineHint] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!canUseGoogle && engine === 'google') setEngine('osm');
+  }, [canUseGoogle, engine]);
+
+  const handleEngineSwitch = (next: MapEngineChoice) => {
+    if (next === 'google' && !canUseGoogle) {
+      setEngineHint(
+        googleFailed
+          ? 'Google Maps failed to load — showing OpenStreetMap fallback.'
+          : 'Google Maps key not configured yet — add VITE_GOOGLE_MAPS_API_KEY in Cloudflare to enable Google Maps.'
+      );
+      setEngine('osm');
+      return;
+    }
+    setEngineHint(null);
+    setEngine(next);
+  };
+
+  // Fallback to free pan-India ThermalRiskMap if Google Maps key is missing, failed, or user selected OpenStreetMap
+  if (engine === 'osm' || !canUseGoogle) {
     return (
-      <div className="bg-white rounded-3xl p-8 border border-amber-200 shadow-xs text-center space-y-3">
-        <AlertTriangle className="w-8 h-8 text-amber-600 mx-auto" />
-        <h3 className="text-base font-black text-slate-900">
-          GOOGLE MAPS PLATFORM CONFIGURATION REQUIRED
-        </h3>
-        <p className="text-xs text-slate-500 max-w-md mx-auto">
-          The real Google Maps Platform JavaScript API key is not currently initialized in your environment.
-        </p>
+      <div className="bg-white rounded-3xl border border-black/5 shadow-xs overflow-hidden">
+        <div className="p-3.5 sm:p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-slate-50 via-white to-red-50/20">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-red-600 shrink-0" />
+            <div>
+              <span className="text-xs font-black uppercase tracking-wider text-slate-800 block">
+                Pan-India Live Thermal Risk Map
+              </span>
+              <p className="text-[11px] text-slate-400 font-medium">
+                {selectedRegion.name} • {googleFailed ? 'Auto-fallback to OpenStreetMap' : 'OpenStreetMap active'}
+              </p>
+            </div>
+          </div>
+          <MapEngineToggle
+            value="osm"
+            onChange={handleEngineSwitch}
+            googleAvailable={canUseGoogle}
+            googleFailed={googleFailed}
+            compact
+          />
+        </div>
+        {engineHint && (
+          <div className="px-4 py-1.5 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900">
+            {engineHint}
+          </div>
+        )}
+        <ThermalRiskMap
+          role="disaster"
+          initialZoom={5}
+          heightClass="h-[420px]"
+          showWards={false}
+          hideEngineToggle
+        />
       </div>
     );
   }
@@ -257,6 +309,15 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
               <span className="hidden sm:inline">Recenter</span>
             </button>
 
+            {/* Map Provider Switcher */}
+            <MapEngineToggle
+              value="google"
+              onChange={handleEngineSwitch}
+              googleAvailable={canUseGoogle}
+              googleFailed={googleFailed}
+              compact
+            />
+
             {/* Map Type Toggle */}
             <div className="flex items-center bg-slate-100 rounded-xl p-0.5 border border-black/5 text-[11px]">
               <button
@@ -290,7 +351,7 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
 
       {/* 2. REAL GOOGLE MAPS JAVASCRIPT API CONTAINER */}
       <div className={`relative w-full ${heightClass} bg-slate-100`}>
-        <APIProvider apiKey={apiKey} libraries={['marker']}>
+        <APIProvider apiKey={apiKey} libraries={['marker']} onError={() => markGoogleMapsFailed()}>
           <Map
             mapId="thermashield-disaster-map-id"
             defaultCenter={{
@@ -327,7 +388,7 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
                   key={area.id}
                   position={{ lat: area.geoCenter.lat, lng: area.geoCenter.lng }}
                   onClick={() => handleMarkerClick(area)}
-                  title={`${area.name} (${area.temperatureC}°C)`}
+                  title={`${area.name} (${fmtNum(area.temperatureC, '°C')})`}
                 >
                   <div
                     className={`cursor-pointer transition-transform duration-150 ${
@@ -348,7 +409,7 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
                         isSelected ? 'bg-red-950 border-red-400 ring-2 ring-red-500' : 'bg-slate-900/90 border-white/20'
                       }`}>
                         <span>{area.name.split('-')[0].trim()}</span>
-                        <span className="text-orange-300 font-bold">{area.temperatureC}°C</span>
+                        <span className="text-orange-300 font-bold">{fmtNum(area.temperatureC, '°C')}</span>
                       </div>
 
                       {/* Customized Google Pin */}
@@ -433,11 +494,11 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
         {/* 5. LEGEND (Phase 7 - Bottom Right) */}
         <div className="hidden sm:flex absolute bottom-3 right-3 bg-white/95 backdrop-blur-md px-3 py-2 rounded-2xl border border-black/5 shadow-xs flex-col gap-1 text-[10px] font-bold text-slate-700 z-10">
           <span className="text-[9px] uppercase tracking-wider text-slate-400 font-extrabold mb-0.5">
-            SEVERITY SCALE (IMD / CIMS)
+            HEAT-STRESS DISPLAY (MODEL — NOT OFFICIAL IMD)
           </span>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-red-600"></span>
-            <span>Critical (&ge; 43°C / Extreme Wet Bulb)</span>
+            <span>Critical (Extreme WBGT / UTCI band)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
@@ -445,15 +506,19 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-orange-500"></span>
-            <span>High (41°C – 42.9°C)</span>
+            <span>High (High WBGT / UTCI band)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
-            <span>Developing (38°C – 40.9°C)</span>
+            <span>Developing (Moderate band)</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
-            <span>Normal (&lt; 38°C)</span>
+            <span>Normal (Low band)</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+            <span>No live data</span>
           </div>
         </div>
       </div>

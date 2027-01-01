@@ -25,6 +25,7 @@ const RISK_STYLE: Record<MunicipalRiskLevel, { fill: string; stroke: string; lab
   High: { fill: '#F97316', stroke: '#C2410C', label: 'High' },
   Developing: { fill: '#FBBF24', stroke: '#B45309', label: 'Developing' },
   Normal: { fill: '#10B981', stroke: '#047857', label: 'Normal' },
+  Unknown: { fill: '#94A3B8', stroke: '#475569', label: 'Unknown' },
 };
 
 function styleFor(level: MunicipalRiskLevel) {
@@ -135,12 +136,19 @@ export const MunicipalWardRealMap: React.FC<MunicipalWardRealMapProps> = ({
     mapInstanceRef.current = map;
 
     // Ensure tiles render correctly after container sizing settles
-    setTimeout(() => map.invalidateSize(), 120);
+    const initTimer = setTimeout(() => {
+      if (mapInstanceRef.current === map && (map as any)._loaded && (map as any)._mapPane) {
+        try { map.invalidateSize(); } catch { /* ignore */ }
+      }
+    }, 120);
 
     return () => {
-      map.remove();
+      clearTimeout(initTimer);
       mapInstanceRef.current = null;
       layerGroupRef.current = null;
+      try { map.off(); } catch { /* ignore */ }
+      try { map.stop(); } catch { /* ignore */ }
+      try { map.remove(); } catch { /* ignore */ }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -172,7 +180,7 @@ export const MunicipalWardRealMap: React.FC<MunicipalWardRealMapProps> = ({
       const hasBoundary = Array.isArray(ward.bounds) && ward.bounds.length >= 3;
 
       if (hasBoundary) {
-        // Real ward polygon from actual recorded boundary coordinates
+        // Approximate ward polygon footprint (curated geometry — not an official municipal GIS boundary)
         const poly = L.polygon(
           ward.bounds.map((b) => [b[0], b[1]] as [number, number]),
           {
@@ -226,7 +234,7 @@ export const MunicipalWardRealMap: React.FC<MunicipalWardRealMapProps> = ({
       });
       if (allPoints.length > 0) {
         map.fitBounds(L.latLngBounds(allPoints).pad(0.12));
-        didFitRef.current = true;
+        didFitRef.current = fitKey;
       }
     }
   }, [mappableWards, selectedWardId, onSelectWard, activeCity]);
@@ -271,9 +279,9 @@ export const MunicipalWardRealMap: React.FC<MunicipalWardRealMapProps> = ({
         </div>
         <span className="text-[10px] text-slate-400">
           {activeCity ? `${activeCity} · ` : ''}
-          {wardsWithBoundary.length}/{mappableWards.length} wards with official boundary polygon
+          {wardsWithBoundary.length}/{mappableWards.length} wards with approximate ward footprint (unverified)
           {wardsWithBoundary.length < mappableWards.length
-            ? ' — remaining displayed as centroid footprint'
+            ? ' — remaining displayed as centroid circle'
             : ''}
         </span>
       </div>

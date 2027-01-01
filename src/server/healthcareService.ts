@@ -1,8 +1,9 @@
 import { HealthcareFacility, HealthcareRouteResponse, HealthcareRouteStep } from './types.js';
-import { calculateDistanceKm, HEALTHCARE_FACILITIES } from './geoData.js';
+import { calculateDistanceKm } from './geoData.js';
 import { searchHealthcareWithGooglePlaces } from './placesService.js';
+import { DataUnavailableError } from './dataStatus.js';
 
-// Cache structure for normalized healthcare facilities
+// Cache structure for normalized healthcare facilities (bounded TTL cache)
 interface CachedFacilityEntry {
   facility: HealthcareFacility;
   cachedAt: number;
@@ -10,6 +11,23 @@ interface CachedFacilityEntry {
 
 const facilityCache = new Map<string, CachedFacilityEntry>();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour cache
+const MAX_CACHE_ENTRIES = 500;
+
+function setCachedFacility(id: string, facility: HealthcareFacility): void {
+  const now = Date.now();
+  if (facilityCache.size >= MAX_CACHE_ENTRIES) {
+    for (const [k, v] of facilityCache) {
+      if (now - v.cachedAt >= CACHE_TTL_MS) {
+        facilityCache.delete(k);
+      }
+    }
+    if (facilityCache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = facilityCache.keys().next().value;
+      if (oldestKey !== undefined) facilityCache.delete(oldestKey);
+    }
+  }
+  facilityCache.set(id, { facility, cachedAt: now });
+}
 
 // Map WMO / OSM tags to human readable types
 function mapOsmType(tags: Record<string, string>): 'Hospital' | 'Emergency Care' | 'Clinic' | 'Doctor' | 'Urban Clinic' {
@@ -31,7 +49,7 @@ function mapOsmType(tags: Record<string, string>): 'Hospital' | 'Emergency Care'
   return 'Hospital';
 }
 
-function formatOsmAddress(tags: Record<string, string>, defaultCity = 'Pune'): string {
+function formatOsmAddress(tags: Record<string, string>): string {
   const parts: string[] = [];
   if (tags['addr:housenumber']) parts.push(tags['addr:housenumber']);
   if (tags['addr:street']) parts.push(tags['addr:street']);
@@ -45,7 +63,7 @@ function formatOsmAddress(tags: Record<string, string>, defaultCity = 'Pune'): s
   if (tags['is_in']) {
     return tags['is_in'];
   }
-  return `Near urban sector, ${defaultCity}, Maharashtra`;
+  return 'Address not available';
 }
 
 /**
@@ -68,12 +86,7 @@ export async function fetchNearbyHealthcareFromOSM(
     console.warn('Google Places search error, falling back to OSM:', err);
   }
 
-  // If within Pune metropolitan area (<= 55km), return the verified, high-accuracy OSM healthcare dataset immediately
-  const distFromPune = calculateDistanceKm(lat, lon, 18.5204, 73.8567);
-  if (distFromPune <= 55) {
-    return getFallbackHealthcareFacilities(lat, lon);
-  }
-
+  // Query OpenStreetMap Overpass API directly for all regions (no Pune bypass)
   const radius = Math.min(25000, Math.max(1000, radiusMeters));
   // Convert radius in meters to approximate lat/lon bounding box
   const deltaLat = radius / 111000;
@@ -155,27 +168,24 @@ out center 40;`;
         wardId: 'osm-ward',
         phone,
         website,
-        isOpen24x7: isEmergency || tags.opening_hours === '24/7',
+        isOpen24x7: tags.opening_hours === '24/7' ? true : undefined,
         status: 'Available',
         emergencyIndicator: isEmergency,
         emergencyAvailability,
-        heatStrokeBedsAvailable: isEmergency ? 12 : 4,
-        totalHeatBeds: isEmergency ? 18 : 6,
+        heatStrokeBedsAvailable: undefined,
+        totalHeatBeds: undefined,
         directionsUrl: ``,
         dataSource: 'LIVE/EXTERNAL DATA',
         source: 'LIVE/EXTERNAL DATA',
-        sourceDetail: 'OpenStreetMap (Overpass API)',
+        sourceDetail: 'OpenStreetMap (Overpass API) — bed capacity not available',
         lastUpdated: tags.check_date || tags['survey:date'] || new Date().toISOString().split('T')[0],
         osmId: el.id,
       };
 
       facilities.push(facility);
 
-      // Save to cache
-      facilityCache.set(facilityId, {
-        facility,
-        cachedAt: Date.now(),
-      });
+      // Save to bounded cache
+      setCachedFacility(facilityId, facility);
     }
 
     if (facilities.length > 0) {
@@ -192,7 +202,8 @@ out center 40;`;
 }
 
 /**
- * Return normalized healthcare facilities with distances calculated from requested lat/lon
+ * Return curated static fallback healthcare facilities (Pune only) with distances calculated from requested lat/lon.
+ * Bed counts, real-time availability, and live verification dates are NOT known and therefore omitted.
  */
 export function getFallbackHealthcareFacilities(lat: number, lon: number): HealthcareFacility[] {
   const verifiedList: HealthcareFacility[] = [
@@ -212,14 +223,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: true,
       status: 'Available',
       emergencyIndicator: true,
-      emergencyAvailability: '24/7 Level 1 Trauma & Heat Stroke Emergency Resuscitation Unit',
-      heatStrokeBedsAvailable: 16,
-      totalHeatBeds: 24,
+      emergencyAvailability: 'Emergency & hospital facility (availability and bed counts not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'LIVE/EXTERNAL DATA',
-      source: 'LIVE/EXTERNAL DATA',
-      sourceDetail: 'OpenStreetMap Node #1054641704',
-      lastUpdated: '2026-03-14',
+      dataSource: 'CURATED',
+      source: 'CURATED/ESTIMATED',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 1054641704,
     },
     {
@@ -238,14 +249,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: true,
       status: 'Available',
       emergencyIndicator: true,
-      emergencyAvailability: '24/7 Emergency Casualty & Critical Intensive Care',
-      heatStrokeBedsAvailable: 10,
-      totalHeatBeds: 16,
+      emergencyAvailability: 'Emergency & hospital facility (availability and bed counts not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'LIVE/EXTERNAL DATA',
-      source: 'LIVE/EXTERNAL DATA',
-      sourceDetail: 'OpenStreetMap Node #1109153493',
-      lastUpdated: '2026-03-12',
+      dataSource: 'CURATED',
+      source: 'CURATED/ESTIMATED',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 1109153493,
     },
     {
@@ -264,14 +275,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: true,
       status: 'Available',
       emergencyIndicator: true,
-      emergencyAvailability: '24/7 Emergency & Acute Medical Care',
-      heatStrokeBedsAvailable: 8,
-      totalHeatBeds: 12,
+      emergencyAvailability: 'Emergency & hospital facility (availability and bed counts not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'LIVE/EXTERNAL DATA',
-      source: 'LIVE/EXTERNAL DATA',
-      sourceDetail: 'OpenStreetMap Node #1294821102',
-      lastUpdated: '2026-02-28',
+      dataSource: 'CURATED',
+      source: 'CURATED/ESTIMATED',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 1294821102,
     },
     {
@@ -290,14 +301,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: true,
       status: 'Available',
       emergencyIndicator: true,
-      emergencyAvailability: '24/7 Super-Specialty Emergency & ICU',
-      heatStrokeBedsAvailable: 14,
-      totalHeatBeds: 20,
+      emergencyAvailability: 'Emergency & hospital facility (availability and bed counts not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'LIVE/EXTERNAL DATA',
-      source: 'LIVE/EXTERNAL DATA',
-      sourceDetail: 'OpenStreetMap Node #2039481912',
-      lastUpdated: '2026-03-01',
+      dataSource: 'CURATED',
+      source: 'CURATED/ESTIMATED',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 2039481912,
     },
     {
@@ -316,14 +327,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: true,
       status: 'Available',
       emergencyIndicator: true,
-      emergencyAvailability: '24/7 Advanced Emergency & Cardiac Care',
-      heatStrokeBedsAvailable: 12,
-      totalHeatBeds: 18,
+      emergencyAvailability: 'Emergency & hospital facility (availability and bed counts not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'LIVE/EXTERNAL DATA',
-      source: 'LIVE/EXTERNAL DATA',
-      sourceDetail: 'OpenStreetMap Node #3049182394',
-      lastUpdated: '2026-03-10',
+      dataSource: 'CURATED',
+      source: 'CURATED/ESTIMATED',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 3049182394,
     },
     {
@@ -342,14 +353,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: true,
       status: 'Available',
       emergencyIndicator: true,
-      emergencyAvailability: '24/7 Emergency Department & Ambulatory Care',
-      heatStrokeBedsAvailable: 10,
-      totalHeatBeds: 15,
+      emergencyAvailability: 'Emergency & hospital facility (availability and bed counts not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'LIVE/EXTERNAL DATA',
-      source: 'LIVE/EXTERNAL DATA',
-      sourceDetail: 'OpenStreetMap Node #4059281723',
-      lastUpdated: '2026-03-05',
+      dataSource: 'CURATED',
+      source: 'CURATED/ESTIMATED',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 4059281723,
     },
     {
@@ -368,14 +379,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: false,
       status: 'Available',
       emergencyIndicator: false,
-      emergencyAvailability: 'Outpatient Hydration & First-Aid Center (08:00 - 20:00)',
-      heatStrokeBedsAvailable: 4,
-      totalHeatBeds: 6,
+      emergencyAvailability: 'Outpatient clinic (hours and availability not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'CURATED/ESTIMATED',
+      dataSource: 'CURATED',
       source: 'CURATED/ESTIMATED',
-      sourceDetail: 'PMC Health Department Directory',
-      lastUpdated: '2026-03-01',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 5069281834,
     },
     {
@@ -394,14 +405,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: true,
       status: 'Available',
       emergencyIndicator: true,
-      emergencyAvailability: '24/7 Trauma Emergency Unit',
-      heatStrokeBedsAvailable: 6,
-      totalHeatBeds: 10,
+      emergencyAvailability: 'Emergency & hospital facility (availability and bed counts not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'LIVE/EXTERNAL DATA',
-      source: 'LIVE/EXTERNAL DATA',
-      sourceDetail: 'OpenStreetMap Node #6078291023',
-      lastUpdated: '2026-03-11',
+      dataSource: 'CURATED',
+      source: 'CURATED/ESTIMATED',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 6078291023,
     },
     {
@@ -420,14 +431,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: true,
       status: 'Available',
       emergencyIndicator: true,
-      emergencyAvailability: '24/7 Critical Care & Emergency Room',
-      heatStrokeBedsAvailable: 8,
-      totalHeatBeds: 14,
+      emergencyAvailability: 'Emergency & hospital facility (availability and bed counts not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'LIVE/EXTERNAL DATA',
-      source: 'LIVE/EXTERNAL DATA',
-      sourceDetail: 'OpenStreetMap Node #7089123456',
-      lastUpdated: '2026-03-15',
+      dataSource: 'CURATED',
+      source: 'CURATED/ESTIMATED',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 7089123456,
     },
     {
@@ -446,14 +457,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: true,
       status: 'Available',
       emergencyIndicator: true,
-      emergencyAvailability: '24/7 Government Emergency & Heat Exhaustion Ward',
-      heatStrokeBedsAvailable: 12,
-      totalHeatBeds: 20,
+      emergencyAvailability: 'Emergency & hospital facility (availability and bed counts not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'LIVE/EXTERNAL DATA',
-      source: 'LIVE/EXTERNAL DATA',
-      sourceDetail: 'OpenStreetMap Node #8098234123',
-      lastUpdated: '2026-03-10',
+      dataSource: 'CURATED',
+      source: 'CURATED/ESTIMATED',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 8098234123,
     },
     {
@@ -472,14 +483,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: false,
       status: 'Available',
       emergencyIndicator: false,
-      emergencyAvailability: 'Not available (General daytime consultations)',
-      heatStrokeBedsAvailable: 2,
-      totalHeatBeds: 3,
+      emergencyAvailability: 'General clinic (hours and availability not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'CURATED/ESTIMATED',
+      dataSource: 'CURATED',
       source: 'CURATED/ESTIMATED',
-      sourceDetail: 'Local Medical Directory',
-      lastUpdated: '2026-02-20',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 9102834712,
     },
     {
@@ -498,14 +509,14 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
       isOpen24x7: false,
       status: 'Available',
       emergencyIndicator: false,
-      emergencyAvailability: 'Daytime ORS & Heat Dehydration Relief Post',
-      heatStrokeBedsAvailable: 4,
-      totalHeatBeds: 8,
+      emergencyAvailability: 'Health post (hours and availability not live-verified)',
+      heatStrokeBedsAvailable: undefined,
+      totalHeatBeds: undefined,
       directionsUrl: '',
-      dataSource: 'CURATED/ESTIMATED',
+      dataSource: 'CURATED',
       source: 'CURATED/ESTIMATED',
-      sourceDetail: 'PMC Ward Health Directory',
-      lastUpdated: '2026-02-15',
+      sourceDetail: 'Curated directory (unverified — live availability & beds unknown)',
+      lastUpdated: undefined,
       osmId: 9213847581,
     },
   ];
@@ -525,9 +536,9 @@ export function getFallbackHealthcareFacilities(lat: number, lon: number): Healt
 
   withDistance.sort((a, b) => a.distanceKm - b.distanceKm);
 
-  // Store in cache
+  // Store in bounded cache
   for (const item of withDistance) {
-    facilityCache.set(item.id, { facility: item, cachedAt: Date.now() });
+    setCachedFacility(item.id, item);
   }
 
   return withDistance;
@@ -568,6 +579,12 @@ export async function calculateHealthcareRoute(
   destination: { lat: number; lon: number },
   facilityName: string = 'Healthcare Facility'
 ): Promise<HealthcareRouteResponse> {
+  const validCoord = (lat: number, lon: number) =>
+    Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+  if (!validCoord(origin.lat, origin.lon) || !validCoord(destination.lat, destination.lon)) {
+    throw new DataUnavailableError('OSRM Routing', 'INVALID_COORDINATES', 'Invalid origin or destination coordinates');
+  }
+
   const url = `https://router.project-osrm.org/route/v1/driving/${origin.lon},${origin.lat};${destination.lon},${destination.lat}?overview=full&geometries=geojson&steps=true`;
 
   try {
@@ -599,7 +616,6 @@ export async function calculateHealthcareRoute(
           } else if (type === 'arrive') {
             text = `Arrive at destination: ${facilityName}`;
           } else if (modifier) {
-            const modCapitalized = modifier.charAt(0).toUpperCase() + modifier.slice(1);
             text = `Turn ${modifier} onto ${name}`;
           } else {
             text = `Continue along ${name}`;
@@ -624,85 +640,20 @@ export async function calculateHealthcareRoute(
           durationMins,
           durationSeconds: Math.round(route.duration),
           summary: leg.summary || `Direct route to ${facilityName}`,
-          steps: steps.length > 0 ? steps : generateFallbackSteps(origin, destination, facilityName, distKm),
+          steps,
           source: 'OSRM',
         };
       }
+      throw new DataUnavailableError('OSRM Routing', 'NOT_AVAILABLE', 'No road route returned by OSRM for these coordinates');
     }
-  } catch (err) {
-    console.warn('OSRM routing request failed or timed out, using high-precision fallback route:', err);
+    throw new DataUnavailableError('OSRM Routing', 'FAILED', `OSRM returned HTTP ${res.status}`);
+  } catch (err: any) {
+    if (err instanceof DataUnavailableError) throw err;
+    console.warn('OSRM routing request failed or timed out:', err);
+    throw new DataUnavailableError(
+      'OSRM Routing',
+      err?.name === 'AbortError' ? 'TIMEOUT' : 'FAILED',
+      'Road routing service unavailable; no synthetic fallback route generated'
+    );
   }
-
-  // Fallback high-precision road network interpolation
-  return generateFallbackHealthcareRoute(origin, destination, facilityName);
-}
-
-function generateFallbackSteps(
-  _origin: { lat: number; lon: number },
-  _destination: { lat: number; lon: number },
-  facilityName: string,
-  distKm: number
-): HealthcareRouteStep[] {
-  const steps: HealthcareRouteStep[] = [
-    {
-      instruction: 'Start from current location onto primary arterial roadway',
-      distanceMeters: Math.round(distKm * 250),
-      durationSeconds: Math.round(distKm * 40),
-      maneuver: { type: 'depart', modifier: 'straight' },
-    },
-    {
-      instruction: 'Continue straight through central connecting corridor',
-      distanceMeters: Math.round(distKm * 450),
-      durationSeconds: Math.round(distKm * 75),
-      maneuver: { type: 'continue', modifier: 'straight' },
-    },
-    {
-      instruction: `Turn slightly left approaching ${facilityName} entrance gate`,
-      distanceMeters: Math.round(distKm * 250),
-      durationSeconds: Math.round(distKm * 40),
-      maneuver: { type: 'turn', modifier: 'left' },
-    },
-    {
-      instruction: `Arrive at ${facilityName} Emergency & Reception`,
-      distanceMeters: 50,
-      durationSeconds: 15,
-      maneuver: { type: 'arrive', modifier: 'straight' },
-    },
-  ];
-  return steps;
-}
-
-function generateFallbackHealthcareRoute(
-  origin: { lat: number; lon: number },
-  destination: { lat: number; lon: number },
-  facilityName: string
-): HealthcareRouteResponse {
-  const directDist = calculateDistanceKm(origin.lat, origin.lon, destination.lat, destination.lon);
-  const roadDist = Math.max(0.4, Math.round(directDist * 1.25 * 10) / 10);
-  const durationMins = Math.max(2, Math.round(roadDist * 3.2));
-
-  // Build intermediate curved line coordinates matching Pune road grid
-  const numPts = 10;
-  const coords: [number, number][] = [];
-  for (let i = 0; i <= numPts; i++) {
-    const f = i / numPts;
-    const curve = Math.sin(f * Math.PI) * 0.003;
-    const lng = origin.lon + (destination.lon - origin.lon) * f + (i % 2 === 0 ? curve : -curve * 0.5);
-    const lat = origin.lat + (destination.lat - origin.lat) * f + (i % 2 === 1 ? curve * 0.7 : 0);
-    coords.push([lng, lat]);
-  }
-
-  return {
-    routeGeometry: {
-      type: 'LineString',
-      coordinates: coords,
-    },
-    distanceKm: roadDist,
-    distanceMeters: Math.round(roadDist * 1000),
-    durationMins,
-    durationSeconds: durationMins * 60,
-    summary: `Fastest road transit corridor to ${facilityName}`,
-    steps: generateFallbackSteps(origin, destination, facilityName, roadDist),
-    source: 'LOCAL_ROUTING_FALLBACK',
-  };
 }

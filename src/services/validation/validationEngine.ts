@@ -109,7 +109,7 @@ export function validateNormalizedRecord(
     });
   }
 
-  // Check 3: Coordinate Tolerance Check
+  // Check 3: Coordinate Tolerance Check (requested coords AND actual source grid/station coords)
   let coordPassed = true;
   let coordMsg = `Coordinates valid: [${record.latitude.toFixed(4)}, ${record.longitude.toFixed(4)}]`;
   if (
@@ -121,12 +121,37 @@ export function validateNormalizedRecord(
     coordPassed = false;
     coordMsg = 'Latitude or Longitude out of global geographic bounds';
     errors.push(coordMsg);
-  } else if (expectedCoords) {
-    const latDiff = Math.abs(record.latitude - expectedCoords.lat);
-    const lngDiff = Math.abs(record.longitude - expectedCoords.lng);
-    // Allow up to 0.55 degree grid cell center tolerance for coarse global NWP grids (0.25°/0.5°)
-    if (latDiff > 0.55 || lngDiff > 0.55) {
-      warnings.push(`Grid point [${record.latitude}, ${record.longitude}] differs by >0.5° from target [${expectedCoords.lat}, ${expectedCoords.lng}]`);
+  } else {
+    const hasSourceCoords =
+      typeof record.sourceLatitude === 'number' &&
+      Number.isFinite(record.sourceLatitude) &&
+      typeof record.sourceLongitude === 'number' &&
+      Number.isFinite(record.sourceLongitude);
+
+    if (hasSourceCoords) {
+      const sLat = record.sourceLatitude as number;
+      const sLng = record.sourceLongitude as number;
+      if (sLat < -90 || sLat > 90 || sLng < -180 || sLng > 180) {
+        coordPassed = false;
+        coordMsg = `Source grid/station coordinates out of global bounds: [${sLat}, ${sLng}]`;
+        errors.push(coordMsg);
+      } else if (expectedCoords) {
+        const latDiff = Math.abs(sLat - expectedCoords.lat);
+        const lngDiff = Math.abs(sLng - expectedCoords.lng);
+        // Allow up to 0.55 degree grid cell center tolerance for coarse global NWP grids (0.25°/0.5°)
+        if (latDiff > 0.55 || lngDiff > 0.55) {
+          warnings.push(`Source point [${sLat.toFixed(3)}, ${sLng.toFixed(3)}] differs by >0.55° from target [${expectedCoords.lat.toFixed(3)}, ${expectedCoords.lng.toFixed(3)}]`);
+        }
+      }
+      if (coordPassed) {
+        coordMsg = `Target [${record.latitude.toFixed(4)}, ${record.longitude.toFixed(4)}], Source [${sLat.toFixed(4)}, ${sLng.toFixed(4)}]`;
+      }
+    } else if (expectedCoords) {
+      const latDiff = Math.abs(record.latitude - expectedCoords.lat);
+      const lngDiff = Math.abs(record.longitude - expectedCoords.lng);
+      if (latDiff > 0.55 || lngDiff > 0.55) {
+        warnings.push(`Record coordinates [${record.latitude}, ${record.longitude}] differ by >0.55° from target [${expectedCoords.lat}, ${expectedCoords.lng}]`);
+      }
     }
   }
   checks.push({
@@ -165,7 +190,7 @@ export function validateNormalizedRecord(
     }
     if (record.surfacePressureHpa !== null) {
       if (record.surfacePressureHpa < PHYSICAL_LIMITS.PRESSURE_MIN || record.surfacePressureHpa > PHYSICAL_LIMITS.PRESSURE_MAX) {
-        rangeFailures.push(`Pressure ${record.surfacePressureHpa} hPa outside [850, 1085]`);
+        rangeFailures.push(`Pressure ${record.surfacePressureHpa} hPa outside [${PHYSICAL_LIMITS.PRESSURE_MIN}, ${PHYSICAL_LIMITS.PRESSURE_MAX}]`);
       }
     }
     if (record.solarRadiationWm2 !== null) {
@@ -200,9 +225,11 @@ export function validateNormalizedRecord(
   let isStale = false;
   let freshnessMsg = '';
 
-  if (isNaN(recordTime)) {
+  if (!record.timestamp || isNaN(recordTime)) {
     freshnessPassed = false;
-    freshnessMsg = `Invalid or unparseable timestamp: "${record.timestamp}"`;
+    freshnessMsg = !record.timestamp
+      ? 'Missing observation/valid timestamp'
+      : `Invalid or unparseable timestamp: "${record.timestamp}"`;
     errors.push(freshnessMsg);
   } else {
     const ageMinutes = Math.round((now - recordTime) / (60 * 1000));

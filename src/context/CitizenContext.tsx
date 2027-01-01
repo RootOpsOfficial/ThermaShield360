@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useAuth } from './AuthContext.js';
+import { useWorkspace } from './WorkspaceContext.js';
 import {
   CitizenPage,
   WardInfo,
@@ -130,6 +132,9 @@ const defaultWard: WardInfo = {
 const CitizenContext = createContext<CitizenContextType | null>(null);
 
 export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthenticated } = useAuth();
+  const { workspace } = useWorkspace();
+  const hasAutoInitRef = useRef(false);
   const [activePage, setActivePage] = useState<CitizenPage>('home');
   const [unit, setUnit] = useState<'C' | 'F'>('C');
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
@@ -217,6 +222,13 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Fetch all shared backend data for the current coordinates & profile
   const fetchAllData = useCallback(async (lat: number, lng: number, isSilent = false, locationName?: string) => {
+    if (activeAbortControllerRef.current) {
+      activeAbortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    activeAbortControllerRef.current = controller;
+    const { signal } = controller;
+
     if (!isSilent) setIsLoading(true);
     else setIsRefreshing(true);
     setApiError(null);
@@ -243,22 +255,24 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
         myRiskRes,
         heatRiskRes,
       ] = await Promise.all([
-        fetch(`/api/location/resolve${query}`),
-        fetch(`/api/weather/current${query}`),
-        fetch(`/api/weather/hourly${query}`),
-        fetch(`/api/weather/forecast${query}`),
-        fetch(`/api/thermal/current${query}`),
-        fetch(`/api/risk/current${query}`),
-        fetch(`/api/heatwave/status${query}`),
-        fetch(`/api/protection/nearby${query}`),
-        fetch(`/api/protection/summary${query}`),
-        fetch(`/api/healthcare/nearby${query}`),
-        fetch(`/api/alerts${query}`),
-        fetch(`/api/adaptive-response${query}`),
-        fetch(`/api/risk/long-range-warning${query}`),
-        fetch(`/api/citizen/my-risk${query}`),
-        fetch(`/api/citizen/heat-risk${query}`),
+        fetch(`/api/location/resolve${query}`, { signal }),
+        fetch(`/api/weather/current${query}`, { signal }),
+        fetch(`/api/weather/hourly${query}`, { signal }),
+        fetch(`/api/weather/forecast${query}`, { signal }),
+        fetch(`/api/thermal/current${query}`, { signal }),
+        fetch(`/api/risk/current${query}`, { signal }),
+        fetch(`/api/heatwave/status${query}`, { signal }),
+        fetch(`/api/protection/nearby${query}`, { signal }),
+        fetch(`/api/protection/summary${query}`, { signal }),
+        fetch(`/api/healthcare/nearby${query}`, { signal }),
+        fetch(`/api/alerts${query}`, { signal }),
+        fetch(`/api/adaptive-response${query}`, { signal }),
+        fetch(`/api/risk/long-range-warning${query}`, { signal }),
+        fetch(`/api/citizen/my-risk${query}`, { signal }),
+        fetch(`/api/citizen/heat-risk${query}`, { signal }),
       ]);
+
+      if (signal.aborted) return;
 
       if (locRes.ok) {
         const locData = await locRes.json();
@@ -311,23 +325,28 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
         } catch { /* ignore */ }
         coreFailure = msg;
       };
-      if (wcRes.ok) setWeatherCurrent(await wcRes.json()); else { setWeatherCurrent(null as any); await noteFailure(wcRes); }
-      if (whRes.ok) setWeatherHourly(await whRes.json()); else { setWeatherHourly([] as any); await noteFailure(whRes); }
+      if (wcRes.ok) setWeatherCurrent(await wcRes.json()); else { setWeatherCurrent(null); await noteFailure(wcRes); }
+      if (whRes.ok) setWeatherHourly(await whRes.json()); else { setWeatherHourly([]); await noteFailure(whRes); }
       if (wfRes.ok) setWeatherForecast(await wfRes.json()); else { setWeatherForecast([]); await noteFailure(wfRes); }
-      if (tcRes.ok) setThermalCurrent(await tcRes.json()); else { setThermalCurrent(null as any); await noteFailure(tcRes); }
-      if (rcRes.ok) setRiskCurrent(await rcRes.json()); else { setRiskCurrent(null as any); await noteFailure(rcRes); }
-      if (myRiskRes.ok) setMyRiskData(await myRiskRes.json());
+      if (tcRes.ok) setThermalCurrent(await tcRes.json()); else { setThermalCurrent(null); await noteFailure(tcRes); }
+      if (rcRes.ok) setRiskCurrent(await rcRes.json()); else { setRiskCurrent(null); await noteFailure(rcRes); }
+      if (myRiskRes.ok) setMyRiskData(await myRiskRes.json()); else setMyRiskData(null);
       if (heatRiskRes.ok) {
         const hrData = await heatRiskRes.json();
         setHeatRiskData(hrData);
         if (hrData.personalImpact) {
           setPersonalImpact(hrData.personalImpact);
+        } else {
+          setPersonalImpact(null);
         }
+      } else {
+        setHeatRiskData(null);
+        setPersonalImpact(null);
       }
-      if (hwRes.ok) setHeatwaveStatus(await hwRes.json()); else setHeatwaveStatus(null as any);
-      if (ppRes.ok) setProtectionPoints(await ppRes.json());
-      if (psRes.ok) setProtectionSummary(await psRes.json());
-      if (hcRes.ok) setHealthcareFacilities(await hcRes.json());
+      if (hwRes.ok) setHeatwaveStatus(await hwRes.json()); else setHeatwaveStatus(null);
+      if (ppRes.ok) setProtectionPoints(await ppRes.json()); else setProtectionPoints([]);
+      if (psRes.ok) setProtectionSummary(await psRes.json()); else setProtectionSummary(null);
+      if (hcRes.ok) setHealthcareFacilities(await hcRes.json()); else setHealthcareFacilities([]);
       if (alRes.ok) {
         const alData = await alRes.json();
         if (Array.isArray(alData)) {
@@ -338,24 +357,33 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
             setAlertHistory(alData.history);
           }
         }
+      } else {
+        setAlerts([]);
+        setAlertHistory([]);
       }
       if (arRes.ok) {
         const arData = await arRes.json();
         setAdaptiveRecommendations(arData.recommendations || []);
+      } else {
+        setAdaptiveRecommendations([]);
       }
-      if (lrRes.ok) setLongRangeReport(await lrRes.json());
+      if (lrRes.ok) setLongRangeReport(await lrRes.json()); else setLongRangeReport(null);
 
+      if (signal.aborted) return;
       if (coreFailure) setApiError(coreFailure);
       const now = new Date();
       setLastUpdatedTime(
-        now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        `${now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} IST`
       );
     } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted) return;
       console.error('Error fetching backend intelligence:', err);
       setApiError('Atmospheric intelligence server is connecting (cloud backend may take a moment to wake up). Click Refresh to retry.');
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (activeAbortControllerRef.current === controller) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [profile.ageGroup, profile.isOutdoorWorker, profile.hasHealthCondition, activityType, isOutdoorExposure, exposureDuration, destination]);
 
@@ -426,10 +454,14 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...prev,
           isGps: false,
           gpsStatus: 'denied',
-          gpsErrorMsg: 'Location access denied or unavailable. Showing Pune Central (Shivajinagar).',
+          gpsErrorMsg: 'Location access denied or unavailable. Please select a city or ward manually.',
+          ward: prev.ward.id === 'loc-default'
+            ? { ...prev.ward, name: 'Select Location', zone: 'GPS unavailable — choose a city' }
+            : prev.ward,
         }));
+        setIsLoading(false);
       },
-      { timeout: 8000, enableHighAccuracy: true }
+      { timeout: 6000, enableHighAccuracy: false, maximumAge: 60000 }
     );
   }, [fetchAllData]);
 
@@ -532,12 +564,44 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const unreadAlertCount = alerts.filter((a) => !a.isRead).length;
 
-  // Initial load — try GPS first, then fall back to asking user to select location
+  // Gate initial GPS/data load until authenticated inside Citizen workspace (prevents login request storm)
   useEffect(() => {
+    if (!isAuthenticated) {
+      hasAutoInitRef.current = false;
+      if (activeAbortControllerRef.current) {
+        activeAbortControllerRef.current.abort();
+      }
+      return;
+    }
+    if ((workspace !== 'citizen' && workspace !== 'worker') || hasAutoInitRef.current) {
+      return;
+    }
+    hasAutoInitRef.current = true;
+
     if (navigator.geolocation) {
+      let settled = false;
       setLocation((prev) => ({ ...prev, gpsStatus: 'requesting' }));
+      const hardTimeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        setLocation((prev) => ({
+          ...prev,
+          lat: 0,
+          lng: 0,
+          isGps: false,
+          gpsStatus: 'denied',
+          gpsErrorMsg: 'GPS timed out. Please select a city or ward manually.',
+          ward: prev.ward.id === 'loc-default'
+            ? { ...prev.ward, name: 'Select Location', zone: 'GPS timed out — choose a city' }
+            : prev.ward,
+        }));
+        setIsLoading(false);
+      }, 6500);
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(hardTimeout);
           const { latitude, longitude } = pos.coords;
           setLocation((prev) => ({
             ...prev,
@@ -549,82 +613,148 @@ export const CitizenProvider: React.FC<{ children: React.ReactNode }> = ({ child
           fetchAllData(latitude, longitude, false);
         },
         () => {
-          // GPS denied — use first location from allLocations as default
-          // But do NOT silently default to Pune
-          setLocation((prev) => ({ ...prev, gpsStatus: 'denied' }));
-          // Don't fetch with 0,0 — user must select a location
+          if (settled) return;
+          settled = true;
+          clearTimeout(hardTimeout);
+          // GPS denied — do NOT fetch Null Island (0,0) or silently default to Pune
+          setLocation((prev) => ({
+            ...prev,
+            lat: 0,
+            lng: 0,
+            isGps: false,
+            gpsStatus: 'denied',
+            gpsErrorMsg: 'Location access denied. Please select a city or ward manually.',
+            ward: prev.ward.id === 'loc-default'
+              ? { ...prev.ward, name: 'Select Location', zone: 'GPS unavailable — choose a city' }
+              : prev.ward,
+          }));
+          setIsLoading(false);
         },
-        { timeout: 8000, enableHighAccuracy: true }
+        { timeout: 6000, enableHighAccuracy: false, maximumAge: 60000 }
       );
     } else {
-      setLocation((prev) => ({ ...prev, gpsStatus: 'error', gpsErrorMsg: 'Geolocation not supported.' }));
+      setLocation((prev) => ({
+        ...prev,
+        gpsStatus: 'error',
+        gpsErrorMsg: 'Geolocation not supported. Please select a city or ward manually.',
+        ward: prev.ward.id === 'loc-default'
+          ? { ...prev.ward, name: 'Select Location', zone: 'Choose a city manually' }
+          : prev.ward,
+      }));
+      setIsLoading(false);
     }
-  }, []);
+
+    return () => {
+      if (locationDebounceRef.current) {
+        clearTimeout(locationDebounceRef.current);
+      }
+    };
+  }, [isAuthenticated, workspace, fetchAllData]);
+
+  const contextValue = useMemo<CitizenContextType>(
+    () => ({
+      activePage,
+      setActivePage,
+      location,
+      setLocationCoords,
+      requestGpsLocation,
+      selectWard,
+      setCustomLocation,
+      profile,
+      updateProfile,
+      unit,
+      setUnit,
+      formatTemp,
+
+      weatherCurrent,
+      weatherHourly,
+      weatherForecast,
+      thermalCurrent,
+      riskCurrent,
+      myRiskData,
+      heatRiskData,
+      heatwaveStatus,
+      protectionPoints,
+      protectionSummary,
+      healthcareFacilities,
+      alerts,
+      alertHistory,
+      adaptiveRecommendations,
+      longRangeReport,
+      unreadAlertCount,
+      markAlertRead,
+      markAllAlertsRead,
+
+      isLoading,
+      isRefreshing,
+      apiError,
+      lastUpdatedTime,
+      refreshData,
+
+      activityType,
+      setActivityType,
+      exposureDuration,
+      setExposureDuration,
+      isOutdoorExposure,
+      setIsOutdoorExposure,
+      destination,
+      setDestination,
+      plannedTravelTime,
+      setPlannedTravelTime,
+      personalImpact,
+      evaluateImpact,
+      isEvaluatingImpact,
+
+      isNotificationOpen,
+      setIsNotificationOpen,
+
+      targetFacilityForDirections,
+      setTargetFacilityForDirections,
+      navigateToHealthcareWithDirections,
+    }),
+    [
+      activePage,
+      location,
+      requestGpsLocation,
+      profile,
+      unit,
+      formatTemp,
+      weatherCurrent,
+      weatherHourly,
+      weatherForecast,
+      thermalCurrent,
+      riskCurrent,
+      myRiskData,
+      heatRiskData,
+      heatwaveStatus,
+      protectionPoints,
+      protectionSummary,
+      healthcareFacilities,
+      alerts,
+      alertHistory,
+      adaptiveRecommendations,
+      longRangeReport,
+      unreadAlertCount,
+      isLoading,
+      isRefreshing,
+      apiError,
+      lastUpdatedTime,
+      activityType,
+      exposureDuration,
+      isOutdoorExposure,
+      destination,
+      plannedTravelTime,
+      personalImpact,
+      evaluateImpact,
+      isEvaluatingImpact,
+      isNotificationOpen,
+      targetFacilityForDirections,
+      navigateToHealthcareWithDirections,
+    ]
+  );
 
   return (
-    <CitizenContext.Provider
-      value={{
-        activePage,
-        setActivePage,
-        location,
-        setLocationCoords,
-        requestGpsLocation,
-        selectWard,
-        setCustomLocation,
-        profile,
-        updateProfile,
-        unit,
-        setUnit,
-        formatTemp,
-
-        weatherCurrent,
-        weatherHourly,
-        weatherForecast,
-        thermalCurrent,
-        riskCurrent,
-        myRiskData,
-        heatRiskData,
-        heatwaveStatus,
-        protectionPoints,
-        protectionSummary,
-        healthcareFacilities,
-        alerts,
-        alertHistory,
-        adaptiveRecommendations,
-        longRangeReport,
-        unreadAlertCount,
-        markAlertRead,
-        markAllAlertsRead,
-
-        isLoading,
-        isRefreshing,
-        apiError,
-        lastUpdatedTime,
-        refreshData,
-
-        // Human Heat Impact & Personal Activity Engine
-        activityType,
-        setActivityType,
-        exposureDuration,
-        setExposureDuration,
-        isOutdoorExposure,
-        setIsOutdoorExposure,
-        destination,
-        setDestination,
-        plannedTravelTime,
-        setPlannedTravelTime,
-        personalImpact,
-        evaluateImpact,
-        isEvaluatingImpact,
-
-        isNotificationOpen,
-        setIsNotificationOpen,
-
-        targetFacilityForDirections,
-        setTargetFacilityForDirections,
-        navigateToHealthcareWithDirections,
-      }}
-    >
+    <CitizenContext.Provider value={contextValue}>
       {children}
     </CitizenContext.Provider>
   );

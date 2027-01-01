@@ -27,7 +27,7 @@ export interface LocationHeatData {
   };
   current: {
     temp: number;
-    feelsLike: number;
+    feelsLike: number | null;
     humidity: number;
     windSpeed: number;
     weatherDescription: string;
@@ -44,7 +44,7 @@ export interface LocationHeatData {
   };
   peak: {
     tempMax: number;
-    feelsLikeMax: number;
+    feelsLikeMax: number | null;
     heat: {
       level: 'High' | 'Moderate' | 'Low';
       circleColor: 'red' | 'yellow' | 'green';
@@ -193,14 +193,25 @@ export const LocationHeatRiskMap: React.FC = () => {
     };
   }, [trimmedQuery, filteredLocalLocations.length]);
 
-  // Fetch heat risk for location
+  // Fetch heat risk for location (guard against NaN / (0,0) before user picks a city)
   const checkHeatRisk = async (query: string, customLat?: number, customLng?: number) => {
+    const hasCoords =
+      typeof customLat === 'number' &&
+      typeof customLng === 'number' &&
+      Number.isFinite(customLat) &&
+      Number.isFinite(customLng) &&
+      !(customLat === 0 && customLng === 0);
+    if (!hasCoords && (!query || query.toLowerCase().includes('no location selected'))) {
+      setData(null);
+      setError(null);
+      return;
+    }
     setIsLoading(true);
     setError(null);
     setIsDropdownOpen(false);
     try {
       let url = `/api/healthcare/location-heat-check?q=${encodeURIComponent(query)}`;
-      if (customLat !== undefined && customLng !== undefined) {
+      if (hasCoords) {
         url += `&lat=${customLat}&lng=${customLng}`;
       }
 
@@ -218,9 +229,14 @@ export const LocationHeatRiskMap: React.FC = () => {
     }
   };
 
-  // Sync with context location
+  // Sync with context location (skip until valid coordinates exist)
   useEffect(() => {
-    if (currentLocation) {
+    if (
+      currentLocation &&
+      Number.isFinite(currentLocation.lat) &&
+      Number.isFinite(currentLocation.lng) &&
+      !(currentLocation.lat === 0 && currentLocation.lng === 0)
+    ) {
       setSearchQuery(currentLocation.name);
       checkHeatRisk(currentLocation.name, currentLocation.lat, currentLocation.lng);
     }
@@ -277,13 +293,18 @@ export const LocationHeatRiskMap: React.FC = () => {
 
     mapInstanceRef.current = map;
 
-    setTimeout(() => {
-      map.invalidateSize();
+    const initTimer = setTimeout(() => {
+      if (mapInstanceRef.current === map && (map as any)._loaded && (map as any)._mapPane) {
+        try { map.invalidateSize(); } catch { /* ignore */ }
+      }
     }, 250);
 
     return () => {
-      map.remove();
+      clearTimeout(initTimer);
       mapInstanceRef.current = null;
+      try { map.off(); } catch { /* ignore */ }
+      try { map.stop(); } catch { /* ignore */ }
+      try { map.remove(); } catch { /* ignore */ }
     };
   }, []);
 
@@ -370,7 +391,7 @@ export const LocationHeatRiskMap: React.FC = () => {
           ${activeHeat.label}
         </div>
         <div style="font-size: 11px; color: #334155; line-height: 1.4;">
-          <strong>Temperature:</strong> ${activeTemp}°C (Feels ${activeFeels}°C)<br/>
+          <strong>Temperature:</strong> ${activeTemp}°C (Feels ${activeFeels !== null ? `${activeFeels}°C` : '—'})<br/>
           <strong>Circle Color:</strong> ${activeHeat.circleColor.toUpperCase()} CIRCLE
         </div>
       </div>
@@ -769,7 +790,10 @@ export const LocationHeatRiskMap: React.FC = () => {
                       Feels Like
                     </span>
                     <span className="font-extrabold text-slate-800 text-sm">
-                      {viewMode === 'peak' ? data.peak.feelsLikeMax : data.current.feelsLike}°C
+                      {(() => {
+                        const fl = viewMode === 'peak' ? data.peak.feelsLikeMax : data.current.feelsLike;
+                        return fl !== null ? `${fl}°C` : '—';
+                      })()}
                     </span>
                   </div>
 

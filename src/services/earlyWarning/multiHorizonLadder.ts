@@ -76,7 +76,7 @@ export interface MultiHorizonLadderReport {
   location: string;
   coordinates: { lat: number; lng: number };
   horizons: HorizonLadderItem[];
-  /** IMD is not integrated (authorization pending). Always NOT_AVAILABLE; nothing here is an IMD statement. */
+  /** IMD special layer: populated via separate `/api/imd/*` gateway endpoints (not fused into Horizons B–E). */
   imdSpecialLayer: {
     status: 'NOT_AVAILABLE';
     warningColor: null;
@@ -97,7 +97,7 @@ export function generateMultiHorizonLadder(
   const currentSolar = fusedConsensus?.fusedSolarRadiationWm2 ?? null;
   const currentDp = fusedConsensus?.fusedDewPointC ?? null;
   const spread = fusedConsensus?.agreementMatrix.spreadTempDegC ?? 0;
-  const confidenceA = fusedConsensus?.agreementMatrix.confidenceScorePct ?? 0;
+  const confidenceA = fusedConsensus?.agreementMatrix.agreementScorePct ?? fusedConsensus?.agreementMatrix.confidenceScorePct ?? 0;
 
   // Category from the shared thermal engine (WBGT/UTCI thresholds), not from a flat air-temperature cut-off.
   let heatRisk: 'LOW' | 'MODERATE' | 'HIGH' | 'EXTREME' | 'NOT_AVAILABLE' = 'NOT_AVAILABLE';
@@ -105,7 +105,12 @@ export function generateMultiHorizonLadder(
     const wbgt = calculateWBGT(currentTemp, currentRh, currentSolar, Math.max(0.6, currentWs));
     const utci = calculateUTCI(currentTemp, currentRh, Math.max(0.6, currentWs), currentSolar);
     const cat = categorizeThermalStress(wbgt, utci, currentTemp);
-    heatRisk = cat === 'Extreme' ? 'EXTREME' : cat === 'High' ? 'HIGH' : cat === 'Moderate' ? 'MODERATE' : 'LOW';
+    heatRisk =
+      cat === 'Extreme' ? 'EXTREME'
+      : cat === 'High' ? 'HIGH'
+      : cat === 'Moderate' ? 'MODERATE'
+      : cat === 'Low' ? 'LOW'
+      : 'NOT_AVAILABLE';
   }
 
   // Horizon A uses real fused model values. Horizons B-E previously displayed invented probabilities, spreads,
@@ -175,7 +180,7 @@ export function generateMultiHorizonLadder(
     imdSpecialLayer: {
       status: 'NOT_AVAILABLE',
       warningColor: null,
-      bulletinSummary: 'No IMD bulletin is available: the official IMD API is not integrated. No official warning status is implied.',
+      bulletinSummary: 'Query /api/imd/nowcast or /api/alerts/official-sachet for official warnings (not implied by this NWP ladder).',
       ensoStatement: null,
     },
   };

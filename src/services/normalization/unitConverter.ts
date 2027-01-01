@@ -21,7 +21,8 @@ export function celsiusToFahrenheit(celsius: number): number {
 }
 
 export function kmhToMs(kmh: number): number {
-  return Math.round((kmh / 3.6) * 10) / 10;
+  // Full precision (avoid intermediate 0.1 m/s quantization drift in physics pipelines)
+  return kmh / 3.6;
 }
 
 export function knotsToMs(knots: number): number {
@@ -54,28 +55,37 @@ export function mjPerM2HrToWm2(mj: number): number {
 }
 
 /**
- * Calculates Dew Point using the Magnus-Tetens approximation
- * valid for -45°C <= T <= 60°C and 1% <= RH <= 100%
+ * Calculates Dew Point using the Magnus / Alduchov-Eskridge (1996) approximation
+ * valid for -45°C <= T <= 60°C and 0% < RH <= 100%.
+ * Returns null when inputs are non-finite or out of valid bounds (RH=0 has undefined dew point).
  */
-export function calculateDewPoint(tempC: number, rhPercent: number): number {
-  const boundedRh = Math.max(1, Math.min(100, rhPercent));
+export function calculateDewPoint(tempC: number, rhPercent: number): number | null {
+  if (!Number.isFinite(tempC) || !Number.isFinite(rhPercent)) return null;
+  if (tempC < -45 || tempC > 60) return null;
+  if (rhPercent <= 0 || rhPercent > 100) return null;
+
   const a = 17.625;
   const b = 243.04;
-  const alpha = Math.log(boundedRh / 100) + (a * tempC) / (b + tempC);
+  const alpha = Math.log(rhPercent / 100) + (a * tempC) / (b + tempC);
   const dewPoint = (b * alpha) / (a - alpha);
   // Dew point cannot physically exceed dry bulb temperature
   return Math.min(tempC, Math.round(dewPoint * 10) / 10);
 }
 
 /**
- * Estimates relative humidity when temperature and dew point are known
+ * Estimates relative humidity when temperature and dew point are known.
+ * Uses consistent Alduchov-Eskridge (1996) constants (c=6.1094, a=17.625, b=243.04).
+ * Returns null when inputs are non-finite or outside [-45, 60]°C (Ta) / [-80, 60]°C (Td).
  */
-export function calculateRhFromDewPoint(tempC: number, dewPointC: number): number {
+export function calculateRhFromDewPoint(tempC: number, dewPointC: number): number | null {
+  if (!Number.isFinite(tempC) || !Number.isFinite(dewPointC)) return null;
+  if (tempC < -45 || tempC > 60 || dewPointC < -80 || dewPointC > 60) return null;
+
   const effectiveDp = Math.min(tempC, dewPointC);
   const a = 17.625;
   const b = 243.04;
-  const actualVaporPressure = 6.112 * Math.exp((a * effectiveDp) / (b + effectiveDp));
-  const saturationVaporPressure = 6.112 * Math.exp((a * tempC) / (b + tempC));
+  const actualVaporPressure = 6.1094 * Math.exp((a * effectiveDp) / (b + effectiveDp));
+  const saturationVaporPressure = 6.1094 * Math.exp((a * tempC) / (b + tempC));
   const rh = (actualVaporPressure / saturationVaporPressure) * 100;
   return Math.max(0, Math.min(100, Math.round(rh)));
 }

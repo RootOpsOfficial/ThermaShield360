@@ -3,6 +3,8 @@ import { useCitizen } from '../context/CitizenContext.js';
 import { GoogleThermalGisMap } from '../components/GoogleThermalGisMap.js';
 import { ThermalStressBlock } from '../components/ThermalStressBlock.js';
 import { PersonalHeatImpactCard } from '../components/PersonalHeatImpactCard.js';
+import { OfficialImdSachetCard } from '../components/data/OfficialImdSachetCard.js';
+import { AiInsightButton } from '../components/ai/AiInsightButton.js';
 import {
   Flame,
   ThermometerSun,
@@ -96,13 +98,14 @@ export const CitizenHomePage: React.FC = () => {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Asia/Kolkata',
   }).format(new Date());
 
   const currentRisk = riskCurrent?.overallRiskLevel ?? null; // null = no validated assessment (never defaulted to Moderate)
   const currentTemp = weatherCurrent?.temp ?? (weatherCurrent ? 0 : NaN);
   const isHeatwave = heatwaveStatus?.status.includes('Heatwave');
-  const peakTemp = weatherForecast?.[0]?.tempMax ?? (!isNaN(currentTemp) ? currentTemp + 2.8 : NaN);
-  const peakTime = riskCurrent?.peakPeriod || (weatherCurrent ? '12:30 PM – 04:30 PM' : 'Synchronizing');
+  const peakTemp = weatherForecast?.[0]?.tempMax ?? NaN;
+  const peakTime = riskCurrent?.peakPeriod || 'Unavailable';
   const compositeVulnerability = riskCurrent?.riskScore ?? (riskCurrent ? 0 : NaN);
 
   // Live-data flags — the UI shows an explicit "unavailable" marker instead of an invented value.
@@ -297,21 +300,23 @@ export const CitizenHomePage: React.FC = () => {
   const block1Style = getBlock1BackgroundStyle();
 
   const [currentTime, setCurrentTime] = useState<string>(() =>
-    new Intl.DateTimeFormat('en-IN', {
+    `${new Intl.DateTimeFormat('en-IN', {
       hour: 'numeric',
       minute: '2-digit',
       hour12: true,
-    }).format(new Date())
+      timeZone: 'Asia/Kolkata',
+    }).format(new Date())} IST`
   );
 
   useEffect(() => {
     const timer = setInterval(() => {
       setCurrentTime(
-        new Intl.DateTimeFormat('en-IN', {
+        `${new Intl.DateTimeFormat('en-IN', {
           hour: 'numeric',
           minute: '2-digit',
           hour12: true,
-        }).format(new Date())
+          timeZone: 'Asia/Kolkata',
+        }).format(new Date())} IST`
       );
     }, 30000);
     return () => clearInterval(timer);
@@ -366,7 +371,7 @@ export const CitizenHomePage: React.FC = () => {
                   className="fixed inset-0 z-30"
                   onClick={() => setIsLocationDropdownOpen(false)}
                 />
-                <div className="absolute left-0 top-full mt-1.5 z-40 w-80 max-h-80 overflow-hidden flex flex-col rounded-2xl bg-white border border-slate-200 shadow-xl animate-in fade-in zoom-in-95 duration-150">
+                <div className="absolute left-0 top-full mt-1.5 z-40 w-80 max-w-[calc(100vw-2rem)] max-h-80 overflow-hidden flex flex-col rounded-2xl bg-white border border-slate-200 shadow-xl animate-in fade-in zoom-in-95 duration-150">
                   {/* Search box for any location */}
                   <div className="p-2.5 border-b border-slate-100 bg-slate-50 space-y-2">
                     <button
@@ -482,19 +487,25 @@ export const CitizenHomePage: React.FC = () => {
                     {filteredLocations.length === 0 && (
                       <div className="p-3 text-center text-xs space-y-2">
                         <p className="text-slate-400">No preset matches for "{locationSearchQuery}"</p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (locationSearchQuery.trim()) {
-                              setCustomLocation(locationSearchQuery.trim(), location.lat, location.lng);
-                              setIsLocationDropdownOpen(false);
-                              setLocationSearchQuery('');
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold text-xs transition-colors"
-                        >
-                          Set "{locationSearchQuery.trim()}"
-                        </button>
+                        {location.lat !== 0 && location.lng !== 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (locationSearchQuery.trim()) {
+                                setCustomLocation(locationSearchQuery.trim(), location.lat, location.lng);
+                                setIsLocationDropdownOpen(false);
+                                setLocationSearchQuery('');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold text-xs transition-colors"
+                          >
+                            Set "{locationSearchQuery.trim()}"
+                          </button>
+                        ) : (
+                          <p className="text-[11px] text-amber-700 font-medium">
+                            Wait for live search results above or pick a popular city.
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -514,6 +525,43 @@ export const CitizenHomePage: React.FC = () => {
           </span>
         </div>
       </section>
+
+      {/* Manual location selection banner when GPS is unavailable / denied / timed out */}
+      {(location.lat === 0 && location.lng === 0) && (
+        <section className="rounded-3xl bg-amber-50 border border-amber-200 p-4 sm:p-5 space-y-3 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-black text-amber-950 flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Select Your Location to Load Live Heat Data</span>
+              </h2>
+              <p className="text-xs text-amber-900/80 mt-0.5">
+                {location.gpsErrorMsg || 'GPS is unavailable or pending. Choose a city below or tap Use GPS to load live observations.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => requestGpsLocation()}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold shrink-0 cursor-pointer"
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+              <span>Retry GPS</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {ALL_POPULAR_LOCATIONS.slice(0, 8).map((loc) => (
+              <button
+                key={loc.name}
+                type="button"
+                onClick={() => setCustomLocation(loc.name, loc.lat, loc.lng)}
+                className="text-left px-3 py-2 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-200/80 text-xs font-semibold text-slate-800 truncate transition-colors cursor-pointer"
+              >
+                {loc.name}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* ========================================================================= */}
       {/* BLOCK 1: HEAT RISK & EXPOSURE ASSESSMENT                                  */}
@@ -712,6 +760,47 @@ export const CitizenHomePage: React.FC = () => {
       {/* HUMAN THERMAL STRESS ENGINE: WHAT THIS HEAT CONDITION MEANS FOR YOU      */}
       {/* ========================================================================= */}
       <PersonalHeatImpactCard />
+
+      {/* On-Demand Grounded AI Insight (Live + 20-yr Climatology + ERA5 T-7d) */}
+      <AiInsightButton
+        surface="citizen_home"
+        role="citizen"
+        lat={location.lat}
+        lng={location.lng}
+        locationName={location.ward?.name}
+        label="Explain My Heat & Historic Risk (AI)"
+      />
+
+      {/* High-Priority Thermal-Safe Route Navigation Banner */}
+      <section className="apple-card p-4 sm:p-5 bg-gradient-to-r from-emerald-50 via-teal-50/60 to-cyan-50/50 border border-emerald-200/80 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+            <span className="p-2.5 rounded-xl bg-emerald-600 text-white shadow-xs shrink-0">
+              <Compass className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-extrabold text-slate-900 text-sm">
+                  Thermal-Safe Route Navigation
+                </h3>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                  Trees & Parks Proxy
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 mt-0.5 leading-snug">
+                Compare fastest vs greener alternate walking routes around {location.ward.name.includes(':') ? location.ward.name.split(':')[1].trim() : location.ward.name} using real OpenStreetMap parks, trees & Google Places.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setActivePage('route')}
+            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0"
+          >
+            <span>Open Safe Route</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </section>
 
       {/* ========================================================================= */}
       {/* BLOCK 2: THERMAL STRESS (ONE LARGE CONNECTED APPLE-STYLE VISUAL BLOCK)    */}
@@ -1045,32 +1134,17 @@ export const CitizenHomePage: React.FC = () => {
       </section>
 
       {/* ========================================================================= */}
-      {/* 6. SAFE ROUTE PREVIEW                                                     */}
+      {/* 5b. OFFICIAL IMD & NDMA SACHET BULLETINS                                  */}
       {/* ========================================================================= */}
-      <section className="apple-card p-5 sm:p-6 bg-gradient-to-r from-emerald-500/5 via-cyan-500/5 to-blue-500/5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="p-2.5 rounded-xl bg-emerald-100 text-emerald-700">
-              <Compass className="w-5 h-5" />
-            </span>
-            <div>
-              <h3 className="font-bold text-slate-800 text-sm">
-                Need to travel across {location.ward.name.includes(':') ? location.ward.name.split(':')[1].trim() : location.ward.name} right now?
-              </h3>
-              <p className="text-xs text-slate-600">
-                Generate a shade-optimized, tree-covered navigation route with public cooling shelters along the way.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={() => setActivePage('route')}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors"
-          >
-            <span>Calculate Cool Safe Route</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </section>
+      <OfficialImdSachetCard
+        lat={location.lat}
+        lng={location.lng}
+        compact
+      />
+
+      {/* ========================================================================= */}
+      {/* 6. SAFE ROUTE QUICK LINK (elevated near top of Citizen Home)              */}
+      {/* ========================================================================= */}
     </div>
   );
 };

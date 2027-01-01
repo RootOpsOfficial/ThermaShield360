@@ -36,17 +36,20 @@ export const supabase: SupabaseClient = createClient(
 export async function testConnection(): Promise<{
   success: boolean;
   message: string;
-  tableCount?: number;
+  wardCount?: number;
 }> {
+  if (!isSupabaseConfigured) {
+    return { success: false, message: 'SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not configured' };
+  }
   try {
-    const { data, error } = await supabase.from('wards').select('id', { count: 'exact' });
+    const { data, error, count } = await supabase.from('wards').select('id', { count: 'exact' });
     if (error) {
       return { success: false, message: error.message };
     }
     return {
       success: true,
       message: 'Supabase PostgreSQL connected successfully',
-      tableCount: data?.length || 0,
+      wardCount: typeof count === 'number' ? count : data?.length ?? 0,
     };
   } catch (err: any) {
     return { success: false, message: err?.message || 'Connection failed' };

@@ -1,4 +1,4 @@
-export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Extreme';
+export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Extreme' | 'UNKNOWN';
 export type DataSourceLabel = 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED' | 'STALE';
 export type FacilityStatus = 'Available' | 'Limited' | 'Unavailable';
 
@@ -35,7 +35,7 @@ export type CuratedWardInfo = WardInfo & {
 
 export interface WeatherCurrent {
   temp: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   windSpeed: number;
   windDirection: number | null;
@@ -61,13 +61,13 @@ export interface WeatherHourly {
   time: string; // ISO or "12:00 PM"
   hour: number;
   temp: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   windSpeed: number;
   solarRadiation: number;
-  wbgt: number;
-  utci: number;
-  heatIndex: number;
+  wbgt: number | null;
+  utci: number | null;
+  heatIndex: number | null;
   riskLevel: RiskLevel;
 }
 
@@ -76,7 +76,7 @@ export interface WeatherDailyForecast {
   dayName: string;
   tempMax: number;
   tempMin: number;
-  feelsLikeMax: number;
+  feelsLikeMax: number | null;
   humidityAvg: number;
   solarRadiationMax: number;
   riskLevel: RiskLevel;
@@ -84,8 +84,8 @@ export interface WeatherDailyForecast {
   peakPeriod: string;
   summary: string;
   /** Derived from the hourly series at the thermally worst hour of the day (additive) */
-  wbgtMax?: number;
-  utciMax?: number;
+  wbgtMax?: number | null;
+  utciMax?: number | null;
   peakHour?: number;
   humidityAtPeak?: number;
   windAtPeakMs?: number;
@@ -96,8 +96,8 @@ export interface WeatherDailyForecast {
 
 export interface ThermalCurrent {
   overallLevel: RiskLevel;
-  wbgt: number; // Wet Bulb Globe Temperature
-  utci: number; // Universal Thermal Climate Index
+  wbgt: number | null; // Wet Bulb Globe Temperature
+  utci: number | null; // Universal Thermal Climate Index
   heatIndex: number;
   ambientTemp: number;
   humidity: number;
@@ -319,6 +319,9 @@ export interface SafeRouteOption {
   heatIndexAverage?: number;
   heatExposureLevel?: RiskLevel;
   heatExposureScore?: number; // 0 - 100
+  /** Route ambient heat dose: ambient WBGT (°C) × route duration (minutes). */
+  heatDoseWbgtMin?: number;
+  ambientWbgtC?: number;
   treeCanopyPct?: number;
   perceivedTempDeltaDegC?: number; // e.g. -2.8C
   protectionPointsCount?: {
@@ -327,7 +330,11 @@ export interface SafeRouteOption {
     shade: number;
     healthcare: number;
     parks?: number;
+    greenCover?: number | null;
   };
+  greenCoverCount?: number | null;
+  greenCoverSource?: 'OpenStreetMap Overpass' | 'Google Places' | 'UNAVAILABLE';
+  isCoolerReference?: boolean;
   protectionSummary?: RouteProtectionSummary;
   pathCoordinates: [number, number][]; // [lat, lng]
   waypoints: RouteWaypoint[];
@@ -361,6 +368,16 @@ export interface RouteApiResponse {
   departureAdvice?: DepartureAdvice;
   routes: SafeRouteOption[];
   nearbyResources?: RouteResourcePoint[];
+  assessment?: {
+    routeSource: string;
+    protectionSource: string;
+    greenCoverSource?: string;
+    protectionRadiusMeters: number;
+    canopyData: string;
+    routeHeatScoring: string;
+    municipalCoolingNotice?: string;
+    note: string;
+  };
 }
 
 export interface AdaptiveRecommendation {
@@ -553,19 +570,19 @@ export interface CitizenMyRiskData {
   riskLevel: RiskLevel;
   riskScore: number;
   temperature: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   wind: number;
   solarRadiation: number;
   uvIndex: number | null;
-  wbgt: number;
-  utci: number;
-  heatIndex: number;
+  wbgt: number | null;
+  utci: number | null;
+  heatIndex: number | null;
   thermalStress: {
     level: RiskLevel;
-    wbgt: number;
-    utci: number;
-    heatIndex: number;
+    wbgt: number | null;
+    utci: number | null;
+    heatIndex: number | null;
     explanation: string;
     points: string[];
   };
@@ -605,9 +622,9 @@ export interface CitizenMyRiskData {
     hour: number;
     timeLabel: string;
     temp: number;
-    wbgt: number;
-    utci: number;
-    heatIndex: number;
+    wbgt: number | null;
+    utci: number | null;
+    heatIndex: number | null;
     riskLevel: RiskLevel;
     riskScore: number;
     category: 'lowest' | 'peak' | 'improving' | 'normal';
@@ -622,8 +639,8 @@ export interface CitizenMyRiskData {
     riskLevel: RiskLevel;
     riskScore: number;
     thermalStress: RiskLevel;
-    wbgt: number;
-    utci: number;
+    wbgt: number | null;
+    utci: number | null;
     trend: string;
   }>;
   peakRiskPeriod: string | null;

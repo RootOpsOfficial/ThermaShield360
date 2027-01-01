@@ -60,6 +60,7 @@ export const TopHeader: React.FC = () => {
 
   const {
     summary: healthcareSummary,
+    currentLocation: healthcareLocation,
     refreshHealthcareData,
     isRefreshing: isHealthcareRefreshing,
     setActiveHealthcarePage,
@@ -67,6 +68,8 @@ export const TopHeader: React.FC = () => {
 
   const {
     summary: disasterSummary,
+    selectedArea: disasterSelectedArea,
+    selectedRegion: disasterSelectedRegion,
     refreshDisasterData,
     isLoading: isDisasterLoading,
     alerts: disasterAlerts,
@@ -83,7 +86,7 @@ export const TopHeader: React.FC = () => {
   const [showValidationCenter, setShowValidationCenter] = useState(false);
   const municipalRef = useRef<HTMLDivElement>(null);
 
-  // Close location dropdown on outside click
+  // Close location dropdown on outside click or Escape key
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (locRef.current && !locRef.current.contains(event.target as Node)) {
@@ -93,8 +96,18 @@ export const TopHeader: React.FC = () => {
         setIsMunicipalDropdownOpen(false);
       }
     }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setIsLocationDropdownOpen(false);
+        setIsMunicipalDropdownOpen(false);
+      }
+    }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   const filteredCitizenIndiaLocations = useMemo(() => {
@@ -131,10 +144,10 @@ export const TopHeader: React.FC = () => {
     : isRefreshing;
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-white/85 backdrop-blur-xl border-b border-black/5 px-4 sm:px-6 py-3 transition-all">
-      <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+    <header className="sticky top-0 z-30 w-full bg-white/85 backdrop-blur-xl border-b border-black/5 px-3 sm:px-6 py-2.5 sm:py-3 transition-all">
+      <div className="max-w-7xl mx-auto flex flex-wrap md:flex-nowrap items-center justify-between gap-2 sm:gap-3 min-w-0">
         {/* Brand Logo & Name + History Nav Controls */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink overflow-hidden">
           <HistoryNavControls />
 
           <button
@@ -142,45 +155,45 @@ export const TopHeader: React.FC = () => {
               recordNavigation('#select');
               setWorkspace('portal');
             }}
-            className="flex items-center gap-2.5 text-left group cursor-pointer"
+            className="flex items-center gap-2 text-left group cursor-pointer min-w-0 max-w-full overflow-hidden"
             title="Return to Workspace Selector"
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-orange-500 via-amber-500 to-red-500 flex items-center justify-center text-white shadow-md shadow-orange-500/20 shrink-0 group-hover:scale-105 transition-transform">
               <ShieldAlert className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="font-bold tracking-tight text-slate-900 text-base sm:text-lg">
+            <div className="min-w-0 overflow-hidden">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="font-bold tracking-tight text-slate-900 text-sm sm:text-lg whitespace-nowrap">
                   ThermaShield<span className="text-orange-600 font-extrabold">360</span>
                 </span>
                 {isDisaster && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-red-800 border border-red-200">
-                    DISASTER AUTHORITY
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-red-800 border border-red-200 shrink-0 whitespace-nowrap">
+                    DISASTER
                   </span>
                 )}
                 {isMunicipal && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-orange-100 text-orange-800 border border-orange-200">
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-orange-100 text-orange-800 border border-orange-200 shrink-0 whitespace-nowrap">
                     MUNICIPAL
                   </span>
                 )}
                 {isHealthcare && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 shrink-0 whitespace-nowrap">
                     HEALTHCARE
                   </span>
                 )}
                 {isCitizen && (
-                  <span className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                  <span className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 shrink-0 whitespace-nowrap">
                     CITIZEN
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400 font-medium leading-none hidden sm:block">
+              <p className="text-[11px] text-slate-400 font-medium leading-none hidden sm:block truncate max-w-[180px] xl:max-w-[230px]">
                 {isDisaster
-                  ? 'Disaster Management Authority • Regional Emergency Operations Center'
+                  ? 'Disaster Authority • Regional EOC'
                   : isMunicipal
-                  ? 'Pune Municipal Corporation • Disaster Management Cell'
+                  ? 'Pune Municipal Corp • DMC'
                   : isHealthcare
-                  ? 'Emergency Medical Grid • Hospital Heat Preparedness'
+                  ? 'Emergency Medical Grid'
                   : 'Climate & Heat Risk Protection'}
               </p>
             </div>
@@ -189,27 +202,27 @@ export const TopHeader: React.FC = () => {
 
         {/* Center / Location Selector (Citizen Ward, Municipal Jurisdiction, Healthcare Grid, or Disaster Region) */}
         {isCitizen ? (
-          <div className="relative" ref={locRef}>
+          <div className="relative order-3 md:order-2 w-full md:w-auto min-w-0" ref={locRef}>
             <button
               onClick={() => setIsLocationDropdownOpen(!isLocationDropdownOpen)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100/80 hover:bg-slate-200/70 text-slate-800 text-xs font-semibold border border-black/5 transition-all shadow-xs"
+              className="flex w-full md:w-auto items-center justify-between md:justify-start gap-2 px-3 py-1.5 rounded-xl bg-slate-100/80 hover:bg-slate-200/70 text-slate-800 text-xs font-semibold border border-black/5 transition-all shadow-xs min-w-0"
               title="Select your active location across India"
             >
-              <MapPin className={`w-3.5 h-3.5 ${location.isGps ? 'text-blue-600' : 'text-orange-500'}`} />
-              <div className="text-left flex flex-col">
+              <MapPin className={`w-3.5 h-3.5 shrink-0 ${location.isGps ? 'text-blue-600' : 'text-orange-500'}`} />
+              <div className="text-left flex flex-col min-w-0 flex-1">
                 <span className="text-[10px] text-slate-400 font-normal leading-tight">
                   {location.isGps ? 'GPS Location' : 'Active Location'}
                 </span>
-                <span className="truncate max-w-[130px] sm:max-w-[190px] leading-tight font-medium">
+                <span className="truncate max-w-[200px] sm:max-w-[190px] leading-tight font-medium">
                   {location.ward.name.split(':')[0]}
                 </span>
               </div>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             </button>
 
             {/* Location Dropdown Modal */}
             {isLocationDropdownOpen && (
-              <div className="absolute left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-black/10 p-3.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+              <div className="absolute left-0 right-0 md:left-0 md:right-auto mt-2 w-full max-w-[calc(100vw-24px)] md:w-96 bg-white rounded-2xl shadow-2xl border border-black/10 p-3.5 z-50 animate-in fade-in zoom-in-95 duration-150">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                   <div className="flex items-center gap-1.5">
                     <Globe className="w-3.5 h-3.5 text-orange-600" />
@@ -330,26 +343,26 @@ export const TopHeader: React.FC = () => {
             )}
           </div>
         ) : isMunicipal ? (
-          <div className="relative" ref={municipalRef}>
+          <div className="relative order-3 md:order-2 w-full md:w-auto min-w-0" ref={municipalRef}>
             <button
               onClick={() => setIsMunicipalDropdownOpen(!isMunicipalDropdownOpen)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100/80 hover:bg-slate-200/70 text-slate-800 text-xs font-semibold border border-black/5 shadow-xs transition-all text-left"
+              className="flex w-full md:w-auto items-center justify-between md:justify-start gap-2 px-3 py-1.5 rounded-xl bg-slate-100/80 hover:bg-slate-200/70 text-slate-800 text-xs font-semibold border border-black/5 shadow-xs transition-all text-left min-w-0"
               title="Select Municipal Corporation Jurisdiction"
             >
-              <Building className="w-3.5 h-3.5 text-orange-600" />
-              <div className="text-left flex flex-col">
+              <Building className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+              <div className="text-left flex flex-col min-w-0 flex-1">
                 <span className="text-[10px] text-slate-400 font-normal leading-tight">
                   Jurisdiction
                 </span>
-                <span className="truncate max-w-[130px] sm:max-w-[190px] leading-tight font-medium">
+                <span className="truncate max-w-[200px] sm:max-w-[190px] leading-tight font-medium">
                   {selectedMunicipalCorp}
                 </span>
               </div>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             </button>
 
             {isMunicipalDropdownOpen && (
-              <div className="absolute left-1/2 -translate-x-1/2 sm:left-0 sm:translate-x-0 mt-2 w-72 sm:w-80 bg-white rounded-2xl shadow-2xl border border-black/10 p-3 z-50 animate-in fade-in zoom-in-95 duration-150">
+              <div className="absolute left-0 right-0 md:left-0 md:right-auto mt-2 w-full max-w-[calc(100vw-24px)] md:w-80 bg-white rounded-2xl shadow-2xl border border-black/10 p-3 z-50 animate-in fade-in zoom-in-95 duration-150">
                 <div className="pb-2 border-b border-slate-100 flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-800">Select Municipal Authority</span>
                   <span className="text-[10px] text-slate-400 font-medium">Urban Local Bodies</span>
@@ -389,16 +402,20 @@ export const TopHeader: React.FC = () => {
             )}
           </div>
         ) : isDisaster ? (
-          <DisasterActiveLocationSelector variant="header" />
+          <div className="order-3 md:order-2 w-full md:w-auto min-w-0">
+            <DisasterActiveLocationSelector variant="header" />
+          </div>
         ) : (
-          <HealthcareLocationSelector variant="header" />
+          <div className="order-3 md:order-2 w-full md:w-auto min-w-0">
+            <HealthcareLocationSelector variant="header" />
+          </div>
         )}
 
         {/* Right Actions: Updated Time, Refresh, Unit (Citizen), Notifications, Clear Workspace Switcher */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2 order-2 md:order-3 shrink-0">
           {/* Last Updated & Refresh */}
-          <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 font-medium bg-slate-50 px-2.5 py-1 rounded-xl border border-black/5">
-            <span>
+          <div className="hidden xl:flex items-center gap-1.5 text-xs text-slate-500 font-medium bg-slate-50 px-2.5 py-1 rounded-xl border border-black/5 max-w-[190px] shrink-0">
+            <span className="truncate max-w-[140px]">
               Updated{' '}
               {isDisaster
                 ? disasterSummary?.lastUpdated?.split('via')[0]?.trim() || 'Live'
@@ -411,7 +428,7 @@ export const TopHeader: React.FC = () => {
             <button
               onClick={handleRefresh}
               disabled={isAnyRefreshing}
-              className={`p-1 text-slate-500 hover:text-slate-800 rounded-lg transition-transform ${
+              className={`p-1 text-slate-500 hover:text-slate-800 rounded-lg transition-transform shrink-0 ${
                 isAnyRefreshing ? 'animate-spin text-red-600' : ''
               }`}
               title="Refresh Live Data"
@@ -499,9 +516,9 @@ export const TopHeader: React.FC = () => {
 
           {/* SEPARATED WORKSPACE SWITCHER: Distinct role indicator + Switch button, NO dropdown list! */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Active Workspace Pill */}
+            {/* Active Workspace Pill (2xl+ only; compact badge beside brand covers smaller widths without overlap) */}
             <div
-              className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold ${
+              className={`hidden 2xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold shrink-0 ${
                 isDisaster
                   ? 'bg-red-50 border-red-200 text-red-950'
                   : isMunicipal
@@ -534,11 +551,12 @@ export const TopHeader: React.FC = () => {
             {/* Data Sources & Validation Center Button */}
             <button
               onClick={() => setShowValidationCenter(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-black/5 transition-all shadow-xs cursor-pointer"
+              aria-label="Open Data Sources and Validation Center"
+              className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-black/5 transition-all shadow-xs cursor-pointer shrink-0"
               title="Inspect Data Sources, Verification Status & Provenance Ledger"
             >
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-              <span className="hidden md:inline">Data Sources</span>
+              <span className="hidden lg:inline">Data Sources</span>
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
             </button>
 
@@ -548,11 +566,12 @@ export const TopHeader: React.FC = () => {
                 recordNavigation('#select');
                 setWorkspace('portal');
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold shadow-xs transition-all active:scale-[0.99] cursor-pointer"
+              aria-label="Switch workspace"
+              className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold shadow-xs transition-all active:scale-[0.99] cursor-pointer whitespace-nowrap shrink-0"
               title="Switch to another workspace"
             >
-              <ArrowLeftRight className="w-3.5 h-3.5 text-orange-400" />
-              <span>Switch Workspace</span>
+              <ArrowLeftRight className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+              <span className="hidden lg:inline">Switch Workspace</span>
             </button>
 
             {/* Sign Out Button */}
@@ -563,20 +582,46 @@ export const TopHeader: React.FC = () => {
                   recordNavigation('#login');
                   setWorkspace('login');
                 }}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-black/5 transition-colors cursor-pointer"
+                aria-label={`Sign out (${user.name})`}
+                className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-black/5 transition-colors cursor-pointer shrink-0"
                 title={`Sign out (${user.name})`}
               >
                 <LogOut className="w-3.5 h-3.5 text-slate-500" />
-                <span className="hidden md:inline">Sign Out</span>
+                <span className="hidden lg:inline">Sign Out</span>
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {showValidationCenter && (
-        <DataValidationCenter isModal onClose={() => setShowValidationCenter(false)} lat={location.lat} lng={location.lng} locationName={location.ward?.name} />
-      )}
+      {showValidationCenter && (() => {
+        const valLat = isHealthcare
+          ? healthcareLocation.lat
+          : isDisaster
+          ? disasterSelectedArea?.geoCenter?.lat ?? disasterSelectedRegion?.center?.lat ?? 0
+          : location.lat;
+        const valLng = isHealthcare
+          ? healthcareLocation.lng
+          : isDisaster
+          ? disasterSelectedArea?.geoCenter?.lng ?? disasterSelectedRegion?.center?.lng ?? 0
+          : location.lng;
+        const valName = isHealthcare
+          ? healthcareLocation.name
+          : isDisaster
+          ? disasterSelectedArea?.name ?? disasterSelectedRegion?.name
+          : isMunicipal
+          ? selectedMunicipalCorp
+          : location.ward?.name;
+        return (
+          <DataValidationCenter
+            isModal
+            onClose={() => setShowValidationCenter(false)}
+            lat={valLat}
+            lng={valLng}
+            locationName={valName}
+          />
+        );
+      })()}
     </header>
   );
 };

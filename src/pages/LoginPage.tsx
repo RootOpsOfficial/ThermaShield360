@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { useAuth, UserRole, InstitutionalRequestPayload } from '../context/AuthContext.js';
+import { useAuth, UserRole, InstitutionalRequestPayload, isJudgePreviewEnabled } from '../context/AuthContext.js';
 import { useWorkspace } from '../context/WorkspaceContext.js';
 import { useCitizen } from '../context/CitizenContext.js';
 import { useMunicipal } from '../context/MunicipalContext.js';
 import { useHealthcare } from '../context/HealthcareContext.js';
 import { useDisaster } from '../context/DisasterContext.js';
 import { useNavigationHistory } from '../context/NavigationHistoryContext.js';
-import { supabase } from '../lib/supabase.js';
+import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 import {
   ShieldAlert,
   Mail,
@@ -30,7 +30,7 @@ import {
   Check,
 } from 'lucide-react';
 
-type AuthViewMode = 'signin' | 'signup' | 'otp' | 'institutional' | 'approvals';
+type AuthViewMode = 'signin' | 'signup' | 'otp' | 'forgot' | 'reset' | 'institutional' | 'approvals';
 
 export const LoginPage: React.FC = () => {
   const {
@@ -39,6 +39,10 @@ export const LoginPage: React.FC = () => {
     loginWithOtp,
     verifyOtp,
     loginWithGoogle,
+    resetPassword,
+    updatePassword,
+    isPasswordRecovery,
+    clearPasswordRecovery,
     register,
     submitInstitutionalRequest,
     demoLogin,
@@ -62,6 +66,12 @@ export const LoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [registrationNotice, setRegistrationNotice] = useState<{
+    type: 'warning' | 'success';
+    title: string;
+    message: string;
+    email: string;
+  } | null>(null);
 
   // OTP Verification state
   const [otpToken, setOtpToken] = useState('');
@@ -71,7 +81,14 @@ export const LoginPage: React.FC = () => {
   const [regFullName, setRegFullName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
   const [regRole, setRegRole] = useState<'citizen' | 'worker'>('citizen');
+
+  // Password Reset / Recovery state
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
 
   // Institutional Request state
   const [instName, setInstName] = useState('');
@@ -91,6 +108,10 @@ export const LoginPage: React.FC = () => {
 
   // Check if current user is already authenticated and needs redirection
   useEffect(() => {
+    if (isPasswordRecovery) {
+      setMode('reset');
+      return;
+    }
     if (user) {
       if (user.approval_status === 'pending') {
         // user is pending institutional approval
@@ -102,7 +123,7 @@ export const LoginPage: React.FC = () => {
         handleRouteToDashboard(user.role);
       }
     }
-  }, [user, setWorkspace]);
+  }, [user, isPasswordRecovery, setWorkspace]);
 
   const handleRouteToDashboard = (targetRole: UserRole) => {
     switch (targetRole) {
@@ -112,9 +133,8 @@ export const LoginPage: React.FC = () => {
         setWorkspace('citizen');
         break;
       case 'worker':
-        setActivePage('thermal');
-        recordNavigation('#citizen/thermal');
-        setWorkspace('citizen');
+        recordNavigation('#worker');
+        setWorkspace('worker');
         break;
       case 'municipal':
         setActiveMunicipalPage('command-center');
@@ -173,7 +193,9 @@ export const LoginPage: React.FC = () => {
     const res = await loginWithOtp(trimmedEmail);
     if (res.success) {
       setOtpSentEmail(trimmedEmail);
-      setInfoMessage(`Verification code dispatched to ${trimmedEmail}. Please check your inbox or spam.`);
+      setInfoMessage(
+        `Sign-in email sent to ${trimmedEmail}. Click the link in the SAME browser where you requested it, or enter the 6-digit code if your email includes one.`
+      );
       setMode('otp');
     }
   };
@@ -212,16 +234,82 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
-    const res = await register(regEmail.trim(), regPassword, regFullName.trim(), regRole);
+    if (regPassword !== regConfirmPassword) {
+      setValidationError('Passwords do not match.');
+      return;
+    }
+
+    const submittedEmail = regEmail.trim();
+    setRegistrationNotice(null);
+    const res = await register(submittedEmail, regPassword, regFullName.trim(), regRole);
     if (res.success) {
       if (res.requiresEmailConfirmation) {
-        setInfoMessage(
-          `Confirmation email sent to ${regEmail}. Please click the link in your email to activate your account.`
-        );
+        setRegistrationNotice({
+          type: 'success',
+          title: 'Check your email and confirm verification',
+          message: `We sent a verification link to ${submittedEmail}. Open your inbox (and spam folder) and click the link in this same browser to activate your account, then sign in.`,
+          email: submittedEmail,
+        });
+        setEmail(submittedEmail);
+        setRegPassword('');
+        setRegConfirmPassword('');
         setMode('signin');
       } else {
         setWorkspace('onboarding');
       }
+    } else if (res.alreadyExists) {
+      clearError();
+      setRegistrationNotice({
+        type: 'warning',
+        title: 'Account already exists',
+        message: `An account with ${submittedEmail} is already registered (for example via Google Sign-In or email). Please sign in using Continue with Google, Forgot?, or Magic Link instead.`,
+        email: submittedEmail,
+      });
+    }
+  };
+
+  // Password Reset Request Handler
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setValidationError(null);
+    setInfoMessage(null);
+    clearError();
+
+    const target = forgotEmail.trim() || email.trim();
+    if (!target) {
+      setValidationError('Please enter your account email address.');
+      return;
+    }
+
+    const res = await resetPassword(target);
+    if (res.success) {
+      setInfoMessage(`Password reset link sent to ${target}. Open the email link to set a new password.`);
+      setMode('signin');
+    }
+  };
+
+  // Complete Password Recovery Handler
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setValidationError(null);
+    setInfoMessage(null);
+    clearError();
+
+    if (newPassword.length < 6) {
+      setValidationError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setValidationError('Passwords do not match.');
+      return;
+    }
+
+    const res = await updatePassword(newPassword);
+    if (res.success) {
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setInfoMessage('Password updated successfully. You can now sign in with your new password.');
+      setMode('signin');
     }
   };
 
@@ -269,6 +357,12 @@ export const LoginPage: React.FC = () => {
   const fetchPendingRequests = async () => {
     setIsLoadingRequests(true);
     setApprovalsError(null);
+    if (!supabase) {
+      setApprovalsError('Authentication service is not configured. Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.');
+      setPendingRequests([]);
+      setIsLoadingRequests(false);
+      return;
+    }
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
@@ -301,6 +395,10 @@ export const LoginPage: React.FC = () => {
 
   const handleReviewRequest = async (requestId: string, decision: 'approved' | 'rejected') => {
     setApprovalsError(null);
+    if (!supabase) {
+      setApprovalsError('Authentication service is not configured.');
+      return;
+    }
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token;
@@ -318,7 +416,7 @@ export const LoginPage: React.FC = () => {
         body: JSON.stringify({
           requestId,
           decision,
-          notes: `Decision recorded on ${new Date().toLocaleDateString()}`,
+          notes: `Decision recorded on ${new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`,
         }),
       });
 
@@ -381,7 +479,7 @@ export const LoginPage: React.FC = () => {
               Authoritative Heat Intelligence for Every Citizen & Critical Agency
             </h1>
             <p className="text-sm sm:text-base text-slate-200/90 font-normal leading-relaxed max-w-2xl drop-shadow-xs">
-              Protecting citizens, outdoor workforces, clinical emergency grids, and municipal administrations against extreme heat anomalies through live biometeorological sensors, automated escalation playbooks, and Supabase cloud persistence.
+              Protecting citizens, outdoor workforces, clinical emergency grids, and municipal administrations against extreme heat anomalies through validated meteorological data, transparent thermal stress indices, and Supabase cloud persistence.
             </p>
           </div>
 
@@ -406,7 +504,7 @@ export const LoginPage: React.FC = () => {
               <div>
                 <h4 className="text-xs font-extrabold text-white">Healthcare Grid</h4>
                 <p className="text-[11px] text-slate-300 font-medium leading-snug">
-                  Hospital emergency surge models, cooling bath & cold saline reserves.
+                  Heat-illness readiness tracking, facility profiles, and cooling/saline preparedness.
                 </p>
               </div>
             </div>
@@ -438,10 +536,17 @@ export const LoginPage: React.FC = () => {
 
           {/* Trust Banner */}
           <div className="pt-2 flex flex-wrap items-center gap-3 text-xs text-slate-400 font-medium">
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <CheckCircle2 className="w-4 h-4" />
-              Supabase Auth & Database Connected
-            </span>
+            {isSupabaseConfigured ? (
+              <span className="flex items-center gap-1.5 text-emerald-400">
+                <CheckCircle2 className="w-4 h-4" />
+                Supabase Auth Configured
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5 text-amber-300">
+                <AlertCircle className="w-4 h-4" />
+                Supabase Auth Not Configured
+              </span>
+            )}
             <span>•</span>
             <span>Row-Level Security (RLS)</span>
             <span>•</span>
@@ -475,7 +580,7 @@ export const LoginPage: React.FC = () => {
                   clearError();
                 }}
                 className={`flex-1 py-1.5 px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                  mode === 'signin' || mode === 'otp'
+                  mode === 'signin' || mode === 'otp' || mode === 'forgot' || mode === 'reset'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -514,8 +619,66 @@ export const LoginPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Error Banner */}
-            {activeError && (
+            {/* Missing Supabase Configuration Notice */}
+            {!isSupabaseConfigured && (
+              <div className="mb-4 p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="flex-1">
+                  Authentication is not configured for this build. Set <code className="font-mono">VITE_SUPABASE_URL</code> and <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> and rebuild.
+                </div>
+              </div>
+            )}
+
+            {/* Prominent Registration Alert (Account Already Exists Warning / Check Email Verification) */}
+            {registrationNotice && (
+              <div
+                role="alert"
+                className={`mb-4 p-4 rounded-2xl border text-xs shadow-sm animate-in fade-in duration-150 ${
+                  registrationNotice.type === 'warning'
+                    ? 'bg-amber-50 border-amber-400 text-amber-950'
+                    : 'bg-emerald-50 border-emerald-400 text-emerald-950'
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  {registrationNotice.type === 'warning' ? (
+                    <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  )}
+                  <div className="flex-1 space-y-1">
+                    <div className="font-black text-sm">{registrationNotice.title}</div>
+                    <p className="leading-snug font-medium">{registrationNotice.message}</p>
+                    {registrationNotice.type === 'warning' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmail(registrationNotice.email);
+                          setRegistrationNotice(null);
+                          setValidationError(null);
+                          clearError();
+                          setMode('signin');
+                        }}
+                        className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        <span>Go to Sign In</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Dismiss alert"
+                    onClick={() => setRegistrationNotice(null)}
+                    className="p-0.5 rounded-lg hover:bg-black/5 cursor-pointer"
+                  >
+                    <X className="w-4 h-4 opacity-60" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Error Banner (suppress duplicate missing-config text when amber banner already shown) */}
+            {activeError && (isSupabaseConfigured || !activeError.toLowerCase().includes('not configured')) && (
               <div className="mb-4 p-3 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold flex items-start gap-2.5 animate-in fade-in duration-150">
                 <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                 <div className="flex-1">{activeError}</div>
@@ -583,13 +746,27 @@ export const LoginPage: React.FC = () => {
                       <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700">
                         Password
                       </label>
-                      <button
-                        type="button"
-                        onClick={handleRequestOtp}
-                        className="text-xs font-bold text-orange-600 hover:text-orange-700 hover:underline"
-                      >
-                        Sign in with OTP code
-                      </button>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForgotEmail(email);
+                            setValidationError(null);
+                            clearError();
+                            setMode('forgot');
+                          }}
+                          className="text-xs font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                        >
+                          Forgot?
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRequestOtp}
+                          className="text-xs font-bold text-orange-600 hover:text-orange-700 hover:underline cursor-pointer"
+                        >
+                          Use OTP
+                        </button>
+                      </div>
                     </div>
                     <div className="relative">
                       <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -602,8 +779,9 @@ export const LoginPage: React.FC = () => {
                       />
                       <button
                         type="button"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
                         onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -689,11 +867,12 @@ export const LoginPage: React.FC = () => {
                     <KeyRound className="w-4 h-4" />
                   </div>
                   <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                    Enter Verification Code
+                    Check Your Email
                   </h2>
                   <p className="text-xs text-slate-500 font-medium mt-0.5">
-                    We sent a secure single-use code to{' '}
-                    <strong className="text-slate-800">{otpSentEmail}</strong>
+                    We sent a sign-in email to{' '}
+                    <strong className="text-slate-800">{otpSentEmail}</strong>. Open the link on{' '}
+                    <strong>this same device/browser</strong>, or enter the 6-digit code below if your email shows one.
                   </p>
                 </div>
 
@@ -738,6 +917,138 @@ export const LoginPage: React.FC = () => {
                       Resend code
                     </button>
                   </div>
+                </form>
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* VIEW 2B: FORGOT PASSWORD MODE                                  */}
+            {/* ============================================================== */}
+            {mode === 'forgot' && (
+              <div>
+                <div className="mb-4">
+                  <div className="w-8 h-8 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center mb-2">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                    Reset Password
+                  </h2>
+                  <p className="text-xs text-slate-500 font-medium mt-0.5">
+                    Enter your registered email and we will send a secure reset link via Supabase Auth.
+                  </p>
+                </div>
+
+                <form onSubmit={handleForgotPassword} className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1">
+                      Email address
+                    </label>
+                    <input
+                      type="email"
+                      value={forgotEmail}
+                      onChange={(e) => setForgotEmail(e.target.value)}
+                      placeholder="name@email.com"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
+                      required
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-orange-600/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {isLoading ? (
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <span>Send Reset Link</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMode('signin')}
+                    className="w-full text-xs text-slate-600 hover:underline pt-1 cursor-pointer"
+                  >
+                    ← Back to sign in
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* VIEW 2C: SET NEW PASSWORD (RECOVERY CALLBACK)                  */}
+            {/* ============================================================== */}
+            {mode === 'reset' && (
+              <div>
+                <div className="mb-4">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center mb-2">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                    Set New Password
+                  </h2>
+                  <p className="text-xs text-slate-500 font-medium mt-0.5">
+                    Choose a strong new password (at least 6 characters).
+                  </p>
+                </div>
+
+                <form onSubmit={handleUpdatePassword} className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1">
+                      New Password
+                    </label>
+                    <input
+                      type="password"
+                      minLength={6}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="At least 6 characters"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1">
+                      Confirm New Password
+                    </label>
+                    <input
+                      type="password"
+                      minLength={6}
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+                      required
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-orange-600/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {isLoading ? (
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <span>Update Password</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearPasswordRecovery();
+                      setMode('signin');
+                    }}
+                    className="w-full text-xs text-slate-600 hover:underline pt-1 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
                 </form>
               </div>
             )}
@@ -821,23 +1132,59 @@ export const LoginPage: React.FC = () => {
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
                       Create Password
                     </label>
+                    <div className="relative">
+                      <input
+                        type={showRegPassword ? 'text' : 'password'}
+                        minLength={6}
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="At least 6 characters"
+                        className="w-full pl-3.5 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium"
+                        required
+                      />
+                      <button
+                        type="button"
+                        aria-label={showRegPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowRegPassword(!showRegPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                      >
+                        {showRegPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+                      Confirm Password
+                    </label>
                     <input
-                      type="password"
-                      value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      placeholder="At least 6 characters"
+                      type={showRegPassword ? 'text' : 'password'}
+                      minLength={6}
+                      value={regConfirmPassword}
+                      onChange={(e) => setRegConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password"
                       className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-medium"
                       required
                     />
                   </div>
 
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    Email verification is required before first sign-in. You can also use <strong>Continue with Google</strong> from the Sign In tab.
+                  </p>
+
                   <button
                     type="submit"
                     disabled={isLoading}
-                    className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-orange-600/25 flex items-center justify-center gap-2 cursor-pointer mt-1"
+                    className="w-full py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-orange-600/25 flex items-center justify-center gap-2 cursor-pointer mt-1 disabled:opacity-60"
                   >
-                    <span>Create Account & Continue</span>
-                    <ArrowRight className="w-4 h-4" />
+                    {isLoading ? (
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <span>Create Account & Continue</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
                   </button>
                 </form>
               </div>
@@ -1109,10 +1456,11 @@ export const LoginPage: React.FC = () => {
               </div>
             )}
 
-            {/* Quick Demo Profiles (All 5 Roles) */}
+            {/* Judge Preview — Explore All 5 Roles (Live Data, Read-Only) */}
+            {isJudgePreviewEnabled && (
             <div className="mt-4 pt-3 border-t border-slate-100">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1.5">
-                Instant Demo Access (All 5 Roles):
+                JUDGE PREVIEW — EXPLORE ALL 5 ROLES (LIVE DATA, READ-ONLY):
               </span>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                 <button
@@ -1152,6 +1500,7 @@ export const LoginPage: React.FC = () => {
                 </button>
               </div>
             </div>
+            )}
           </div>
         </div>
       </div>

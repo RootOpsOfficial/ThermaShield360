@@ -4,7 +4,7 @@
  * Generates continuous thermal-risk surfaces spanning Pan-India down to city/ward scale.
  * Powered by:
  * 1. Open-Meteo multi-coordinate weather queries (free, no token, global/India coverage)
- * 2. High-precision shared thermalEngine.ts (Stull Wet-Bulb, Liljegren Solar Globe, WBGT, UTCI, NOAA Heat Index)
+ * 2. Shared thermalEngine.ts (Stull 2011 Wet-Bulb, empirical solar-wind globe approximation with 10m->2m wind profile, WBGT, Bröde UTCI, NOAA Heat Index)
  * 3. Bounding-box and Level-of-Detail (LOD) gridding with server-side caching
  * 4. Microclimate physical biometeorology (elevation lapse rates, solar zenith angle, urban-rural thermal inertia)
  */
@@ -22,11 +22,11 @@ export interface SpatialGridCell {
   humidity: number;
   windSpeed: number; // km/h
   solarRadiation: number; // W/m²
-  wbgt: number;
-  utci: number;
-  heatIndex: number;
+  wbgt: number | null;
+  utci: number | null;
+  heatIndex: number | null;
   riskScore: number; // 0 - 100
-  riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical';
+  riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical' | 'UNKNOWN';
   intensity: number; // 0.0 - 1.0 normalized for continuous canvas rendering
   /** Open-Meteo current-conditions model analysis at this grid point (not a station observation) */
   source: 'MODEL_ANALYSIS_GRID';
@@ -68,6 +68,24 @@ interface CachedGrid {
 }
 const gridCache = new Map<string, CachedGrid>();
 const GRID_CACHE_TTL_MS = 8 * 60 * 1000; // 8 minutes cache
+const MAX_GRID_CACHE_ENTRIES = 200;
+
+function gridCacheGet(key: string): CachedGrid | undefined {
+  const entry = gridCache.get(key);
+  if (!entry) return undefined;
+  gridCache.delete(key);
+  gridCache.set(key, entry);
+  return entry;
+}
+
+function gridCacheSet(key: string, data: SpatialHeatmapResponse): void {
+  if (gridCache.has(key)) gridCache.delete(key);
+  gridCache.set(key, { timestamp: Date.now(), data });
+  if (gridCache.size > MAX_GRID_CACHE_ENTRIES) {
+    const oldest = gridCache.keys().next().value;
+    if (oldest !== undefined) gridCache.delete(oldest);
+  }
+}
 
 // Major benchmark meteorological observation coordinates across Indian regions
 export const INDIA_METEOROLOGICAL_NODES = [
@@ -129,7 +147,7 @@ export async function fetchMultiPointWeather(coords: { lat: number; lng: number 
 
   const lats = coords.map((c) => c.lat.toFixed(4)).join(',');
   const lngs = coords.map((c) => c.lng.toFixed(4)).join(',');
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,direct_normal_irradiance,surface_pressure&timezone=auto`;
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,shortwave_radiation,surface_pressure&timezone=auto`;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6500);
@@ -162,15 +180,16 @@ export async function fetchMultiPointWeather(coords: { lat: number; lng: number 
     const coord = coords[idx];
     if (!coord) return;
     const c = item?.current;
-    if (!c || !isNum(c.temperature_2m) || !isNum(c.relative_humidity_2m) || !isNum(c.wind_speed_10m) || !isNum(c.direct_normal_irradiance)) return;
-    if (c.temperature_2m < -60 || c.temperature_2m > 60 || c.relative_humidity_2m < 0 || c.relative_humidity_2m > 100 || c.wind_speed_10m < 0 || c.direct_normal_irradiance < 0) return;
+    const ghi = isNum(c?.shortwave_radiation) ? c.shortwave_radiation : isNum(c?.direct_normal_irradiance) ? c.direct_normal_irradiance : null;
+    if (!c || !isNum(c.temperature_2m) || !isNum(c.relative_humidity_2m) || !isNum(c.wind_speed_10m) || ghi === null) return;
+    if (c.temperature_2m < -60 || c.temperature_2m > 60 || c.relative_humidity_2m < 0 || c.relative_humidity_2m > 100 || c.wind_speed_10m < 0 || ghi < 0) return;
     const offset = isNum(item.utc_offset_seconds) ? item.utc_offset_seconds : null;
     const obsMs = typeof c.time === 'string' && offset !== null ? Date.parse(`${c.time}:00Z`) - offset * 1000 : NaN;
     result.set(`${coord.lat.toFixed(4)},${coord.lng.toFixed(4)}`, {
       temp: c.temperature_2m,
       humidity: c.relative_humidity_2m,
       windSpeed: c.wind_speed_10m,
-      solar: c.direct_normal_irradiance,
+      solar: ghi,
       pressure: isNum(c.surface_pressure) ? c.surface_pressure : null,
       observedAt: Number.isFinite(obsMs) ? new Date(obsMs).toISOString() : null,
     });
@@ -238,39 +257,56 @@ export async function generateSpatialHeatmap(
 
   // Cache key rounded to ~0.1 degree
   const cacheKey = `${clampedNorth.toFixed(1)}_${clampedSouth.toFixed(1)}_${clampedEast.toFixed(1)}_${clampedWest.toFixed(1)}_z${zoom}`;
-  const cached = gridCache.get(cacheKey);
+  const cached = gridCacheGet(cacheKey);
   if (cached && Date.now() - cached.timestamp < GRID_CACHE_TTL_MS) {
     return cached.data;
   }
 
   const { stepLat, stepLng, lod } = getGridSpec(clampedNorth, clampedSouth, clampedEast, clampedWest, zoom);
 
-  // Generate grid sample targets
+  // Generate deduplicated grid sample targets covering the entire bounding box evenly
+  const MAX_POINTS = 48;
+  const seen = new Set<string>();
   const sampleCoords: { lat: number; lng: number }[] = [];
+  const addCoord = (lat: number, lng: number) => {
+    const rLat = Math.round(lat * 1000) / 1000;
+    const rLng = Math.round(lng * 1000) / 1000;
+    const k = `${rLat.toFixed(3)},${rLng.toFixed(3)}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    sampleCoords.push({ lat: rLat, lng: rLng });
+  };
 
-  // 1. If at national scale, always include the reference major city nodes inside or near the bounding box
+  // 1. If at national/state scale, include reference major city nodes inside or near the bounding box
   if (lod === 'NATIONAL' || lod === 'STATE') {
     INDIA_METEOROLOGICAL_NODES.forEach((node) => {
       if (
+        sampleCoords.length < MAX_POINTS &&
         node.lat >= clampedSouth - 1 &&
         node.lat <= clampedNorth + 1 &&
         node.lng >= clampedWest - 1 &&
         node.lng <= clampedEast + 1
       ) {
-        sampleCoords.push({ lat: node.lat, lng: node.lng });
+        addCoord(node.lat, node.lng);
       }
     });
   }
 
-  // 2. Uniform geographic grid across the bounding box
-  for (let lat = clampedSouth; lat <= clampedNorth; lat += stepLat) {
-    for (let lng = clampedWest; lng <= clampedEast; lng += stepLng) {
-      // Limit total sampled points to preserve lightning-fast latency
-      if (sampleCoords.length < 48) {
-        sampleCoords.push({
-          lat: Math.round(lat * 1000) / 1000,
-          lng: Math.round(lng * 1000) / 1000,
-        });
+  // 2. Uniform geographic grid across the ENTIRE bounding box (stride evenly instead of truncating NE India)
+  const rawGrid: { lat: number; lng: number }[] = [];
+  for (let lat = clampedSouth; lat <= clampedNorth + 1e-9; lat += stepLat) {
+    for (let lng = clampedWest; lng <= clampedEast + 1e-9; lng += stepLng) {
+      rawGrid.push({ lat, lng });
+    }
+  }
+  const budget = Math.max(0, MAX_POINTS - sampleCoords.length);
+  if (budget > 0 && rawGrid.length > 0) {
+    if (rawGrid.length <= budget) {
+      for (const pt of rawGrid) addCoord(pt.lat, pt.lng);
+    } else {
+      for (let i = 0; i < budget; i++) {
+        const idx = Math.min(rawGrid.length - 1, Math.floor((i * rawGrid.length) / budget));
+        addCoord(rawGrid[idx].lat, rawGrid[idx].lng);
       }
     }
   }
@@ -299,7 +335,8 @@ export async function generateSpatialHeatmap(
 
     const cellTemp = Math.round(weather.temp * 10) / 10;
     const cellRh = Math.round(weather.humidity);
-    const windMs = Math.max(0.6, weather.windSpeed / 3.6);
+    // Pass actual 10 m wind speed (m/s); thermalEngine adjusts 10m->2m for WBGT and enforces [0.5, 17] m/s for UTCI
+    const windMs = weather.windSpeed / 3.6;
     const cellSolar = weather.solar;
     if (weather.observedAt) latestDataMs = Math.max(latestDataMs, Date.parse(weather.observedAt));
 
@@ -307,6 +344,7 @@ export async function generateSpatialHeatmap(
     const wbgt = calculateWBGT(cellTemp, cellRh, cellSolar, windMs);
     const utci = calculateUTCI(cellTemp, cellRh, windMs, cellSolar);
     const heatIndex = calculateHeatIndex(cellTemp, cellRh);
+    if (wbgt === null || heatIndex === null) return; // omit cell when outside valid formula domains
 
     if (cellTemp < minTemp) minTemp = cellTemp;
     if (cellTemp > maxTemp) maxTemp = cellTemp;
@@ -317,6 +355,7 @@ export async function generateSpatialHeatmap(
 
     // Categorize risk level strictly using shared thermal engine thresholds
     const thermalStress = categorizeThermalStress(wbgt, utci, cellTemp);
+    if (thermalStress === 'UNKNOWN') return;
     
     // Normalized risk score 0 to 100
     let riskScore = 40;
@@ -360,11 +399,12 @@ export async function generateSpatialHeatmap(
 
   const now = new Date();
   const timestamp = now.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
     hour12: true,
-  });
+  }) + ' IST';
 
   const response: SpatialHeatmapResponse = {
     bounds: {
@@ -391,6 +431,6 @@ export async function generateSpatialHeatmap(
     dataTime: latestDataMs > 0 ? new Date(latestDataMs).toISOString() : undefined,
   };
 
-  gridCache.set(cacheKey, { timestamp: Date.now(), data: response });
+  gridCacheSet(cacheKey, response);
   return response;
 }

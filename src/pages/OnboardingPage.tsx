@@ -90,9 +90,8 @@ export const OnboardingPage: React.FC = () => {
         setWorkspace('citizen');
         break;
       case 'worker':
-        setActivePage('thermal');
-        recordNavigation('#citizen/thermal');
-        setWorkspace('citizen');
+        recordNavigation('#worker');
+        setWorkspace('worker');
         break;
       case 'municipal':
         setActiveMunicipalPage('command-center');
@@ -180,7 +179,7 @@ export const OnboardingPage: React.FC = () => {
       case 'worker':
         return {
           title: 'Tell us about your work environment',
-          subtitle: 'Configure your occupational thermal limits, shift hydration alarms, and field rest pause schedules.',
+          subtitle: 'Set up your dedicated Outdoor Worker workspace with hourly WBGT exposure windows, official IMD/SACHET bulletins, and general NIOSH/ISO 7243 reference guidance.',
           badge: 'OUTDOOR WORKER ONBOARDING',
           icon: HardHat,
           color: 'text-amber-600 bg-amber-50 border-amber-200',

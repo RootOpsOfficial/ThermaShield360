@@ -15,14 +15,38 @@ export interface TraceableThermalResult<T = number> {
 }
 
 /**
- * Calculates Wet-Bulb Temperature (Tw) using Stull's empirical formula (accuracy ±0.5°C)
- * T in °C, RH in %
- * Returns null if any input is missing or NaN.
+ * Logarithmic neutral boundary-layer wind profile adjustment: 10 m -> 2 m height.
+ * Formula: u(2m) = u(10m) * ln(2 / z0) / ln(10 / z0)
+ *
+ * Used for WBGT / globe-temperature calculations (human chest height ~2 m).
+ * Do NOT use for UTCI, which explicitly requires 10 m wind speed.
+ *
+ * Default roughness length z0 = 0.1 m (open grassland / standard WMO terrain,
+ * ratio u2m/u10m ≈ 0.651). Typical values: rural 0.03 m (0.723), suburban 0.5 m (0.463),
+ * dense urban 1.0 m (0.301).
  */
-export function calculateWetBulbTemp(tempC: number, rhPct: number): number;
+export function wind10mTo2m(u10Ms: number, roughnessLengthM: number = 0.1): number {
+  if (!Number.isFinite(u10Ms) || u10Ms <= 0) return 0;
+  const z0 = Number.isFinite(roughnessLengthM) ? Math.min(1.5, Math.max(0.0001, roughnessLengthM)) : 0.1;
+  return u10Ms * (Math.log(2.0 / z0) / Math.log(10.0 / z0));
+}
+
+/**
+ * Calculates Wet-Bulb Temperature (Tw) using Stull's (2011) empirical formula.
+ * Valid domain (Stull 2011):
+ * - Air temperature T: -20°C to +50°C
+ * - Relative humidity RH: 5% to 99%
+ * - Assumes standard sea-level pressure (1013.25 hPa); accuracy degrades at high altitude.
+ * Typical error: -1.0°C to +0.65°C (MAE < 0.3°C) inside the valid range.
+ *
+ * Returns null if any input is missing, non-finite, or outside the valid domain.
+ * Enforces the physical invariant Tw <= Ta.
+ */
+export function calculateWetBulbTemp(tempC: number, rhPct: number): number | null;
 export function calculateWetBulbTemp(tempC: number | null, rhPct: number | null): number | null;
 export function calculateWetBulbTemp(tempC: number | null, rhPct: number | null): number | null {
-  if (tempC === null || rhPct === null || isNaN(tempC) || isNaN(rhPct)) return null;
+  if (tempC === null || rhPct === null || !Number.isFinite(tempC) || !Number.isFinite(rhPct)) return null;
+  if (tempC < -20 || tempC > 50 || rhPct < 5 || rhPct > 99) return null;
 
   const T = tempC;
   const RH = rhPct;
@@ -32,48 +56,87 @@ export function calculateWetBulbTemp(tempC: number | null, rhPct: number | null)
     Math.atan(RH - 1.676331) +
     0.00391838 * Math.pow(RH, 1.5) * Math.atan(0.023101 * RH) -
     4.686035;
-  return Math.round(Tw * 10) / 10;
+  return Math.round(Math.min(T, Tw) * 10) / 10;
 }
 
 /**
- * Estimates Black Globe Temperature (Tg) in °C based on ambient temperature, solar irradiance (W/m²), and wind speed (m/s)
- * Returns null if any input is missing or NaN.
+ * Empirical shortwave-wind approximation for Black Globe Temperature (Tg) in °C.
+ *
+ * LIMITATIONS: This is a simplified empirical heuristic — NOT the physical
+ * Liljegren et al. (2008) iterative radiative-convective energy balance model.
+ * Expects horizontal global shortwave irradiance (GHI, W/m²) and 2 m wind speed (m/s).
+ * Returns null if any input is missing, non-finite, or physically invalid (solar < 0 or > 1500 W/m²).
  */
-export function estimateGlobeTemp(tempC: number, solarIrradianceW: number, windSpeedMs: number): number;
-export function estimateGlobeTemp(tempC: number | null, solarIrradianceW: number | null, windSpeedMs: number | null): number | null;
+export function estimateGlobeTemp(tempC: number, solarIrradianceW: number, windSpeed2mMs: number): number | null;
+export function estimateGlobeTemp(tempC: number | null, solarIrradianceW: number | null, windSpeed2mMs: number | null): number | null;
 export function estimateGlobeTemp(
   tempC: number | null,
   solarIrradianceW: number | null,
-  windSpeedMs: number | null
+  windSpeed2mMs: number | null
 ): number | null {
-  if (tempC === null || solarIrradianceW === null || windSpeedMs === null || isNaN(tempC) || isNaN(solarIrradianceW) || isNaN(windSpeedMs)) {
+  if (
+    tempC === null ||
+    solarIrradianceW === null ||
+    windSpeed2mMs === null ||
+    !Number.isFinite(tempC) ||
+    !Number.isFinite(solarIrradianceW) ||
+    !Number.isFinite(windSpeed2mMs) ||
+    solarIrradianceW < 0 ||
+    solarIrradianceW > 1500 ||
+    windSpeed2mMs < 0
+  ) {
     return null;
   }
 
-  const windFactor = Math.max(0.5, windSpeedMs);
+  if (solarIrradianceW <= 0) {
+    return Math.round(tempC * 10) / 10;
+  }
+  const windFactor = Math.max(0.5, windSpeed2mMs);
   const deltaTg = (solarIrradianceW * 0.015) / (1 + 0.08 * windFactor);
   return Math.round((tempC + deltaTg) * 10) / 10;
 }
 
 /**
- * Calculates Wet-Bulb Globe Temperature (WBGT) in °C for outdoor environments with solar radiation
- * Formula: WBGT = 0.7*Tw + 0.2*Tg + 0.1*Ta
- * Returns null if any required input is null.
+ * Calculates Wet-Bulb Globe Temperature (WBGT) in °C for outdoor environments
+ * using ISO 7243 weighting: WBGT = 0.7*Tw + 0.2*Tg + 0.1*Ta.
+ *
+ * Uses Stull (2011) wet-bulb and the empirical solar-wind globe approximation
+ * (NOT the full Liljegren 2008 energy-balance solver). Converts 10 m meteorological
+ * wind speed to 2 m human height via `wind10mTo2m` by default (pass
+ * `{ windHeightM: 2 }` if wind is already measured at 2 m).
+ *
+ * Returns null if any required input is missing, non-finite, or out of domain bounds.
  */
-export function calculateWBGT(tempC: number, rhPct: number, solarIrradianceW: number, windSpeedMs: number): number;
-export function calculateWBGT(tempC: number | null, rhPct: number | null, solarIrradianceW: number | null, windSpeedMs: number | null): number | null;
+export interface WbgtOptions {
+  windHeightM?: 2 | 10;
+  roughnessLengthM?: number;
+}
+export function calculateWBGT(tempC: number, rhPct: number, solarIrradianceW: number, windSpeedMs: number, options?: WbgtOptions): number | null;
+export function calculateWBGT(tempC: number | null, rhPct: number | null, solarIrradianceW: number | null, windSpeedMs: number | null, options?: WbgtOptions): number | null;
 export function calculateWBGT(
   tempC: number | null,
   rhPct: number | null,
   solarIrradianceW: number | null,
-  windSpeedMs: number | null
+  windSpeedMs: number | null,
+  options?: WbgtOptions
 ): number | null {
-  if (tempC === null || rhPct === null || solarIrradianceW === null || windSpeedMs === null) {
+  if (
+    tempC === null ||
+    rhPct === null ||
+    solarIrradianceW === null ||
+    windSpeedMs === null ||
+    !Number.isFinite(tempC) ||
+    !Number.isFinite(rhPct) ||
+    !Number.isFinite(solarIrradianceW) ||
+    !Number.isFinite(windSpeedMs) ||
+    windSpeedMs < 0
+  ) {
     return null;
   }
 
+  const wind2m = options?.windHeightM === 2 ? windSpeedMs : wind10mTo2m(windSpeedMs, options?.roughnessLengthM);
   const Tw = calculateWetBulbTemp(tempC, rhPct);
-  const Tg = estimateGlobeTemp(tempC, solarIrradianceW, windSpeedMs);
+  const Tg = estimateGlobeTemp(tempC, solarIrradianceW, wind2m);
   if (Tw === null || Tg === null) return null;
 
   const wbgt = 0.7 * Tw + 0.2 * Tg + 0.1 * tempC;
@@ -81,23 +144,30 @@ export function calculateWBGT(
 }
 
 /**
- * Calculates NOAA Heat Index in °C
- * Returns null if any input is missing or NaN.
+ * Calculates NOAA / NWS Heat Index in °C using the official two-step
+ * Steadman-average gate + Rothfusz regression + low/high RH adjustments.
+ *
+ * Valid bounds: RH in [0, 100]%, T in [-40, 60]°C.
+ * Returns null if any input is missing, non-finite, or out of bounds.
  */
-export function calculateHeatIndex(tempC: number, rhPct: number): number;
+export function calculateHeatIndex(tempC: number, rhPct: number): number | null;
 export function calculateHeatIndex(tempC: number | null, rhPct: number | null): number | null;
 export function calculateHeatIndex(tempC: number | null, rhPct: number | null): number | null {
-  if (tempC === null || rhPct === null || isNaN(tempC) || isNaN(rhPct)) return null;
+  if (tempC === null || rhPct === null || !Number.isFinite(tempC) || !Number.isFinite(rhPct)) return null;
+  if (rhPct < 0 || rhPct > 100 || tempC < -40 || tempC > 60) return null;
 
   // Convert C to F
   const T = (tempC * 9) / 5 + 32;
   const R = rhPct;
 
-  if (T < 80) {
-    const simpleHI = 0.5 * (T + 61.0 + (T - 68.0) * 1.2 + R * 0.094);
-    return Math.round((((simpleHI - 32) * 5) / 9) * 10) / 10;
+  // Step 1 (NOAA/NWS): compute Steadman simple approximation and average with T
+  const simple = 0.5 * (T + 61.0 + (T - 68.0) * 1.2 + R * 0.094);
+  const simpleAvg = 0.5 * (simple + T);
+  if (simpleAvg < 80) {
+    return Math.round((((simpleAvg - 32) * 5) / 9) * 10) / 10;
   }
 
+  // Step 2: full Rothfusz regression polynomial
   let HI =
     -42.379 +
     2.04901523 * T +
@@ -145,47 +215,113 @@ export function calculateSaturationVapourPressureHpa(tempC: number): number {
 }
 
 /**
- * Estimates Mean Radiant Temperature (Tmrt) in °C.
- * 
- * Nighttime MRT approximation: MRT = Ta when available shortwave radiation
- * is zero and no complete longwave/radiative dataset is available.
- * 
- * When solar irradiance (W/m²) is present during daytime, approximates
- * shortwave radiant heating modulated by ambient wind speed.
+ * Empirical approximation of Mean Radiant Temperature (Tmrt) in °C.
+ *
+ * LIMITATIONS: Not a 6-directional shortwave/longwave radiation balance (e.g., RayMan/SOLWEIG).
+ * Nighttime approximation assumes MRT = Ta when shortwave radiation <= 0 and no longwave
+ * dataset is available. Daytime heating uses an empirical GHI-and-wind factor.
+ * Converts 10 m meteorological wind speed to 2 m chest height via `wind10mTo2m`
+ * (consistent with `estimateGlobeTemp`; UTCI polynomial itself still uses 10 m wind).
+ * Returns NaN if solar irradiance exceeds 1500 W/m² (matching `estimateGlobeTemp`).
  */
 export function estimateMeanRadiantTemperature(
   tempC: number,
   solarIrradianceW: number,
-  windSpeedMs: number = 1.0
+  windSpeedMs: number = 1.0,
+  options?: WbgtOptions
 ): number {
+  if (!Number.isFinite(tempC) || !Number.isFinite(solarIrradianceW)) {
+    return NaN;
+  }
+  if (solarIrradianceW > 1500) {
+    return NaN;
+  }
   if (solarIrradianceW <= 0) {
-    // Nighttime MRT approximation: MRT = Ta when available shortwave radiation
-    // is zero and no complete longwave/radiative dataset is available.
     return tempC;
   }
-  const deltaMrt = (solarIrradianceW * 0.02) / (1 + 0.08 * Math.max(0.5, windSpeedMs));
+  const wind2m =
+    !Number.isFinite(windSpeedMs) || windSpeedMs <= 0
+      ? 1.0
+      : options?.windHeightM === 2
+      ? windSpeedMs
+      : wind10mTo2m(windSpeedMs, options?.roughnessLengthM);
+  const safeWind = Math.max(0.5, wind2m);
+  const deltaMrt = (solarIrradianceW * 0.02) / (1 + 0.08 * safeWind);
   return Math.round((tempC + deltaMrt) * 10) / 10;
+}
+
+/**
+ * Valid operational domain bounds for the Bröde et al. (2012) UTCI 6th-order polynomial.
+ * Evaluating the polynomial outside these limits produces severe numerical divergence.
+ */
+export const UTCI_DOMAIN_BOUNDS = {
+  t2mMinC: -50,
+  t2mMaxC: 50,
+  deltaMrtMinC: -30,
+  deltaMrtMaxC: 70,
+  vaMinMs: 0.5,
+  vaMaxMs: 17,
+  wvpMinKPa: 0,
+  wvpMaxKPa: 5.0,
+} as const;
+
+export function validateUTCIInputs(
+  t2m: number,
+  mrt: number,
+  va: number,
+  wvpKPa: number
+): { inBounds: boolean; clampedVa: number; violations: string[] } {
+  const B = UTCI_DOMAIN_BOUNDS;
+  const violations: string[] = [];
+  if (!Number.isFinite(t2m) || t2m < B.t2mMinC || t2m > B.t2mMaxC) {
+    violations.push(`t2m (${t2m}°C) outside [${B.t2mMinC}, ${B.t2mMaxC}]°C`);
+  }
+  const deltaMrt = mrt - t2m;
+  if (!Number.isFinite(deltaMrt) || deltaMrt < B.deltaMrtMinC || deltaMrt > B.deltaMrtMaxC) {
+    violations.push(`Tmrt-Ta (${deltaMrt.toFixed(1)}°C) outside [${B.deltaMrtMinC}, ${B.deltaMrtMaxC}]°C`);
+  }
+  if (!Number.isFinite(va) || va < B.vaMinMs || va > B.vaMaxMs) {
+    violations.push(`va10m (${va} m/s) outside [${B.vaMinMs}, ${B.vaMaxMs}] m/s`);
+  }
+  if (!Number.isFinite(wvpKPa) || wvpKPa < B.wvpMinKPa || wvpKPa > B.wvpMaxKPa) {
+    violations.push(`wvp (${wvpKPa.toFixed(2)} kPa) outside [${B.wvpMinKPa}, ${B.wvpMaxKPa}] kPa`);
+  }
+  const clampedVa = Number.isFinite(va) ? Math.min(B.vaMaxMs, Math.max(B.vaMinMs, va)) : B.vaMinMs;
+  return { inBounds: violations.length === 0, clampedVa, violations };
 }
 
 /**
  * Official 6th-order polynomial regression approximation for UTCI
  * based on the COST Action 730 framework (Bröde et al., 2012; ECMWF thermofeel).
- * 
+ *
  * Inputs:
- * - t2m: 2m dry-bulb air temperature in °C
- * - mrt: mean radiant temperature in °C
- * - va: 10m wind speed in m/s
- * - wvp: water vapour pressure in kPa
- * 
- * Returns raw unrounded UTCI equivalent temperature in °C.
+ * - t2m: 2m dry-bulb air temperature in °C  ([-50, +50])
+ * - mrt: mean radiant temperature in °C    (mrt - t2m in [-30, +70])
+ * - va: 10m wind speed in m/s              ([0.5, 17]; clamped to avoid runaway divergence)
+ * - wvp: water vapour pressure in kPa      ([0, 5.0])
+ *
+ * Returns raw unrounded UTCI equivalent temperature in °C, or NaN if inputs lie
+ * outside the valid polynomial domain (t2m, mrt-t2m, wvp, or negative/non-finite va).
  */
 export function calculateUTCIPolynomial(
   t2m: number,
   mrt: number,
-  va: number,
+  vaInput: number,
   wvp: number
 ): number {
+  const B = UTCI_DOMAIN_BOUNDS;
   const e_mrt = mrt - t2m;
+  if (
+    !Number.isFinite(t2m) || t2m < B.t2mMinC || t2m > B.t2mMaxC ||
+    !Number.isFinite(e_mrt) || e_mrt < B.deltaMrtMinC || e_mrt > B.deltaMrtMaxC ||
+    !Number.isFinite(wvp) || wvp < B.wvpMinKPa || wvp > B.wvpMaxKPa ||
+    !Number.isFinite(vaInput) || vaInput < 0
+  ) {
+    return NaN;
+  }
+  // Clamp 10 m wind speed to Bröde et al. (2012) operational range [0.5, 17] m/s
+  // to prevent polynomial blow-up (e.g. va=40 m/s -> -1391°C).
+  const va = Math.min(B.vaMaxMs, Math.max(B.vaMinMs, vaInput));
 
   const t2m2 = t2m * t2m;
   const t2m3 = t2m2 * t2m;
@@ -442,18 +578,82 @@ export function calculateUTCIPolynomial(
 }
 
 /**
+ * Evaluates UTCI with explicit domain-validation metadata (VALID / INPUT_MISSING / OUT_OF_BOUNDS).
+ * Enforces Bröde et al. (2012) validity bounds strictly — never emits runaway polynomial outputs.
+ */
+export function evaluateUTCIWithStatus(
+  tempC: number | null,
+  rhPct: number | null,
+  windSpeedMs: number | null,
+  solarOrMrt: number | null,
+  isExplicitMrt: boolean = false
+): { value: number | null; status: 'VALID' | 'INPUT_MISSING' | 'OUT_OF_BOUNDS'; violations: string[] } {
+  if (
+    tempC === null ||
+    rhPct === null ||
+    windSpeedMs === null ||
+    solarOrMrt === null ||
+    !Number.isFinite(tempC) ||
+    !Number.isFinite(rhPct) ||
+    !Number.isFinite(windSpeedMs) ||
+    !Number.isFinite(solarOrMrt)
+  ) {
+    return { value: null, status: 'INPUT_MISSING', violations: ['One or more required inputs missing or non-finite'] };
+  }
+
+  if (rhPct < 0 || rhPct > 100 || windSpeedMs < 0) {
+    return {
+      value: null,
+      status: 'OUT_OF_BOUNDS',
+      violations: [
+        ...(rhPct < 0 || rhPct > 100 ? [`RH (${rhPct}%) outside [0, 100]%`] : []),
+        ...(windSpeedMs < 0 ? [`windSpeed10m (${windSpeedMs} m/s) negative`] : []),
+      ],
+    };
+  }
+
+  // 10m wind speed in m/s (UTCI explicitly requires 10 m height — do NOT reduce to 2 m)
+  const vaRaw = windSpeedMs;
+
+  // Water vapour pressure in kPa (standard input for COST Action 730 polynomial)
+  const ehPa = calculateSaturationVapourPressureHpa(tempC) * (rhPct / 100.0);
+  const wvpKPa = ehPa / 10.0;
+
+  // Mean Radiant Temperature (Tmrt in °C) — removed ambiguous solarOrMrt === tempC dusk shortcut
+  let mrt: number;
+  if (isExplicitMrt) {
+    mrt = solarOrMrt;
+  } else if (solarOrMrt <= 0) {
+    mrt = tempC;
+  } else {
+    mrt = estimateMeanRadiantTemperature(tempC, solarOrMrt, vaRaw);
+  }
+
+  const check = validateUTCIInputs(tempC, mrt, vaRaw, wvpKPa);
+  if (!check.inBounds) {
+    return { value: null, status: 'OUT_OF_BOUNDS', violations: check.violations };
+  }
+
+  const utci = calculateUTCIPolynomial(tempC, mrt, check.clampedVa, wvpKPa);
+  if (!Number.isFinite(utci)) {
+    return { value: null, status: 'OUT_OF_BOUNDS', violations: ['UTCI polynomial returned non-finite value'] };
+  }
+  return { value: Math.round(utci * 10) / 10, status: 'VALID', violations: [] };
+}
+
+/**
  * Calculates Universal Thermal Climate Index (UTCI) in °C using the standard
  * 6th-order polynomial approximation from the COST Action 730 / UTCI framework
  * (Bröde et al., 2012).
- * 
+ *
  * Inputs:
- * - tempC: 2m dry-bulb air temperature in °C
- * - rhPct: 2m relative humidity in %
- * - windSpeedMs: 10m wind speed in m/s
- * - solarOrMrt: Mean radiant temperature in °C or shortwave solar irradiance in W/m²
+ * - tempC: 2m dry-bulb air temperature in °C  ([-50, +50])
+ * - rhPct: 2m relative humidity in %          ([0, 100], yielding wvp <= 5.0 kPa)
+ * - windSpeedMs: 10m wind speed in m/s        ([0.5, 17])
+ * - solarOrMrt: Mean radiant temperature in °C (when isExplicitMrt=true) or GHI in W/m²
  * - isExplicitMrt: (optional) flag if solarOrMrt is explicitly Tmrt in °C
- * 
- * Returns null if any input is missing or NaN.
+ *
+ * Returns null if any input is missing, non-finite, or outside Bröde et al. (2012) domain bounds.
  */
 export function calculateUTCI(
   tempC: number,
@@ -461,7 +661,7 @@ export function calculateUTCI(
   windSpeedMs: number,
   solarOrMrt: number,
   isExplicitMrt?: boolean
-): number;
+): number | null;
 export function calculateUTCI(
   tempC: number | null,
   rhPct: number | null,
@@ -476,40 +676,7 @@ export function calculateUTCI(
   solarOrMrt: number | null,
   isExplicitMrt: boolean = false
 ): number | null {
-  if (
-    tempC === null ||
-    rhPct === null ||
-    windSpeedMs === null ||
-    solarOrMrt === null ||
-    isNaN(tempC) ||
-    isNaN(rhPct) ||
-    isNaN(windSpeedMs) ||
-    isNaN(solarOrMrt)
-  ) {
-    return null;
-  }
-
-  // 10m wind speed in m/s (non-negative)
-  const va = Math.max(0, windSpeedMs);
-
-  // Water vapour pressure in kPa (standard input for COST Action 730 polynomial)
-  const ehPa = calculateSaturationVapourPressureHpa(tempC) * (rhPct / 100.0);
-  const wvpKPa = ehPa / 10.0;
-
-  // Mean Radiant Temperature (Tmrt in °C)
-  let mrt: number;
-  if (isExplicitMrt || solarOrMrt === tempC) {
-    mrt = solarOrMrt;
-  } else if (solarOrMrt <= 0) {
-    // Nighttime MRT approximation: MRT = Ta when available shortwave radiation
-    // is zero and no complete longwave/radiative dataset is available.
-    mrt = tempC;
-  } else {
-    mrt = estimateMeanRadiantTemperature(tempC, solarOrMrt, va);
-  }
-
-  const utci = calculateUTCIPolynomial(tempC, mrt, va, wvpKPa);
-  return Math.round(utci * 10) / 10;
+  return evaluateUTCIWithStatus(tempC, rhPct, windSpeedMs, solarOrMrt, isExplicitMrt).value;
 }
 
 // ==========================================
@@ -525,16 +692,19 @@ export function calculateTraceableWBGT(
 ): TraceableThermalResult<number> {
   const calculatedAt = new Date().toISOString();
   const calculationId = `wbgt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const allPresent =
+    tempC !== null && rhPct !== null && solarIrradianceW !== null && windSpeedMs !== null &&
+    Number.isFinite(tempC) && Number.isFinite(rhPct) && Number.isFinite(solarIrradianceW) && Number.isFinite(windSpeedMs);
   const wbgt = calculateWBGT(tempC, rhPct, solarIrradianceW, windSpeedMs);
 
   return {
     calculationId,
-    method: 'Liljegren / Stull Empirical WBGT (ISO 7243 outdoor formula: 0.7*Tw + 0.2*Tg + 0.1*Ta)',
+    method: 'Empirical WBGT (ISO 7243 weights 0.7*Tw + 0.2*Tg + 0.1*Ta; Stull 2011 Tw + empirical solar-wind Tg with 10m->2m log-wind profile; NOT Liljegren 2008)',
     inputRecordIds,
     calculatedAt,
     output: wbgt,
     unit: '°C',
-    validationStatus: wbgt !== null ? 'VALID' : 'INPUT_MISSING',
+    validationStatus: wbgt !== null ? 'VALID' : allPresent ? 'OUT_OF_BOUNDS' : 'INPUT_MISSING',
   };
 }
 
@@ -543,20 +713,21 @@ export function calculateTraceableUTCI(
   rhPct: number | null,
   windSpeedMs: number | null,
   solarIrradianceW: number | null,
-  inputRecordIds: string[] = []
+  inputRecordIds: string[] = [],
+  isExplicitMrt: boolean = false
 ): TraceableThermalResult<number> {
   const calculatedAt = new Date().toISOString();
   const calculationId = `utci_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const utci = calculateUTCI(tempC, rhPct, windSpeedMs, solarIrradianceW);
+  const res = evaluateUTCIWithStatus(tempC, rhPct, windSpeedMs, solarIrradianceW, isExplicitMrt);
 
   return {
     calculationId,
-    method: 'Standard UTCI polynomial approximation based on the COST Action 730 / UTCI framework (with documented MRT approximation)',
+    method: 'Standard UTCI 6th-order polynomial approximation (Bröde et al., 2012 / COST Action 730) with domain bounds enforcement and empirical MRT approximation',
     inputRecordIds,
     calculatedAt,
-    output: utci,
+    output: res.value,
     unit: '°C',
-    validationStatus: utci !== null ? 'VALID' : 'INPUT_MISSING',
+    validationStatus: res.status,
   };
 }
 
@@ -567,35 +738,57 @@ export function calculateTraceableHeatIndex(
 ): TraceableThermalResult<number> {
   const calculatedAt = new Date().toISOString();
   const calculationId = `hi_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const allPresent = tempC !== null && rhPct !== null && Number.isFinite(tempC) && Number.isFinite(rhPct);
   const hi = calculateHeatIndex(tempC, rhPct);
 
   return {
     calculationId,
-    method: 'NOAA NWS Rothfusz / Steadman Heat Index Polynomial',
+    method: 'NOAA NWS Two-Step Steadman-Average + Rothfusz Heat Index Polynomial',
     inputRecordIds,
     calculatedAt,
     output: hi,
     unit: '°C',
-    validationStatus: hi !== null ? 'VALID' : 'INPUT_MISSING',
+    validationStatus: hi !== null ? 'VALID' : allPresent ? 'OUT_OF_BOUNDS' : 'INPUT_MISSING',
   };
 }
 
 /**
- * Categorizes risk level based on WBGT / UTCI thresholds and ambient temperature context
+ * Categorizes thermal stress level using WBGT (ISO 7243-aligned operational bands:
+ * 26 / 29 / 32°C) and UTCI (COST Action 730 / Bröde et al. 2012 bands:
+ * Strong >= 32°C, Very Strong >= 38°C, Extreme > 46°C — previously 42°C).
+ *
+ * Returns 'UNKNOWN' when BOTH WBGT and UTCI are unavailable (never misleadingly 'Low').
+ * If one index is valid while the other is null (e.g., UTCI OUT_OF_BOUNDS when wvp > 5 kPa
+ * during extreme humid heat), classifies from the available valid index.
  */
+export function categorizeThermalStress(
+  wbgt: number,
+  utci: number,
+  tempC?: number | null
+): RiskLevel;
 export function categorizeThermalStress(
   wbgt: number | null,
   utci: number | null,
   tempC?: number | null
-): RiskLevel {
-  if (wbgt === null || utci === null) return 'Low';
+): RiskLevel | 'UNKNOWN';
+export function categorizeThermalStress(
+  wbgt: number | null,
+  utci: number | null,
+  tempC?: number | null
+): RiskLevel | 'UNKNOWN' {
+  const hasWbgt = wbgt !== null && Number.isFinite(wbgt);
+  const hasUtci = utci !== null && Number.isFinite(utci);
+  if (!hasWbgt && !hasUtci) return 'UNKNOWN';
 
-  // Extreme: WBGT >= 32.0 or (UTCI >= 42 and ambient >= 32)
-  if (wbgt >= 32 || (utci >= 42 && (tempC === undefined || tempC === null || tempC >= 32))) return 'Extreme';
-  // High: WBGT >= 29.0 or (UTCI >= 38 and ambient >= 28)
-  if (wbgt >= 29 || (utci >= 38 && (tempC === undefined || tempC === null || tempC >= 28))) return 'High';
-  // Moderate: WBGT >= 26.0 or (UTCI >= 32 and ambient >= 25)
-  if (wbgt >= 26 || (utci >= 32 && (tempC === undefined || tempC === null || tempC >= 24))) return 'Moderate';
+  const w = hasWbgt ? wbgt : -Infinity;
+  const u = hasUtci ? utci : -Infinity;
+
+  // Extreme: WBGT >= 32.0 or COST 730 Extreme UTCI > 46.0 (with ambient >= 32°C gate when provided)
+  if (w >= 32 || (u > 46 && (tempC === undefined || tempC === null || tempC >= 32))) return 'Extreme';
+  // High: WBGT >= 29.0 or COST 730 Very Strong UTCI >= 38.0 (ambient >= 28°C gate when provided)
+  if (w >= 29 || (u >= 38 && (tempC === undefined || tempC === null || tempC >= 28))) return 'High';
+  // Moderate: WBGT >= 26.0 or COST 730 Strong UTCI >= 32.0 (ambient >= 24°C gate when provided)
+  if (w >= 26 || (u >= 32 && (tempC === undefined || tempC === null || tempC >= 24))) return 'Moderate';
   return 'Low';
 }
 
@@ -611,10 +804,15 @@ const clamp100 = (v: number) => Math.min(100, Math.max(0, v));
 /**
  * Exact additive terms of the composite score (before the 5..100 bound), so the
  * explanation shown to users is the real arithmetic of the score and not a story about it.
- * Weightings: 50% thermal hazard (WBGT incl. ward UHI offset), 30% ward vulnerability, 20% time-of-day exposure.
+ *
+ * Weightings:
+ *   - 50% thermal hazard (WBGT normalized over 22°C = 0 to 34°C = 100, incl. ward UHI offset)
+ *   - 30% ward vulnerability (0–100; omitted & re-normalised by /0.7 when unavailable)
+ *   - 20% time-of-day exposure, scaled multiplicatively by hazardFrac = clamp01(hazardWithUhi / 100)
+ *         so a mild winter afternoon (e.g. 1 PM at WBGT 25.8°C) does not receive +20 free danger points.
  */
 export function compositeRiskBreakdown(
-  wbgt: number,
+  wbgt: number | null,
   vulnerabilityIndex: number | null,
   hourOfDay: number,
   uhiOffset: number | null
@@ -628,8 +826,11 @@ export function compositeRiskBreakdown(
   // A missing UHI offset means "no ward adjustment applied" (0), not a guessed offset.
   const uhi = uhiOffset ?? 0;
   // Base hazard normalized from WBGT (22C = 0, 34C = 100)
-  const hazardBase = clamp100(((wbgt - 22) / (34 - 22)) * 100);
-  const hazardWithUhi = clamp100(((wbgt + uhi - 22) / (34 - 22)) * 100);
+  const hazardBase = wbgt !== null ? clamp100(((wbgt - 22) / (34 - 22)) * 100) : 0;
+  const hazardWithUhi = wbgt !== null ? clamp100(((wbgt + uhi - 22) / (34 - 22)) * 100) : 0;
+  // Scale time-of-day exposure multiplicatively by thermal hazard fraction (0..1)
+  const hazardFrac = Math.min(1, Math.max(0, hazardWithUhi / 100));
+  const scaledExposure = exposureFactor * hazardFrac;
   if (vulnerabilityIndex === null) {
     const k = 1 / 0.7;
     return {
@@ -638,7 +839,7 @@ export function compositeRiskBreakdown(
       components: [
         { key: 'thermal_hazard', points: hazardBase * 0.5 * k },
         { key: 'uhi_offset', points: (hazardWithUhi - hazardBase) * 0.5 * k },
-        { key: 'exposure', points: exposureFactor * 100 * 0.2 * k },
+        { key: 'exposure', points: scaledExposure * 100 * 0.2 * k },
       ],
     };
   }
@@ -649,7 +850,7 @@ export function compositeRiskBreakdown(
       { key: 'thermal_hazard', points: hazardBase * 0.5 },
       { key: 'uhi_offset', points: (hazardWithUhi - hazardBase) * 0.5 },
       { key: 'vulnerability', points: vulnerabilityIndex * 0.3 },
-      { key: 'exposure', points: exposureFactor * 100 * 0.2 },
+      { key: 'exposure', points: scaledExposure * 100 * 0.2 },
     ],
   };
 }
@@ -659,12 +860,14 @@ export function compositeRiskBreakdown(
  */
 export function calculateCompositeRiskScore(
   wbgt: number | null,
-  utci: number | null,
+  _utci: number | null,
   vulnerabilityIndex: number | null,
   hourOfDay: number,
   uhiOffset: number | null
 ): { score: number; level: RiskLevel; partial: boolean; available: boolean } {
-  if (wbgt === null || utci === null) {
+  // compositeRiskBreakdown depends on WBGT, not UTCI. Gating on utci===null caused
+  // extreme humid heat (wvp > 5 kPa, where UTCI is out of bounds) to return score=0 / 'Low'.
+  if (wbgt === null) {
     // No validated thermal input: there is NO risk assessment (callers must show "not available", not "Low").
     return { score: 0, level: 'Low', partial: false, available: false };
   }

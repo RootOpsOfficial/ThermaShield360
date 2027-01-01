@@ -69,9 +69,9 @@ export interface HealthcareDayForecast {
   date: string;
   tempMax: number;
   tempMin: number;
-  wbgt: number;
-  utci: number;
-  healthRisk: 'Low' | 'Moderate' | 'High' | 'Critical';
+  wbgt: number | null;
+  utci: number | null;
+  healthRisk: 'Low' | 'Moderate' | 'High' | 'Critical' | 'Unknown';
   /** No validated hospitalization model exists: always null until one is sourced. */
   hospitalizationRisk: 'Normal' | 'Elevated' | 'High' | 'Severe' | null;
   hospitalizationIncreasePct: number | null;
@@ -241,7 +241,7 @@ export interface HealthcareSummary {
   facilityProfile: FacilityProfileData;
   fiveDayOutlook: HealthcareDayForecast[];
   /** Today's real hourly series (local hour, calculated WBGT/UTCI). Empty when unavailable. */
-  diurnal: Array<{ hour: number; time: string; temp: number; wbgt: number; utci: number; riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' }>;
+  diurnal: Array<{ hour: number; time: string; temp: number; wbgt: number | null; utci: number | null; riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'UNKNOWN' }>;
   highRiskAreas: HealthcareRiskArea[];
   facilityReadiness: HealthcareFacilityReadiness;
   demandCapacity: HealthcareDemandCapacity;
@@ -267,12 +267,12 @@ export interface HealthcareLocationDemandDrivers {
   locationName: string;
   shortName: string;
   isUserLocation: boolean;
-  thermalStressLevel: 'Critical' | 'High' | 'Moderate' | 'Low';
-  wbgt: number;
-  utci: number;
+  thermalStressLevel: 'Critical' | 'High' | 'Moderate' | 'Low' | 'Unknown';
+  wbgt: number | null;
+  utci: number | null;
   ambientTemp: number;
   peakTemp: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   uhiOffsetDegC: number | null;
   builtDensityPct: number | null;

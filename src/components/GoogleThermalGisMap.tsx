@@ -1,4 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { LocalHeatRiskMap } from './LocalHeatRiskMap.js';
+import { MapEngineToggle } from './maps/MapEngineToggle.js';
+import {
+  MapEngineChoice,
+  markGoogleMapsFailed,
+  useGoogleMapsStatus,
+} from '../lib/useGoogleMapsStatus.js';
 import {
   APIProvider,
   Map,
@@ -42,9 +49,17 @@ export type GisLayerType =
   | 'Water & Hydration'
   | 'All Protection';
 
+export interface StyledRoutePolyline {
+  id: string;
+  coords: [number, number][];
+  color: string;
+  isActive: boolean;
+}
+
 interface GoogleThermalGisMapProps {
   heightClass?: string;
   showLayerSelector?: boolean;
+  hideEngineToggle?: boolean;
   centerLat?: number;
   centerLng?: number;
   zoom?: number;
@@ -52,165 +67,249 @@ interface GoogleThermalGisMapProps {
     fastest?: [number, number][];
     safe?: [number, number][];
   };
+  allRoutes?: StyledRoutePolyline[];
+  originPoint?: { lat: number; lng: number; label?: string };
+  destPoint?: { lat: number; lng: number; label?: string };
+  focusPoint?: { lat: number; lng: number; zoom?: number; key: string } | null;
+  onSelectRoute?: (routeId: string) => void;
   onSelectPlace?: (place: any) => void;
 }
 
-// Controller component to smoothly pan/zoom map when center prop updates
-const MapPanController: React.FC<{ center: { lat: number; lng: number }; zoom: number }> = ({
+// Controller component to smoothly pan/zoom map when center prop updates (skipped when route bounds are active)
+const MapPanController: React.FC<{ center: { lat: number; lng: number }; zoom: number; enabled: boolean }> = ({
   center,
-  zoom,
+  enabled,
 }) => {
   const map = useMap();
 
   useEffect(() => {
-    if (map) {
+    if (map && enabled) {
       map.panTo(center);
     }
-  }, [map, center.lat, center.lng]);
+  }, [map, center.lat, center.lng, enabled]);
 
   return null;
 };
 
-// Polyline renderer using google.maps.Polyline within the Map context
+// Polyline renderer using google.maps.Polyline with active-route highlighting + automatic fitBounds
 const RoutePolylines: React.FC<{
   fastestCoords?: [number, number][];
   safeCoords?: [number, number][];
-}> = ({ fastestCoords, safeCoords }) => {
+  allRoutes?: StyledRoutePolyline[];
+  originPoint?: { lat: number; lng: number; label?: string };
+  destPoint?: { lat: number; lng: number; label?: string };
+  focusPoint?: { lat: number; lng: number; zoom?: number; key: string } | null;
+  onSelectRoute?: (routeId: string) => void;
+}> = ({ fastestCoords, safeCoords, allRoutes, originPoint, destPoint, focusPoint, onSelectRoute }) => {
   const map = useMap();
 
   useEffect(() => {
-    if (!map) return;
+    if (!map || typeof google === 'undefined' || !google.maps?.Polyline) return;
 
     const lines: any[] = [];
+    const bounds = new google.maps.LatLngBounds();
+    let hasBounds = false;
 
-    // Fastest route (Direct, high thermal load - amber/red line)
-    if (fastestCoords && fastestCoords.length > 0) {
-      const path = fastestCoords.map((c) => ({ lat: c[0], lng: c[1] }));
-      const directLine = new google.maps.Polyline({
-        path,
-        geodesic: true,
-        strokeColor: '#EF4444',
-        strokeOpacity: 0.85,
-        strokeWeight: 5,
-        map,
-      });
-      lines.push(directLine);
+    if (allRoutes && allRoutes.length > 0) {
+      // Draw inactive routes first so the selected route always sits crisply on top
+      const sorted = [...allRoutes].sort((a, b) => Number(a.isActive) - Number(b.isActive));
+      for (const rt of sorted) {
+        if (!rt.coords || rt.coords.length < 2) continue;
+        const path = rt.coords.map((c) => ({ lat: c[0], lng: c[1] }));
+        const line = new google.maps.Polyline({
+          path,
+          geodesic: true,
+          strokeColor: rt.color,
+          strokeOpacity: rt.isActive ? 0.96 : 0.42,
+          strokeWeight: rt.isActive ? 7 : 4,
+          zIndex: rt.isActive ? 20 : 5,
+          clickable: Boolean(onSelectRoute),
+          map,
+        });
+        if (onSelectRoute) {
+          line.addListener('click', () => onSelectRoute(rt.id));
+        }
+        lines.push(line);
+        if (rt.isActive) {
+          path.forEach((p) => {
+            bounds.extend(p);
+            hasBounds = true;
+          });
+        }
+      }
+      if (!hasBounds) {
+        for (const rt of sorted) {
+          for (const c of rt.coords || []) {
+            bounds.extend({ lat: c[0], lng: c[1] });
+            hasBounds = true;
+          }
+        }
+      }
+    } else {
+      // Backward-compatible legacy pair rendering
+      if (fastestCoords && fastestCoords.length > 0) {
+        const path = fastestCoords.map((c) => ({ lat: c[0], lng: c[1] }));
+        lines.push(new google.maps.Polyline({
+          path,
+          geodesic: true,
+          strokeColor: '#EF4444',
+          strokeOpacity: 0.85,
+          strokeWeight: 5,
+          zIndex: 10,
+          map,
+        }));
+        path.forEach((p) => {
+          bounds.extend(p);
+          hasBounds = true;
+        });
+      }
+      if (safeCoords && safeCoords.length > 0) {
+        const path = safeCoords.map((c) => ({ lat: c[0], lng: c[1] }));
+        lines.push(new google.maps.Polyline({
+          path,
+          geodesic: true,
+          strokeColor: '#10B981',
+          strokeOpacity: 0.95,
+          strokeWeight: 6,
+          zIndex: 15,
+          map,
+        }));
+        path.forEach((p) => {
+          bounds.extend(p);
+          hasBounds = true;
+        });
+      }
     }
 
-    // Safe route (Shaded, low thermal load - vibrant emerald line)
-    if (safeCoords && safeCoords.length > 0) {
-      const path = safeCoords.map((c) => ({ lat: c[0], lng: c[1] }));
-      const safeLine = new google.maps.Polyline({
-        path,
-        geodesic: true,
-        strokeColor: '#10B981',
-        strokeOpacity: 0.95,
-        strokeWeight: 6,
-        map,
-      });
-      lines.push(safeLine);
+    if (originPoint) {
+      bounds.extend({ lat: originPoint.lat, lng: originPoint.lng });
+      hasBounds = true;
+    }
+    if (destPoint) {
+      bounds.extend({ lat: destPoint.lat, lng: destPoint.lng });
+      hasBounds = true;
+    }
+
+    if (hasBounds) {
+      try {
+        map.fitBounds(bounds, { top: 72, right: 48, bottom: 72, left: 48 });
+      } catch {
+        // ignore if map not ready
+      }
     }
 
     return () => {
       lines.forEach((l) => l.setMap(null));
     };
-  }, [map, fastestCoords, safeCoords]);
-
-  return null;
-};
-
-// Heat risk polygon overlay renderer
-const HeatRiskPolygons: React.FC<{
-  centerLat: number;
-  centerLng: number;
-  riskScore: number;
-  activeLayer: GisLayerType;
-}> = ({ centerLat, centerLng, riskScore, activeLayer }) => {
-  const map = useMap();
+  }, [map, fastestCoords, safeCoords, allRoutes, originPoint?.lat, originPoint?.lng, destPoint?.lat, destPoint?.lng, onSelectRoute]);
 
   useEffect(() => {
-    if (!map) return;
-
-    // Create 4 surrounding microclimate sectors around the center
-    const delta = 0.016;
-    const sectors = [
-      {
-        id: 'core',
-        coords: [
-          { lat: centerLat - delta * 0.7, lng: centerLng - delta * 0.7 },
-          { lat: centerLat + delta * 0.7, lng: centerLng - delta * 0.7 },
-          { lat: centerLat + delta * 0.7, lng: centerLng + delta * 0.7 },
-          { lat: centerLat - delta * 0.7, lng: centerLng + delta * 0.7 },
-        ],
-        score: riskScore,
-      },
-      {
-        id: 'north-park',
-        coords: [
-          { lat: centerLat + delta * 0.7, lng: centerLng - delta * 1.2 },
-          { lat: centerLat + delta * 1.6, lng: centerLng - delta * 1.2 },
-          { lat: centerLat + delta * 1.6, lng: centerLng + delta * 0.4 },
-          { lat: centerLat + delta * 0.7, lng: centerLng + delta * 0.4 },
-        ],
-        score: Math.max(25, riskScore - 26), // Shaded green buffer
-      },
-      {
-        id: 'east-transit',
-        coords: [
-          { lat: centerLat - delta * 0.6, lng: centerLng + delta * 0.7 },
-          { lat: centerLat + delta * 0.8, lng: centerLng + delta * 0.7 },
-          { lat: centerLat + delta * 0.8, lng: centerLng + delta * 1.8 },
-          { lat: centerLat - delta * 0.6, lng: centerLng + delta * 1.8 },
-        ],
-        score: Math.min(95, riskScore + 14), // High asphalt built density
-      },
-      {
-        id: 'south-water',
-        coords: [
-          { lat: centerLat - delta * 1.6, lng: centerLng - delta * 0.8 },
-          { lat: centerLat - delta * 0.7, lng: centerLng - delta * 0.8 },
-          { lat: centerLat - delta * 0.7, lng: centerLng + delta * 0.8 },
-          { lat: centerLat - delta * 1.6, lng: centerLng + delta * 0.8 },
-        ],
-        score: Math.max(30, riskScore - 18),
-      },
-    ];
-
-    const getColor = (score: number) => {
-      if (score >= 75) return { fill: '#EF4444', stroke: '#DC2626' }; // Red / Extreme
-      if (score >= 55) return { fill: '#F97316', stroke: '#EA580C' }; // Orange / High
-      if (score >= 40) return { fill: '#EAB308', stroke: '#CA8A04' }; // Yellow / Moderate
-      return { fill: '#10B981', stroke: '#059669' }; // Green / Low
-    };
-
-    const polygons = sectors.map((s) => {
-      const colors = getColor(s.score);
-      return new google.maps.Polygon({
-        paths: s.coords,
-        strokeColor: colors.stroke,
-        strokeOpacity: 0.75,
-        strokeWeight: 2,
-        fillColor: colors.fill,
-        fillOpacity: activeLayer === 'Heat Risk Composite' || activeLayer === 'Thermal Stress (WBGT)' ? 0.28 : 0.12,
-        map,
-      });
-    });
-
-    return () => {
-      polygons.forEach((p) => p.setMap(null));
-    };
-  }, [map, centerLat, centerLng, riskScore, activeLayer]);
+    if (!map || !focusPoint) return;
+    try {
+      map.panTo({ lat: focusPoint.lat, lng: focusPoint.lng });
+      if (focusPoint.zoom) map.setZoom(focusPoint.zoom);
+    } catch {
+      // ignore
+    }
+  }, [map, focusPoint?.key]);
 
   return null;
 };
 
-export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
+export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = (props) => {
+  const { apiKey, failed, canUseGoogle, defaultEngine } = useGoogleMapsStatus();
+  const [engine, setEngine] = useState<MapEngineChoice>(defaultEngine);
+  const [googleHint, setGoogleHint] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!canUseGoogle && engine === 'google') {
+      setEngine('osm');
+    }
+  }, [canUseGoogle, engine]);
+
+  const handleEngineChange = (next: MapEngineChoice) => {
+    if (next === 'google' && !canUseGoogle) {
+      setGoogleHint(
+        failed
+          ? 'Google Maps failed to load (key/billing/network) — automatically using OpenStreetMap.'
+          : 'Google Maps key not configured yet — add VITE_GOOGLE_MAPS_API_KEY in Cloudflare Builds to enable Google Maps. Showing OpenStreetMap.'
+      );
+      setEngine('osm');
+      return;
+    }
+    setGoogleHint(null);
+    setEngine(next);
+  };
+
+  if (engine === 'osm' || !canUseGoogle) {
+    return (
+      <div className="w-full space-y-2">
+        {!props.hideEngineToggle && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <MapEngineToggle
+              value="osm"
+              onChange={handleEngineChange}
+              googleAvailable={canUseGoogle}
+              googleFailed={failed}
+              compact
+            />
+            <span className="text-[11px] text-slate-500">
+              {canUseGoogle
+                ? 'OpenStreetMap active · switch to Google Maps anytime'
+                : failed
+                ? 'Auto-fallback to OpenStreetMap (Google Maps error)'
+                : 'OpenStreetMap active (add VITE_GOOGLE_MAPS_API_KEY to prioritize Google Maps)'}
+            </span>
+          </div>
+        )}
+        {googleHint && (
+          <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
+            {googleHint}
+          </p>
+        )}
+        <LocalHeatRiskMap
+          initialLat={props.centerLat}
+          initialLon={props.centerLng}
+          hideEngineToggle
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full space-y-2">
+      {!props.hideEngineToggle && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <MapEngineToggle
+            value="google"
+            onChange={handleEngineChange}
+            googleAvailable={canUseGoogle}
+            googleFailed={failed}
+            compact
+          />
+          <span className="text-[11px] text-slate-500">
+            Google Maps active · automatic OpenStreetMap fallback enabled
+          </span>
+        </div>
+      )}
+      <GoogleThermalGisMapInner {...props} apiKey={apiKey} />
+    </div>
+  );
+};
+
+const GoogleThermalGisMapInner: React.FC<GoogleThermalGisMapProps & { apiKey: string }> = ({
+  apiKey,
   heightClass = 'h-[500px]',
   showLayerSelector = true,
   centerLat,
   centerLng,
   zoom = 14,
   routeCoordinates,
+  allRoutes,
+  originPoint,
+  destPoint,
+  focusPoint,
+  onSelectRoute,
   onSelectPlace,
 }) => {
   const {
@@ -223,23 +322,6 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
     requestGpsLocation,
     formatTemp,
   } = useCitizen();
-
-  const apiKey =
-    import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
-
-  if (!apiKey) {
-    return (
-      <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden shadow-sm border border-slate-200 bg-slate-100 flex flex-col items-center justify-center p-6 text-center`}>
-        <div className="w-12 h-12 rounded-full bg-slate-200 flex items-center justify-center mb-3">
-          <MapPin className="w-6 h-6 text-slate-400" />
-        </div>
-        <h3 className="text-sm font-bold text-slate-800 mb-1">Interactive Map Unavailable</h3>
-        <p className="text-xs text-slate-500 max-w-sm">
-          This feature requires a valid Maps API Key. Please configure <code>VITE_GOOGLE_MAPS_API_KEY</code> in your environment settings before deploying.
-        </p>
-      </div>
-    );
-  }
 
   const mapCenter = useMemo(() => {
     return {
@@ -320,12 +402,13 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
     return combinedPlaces;
   }, [combinedPlaces, activeLayer]);
 
-  const currentWbgt = thermalCurrent?.wbgt ?? 30.5;
-  const currentRiskScore = riskCurrent?.riskScore ?? 72;
+  const currentWbgt = typeof thermalCurrent?.wbgt === 'number' && Number.isFinite(thermalCurrent.wbgt)
+    ? thermalCurrent.wbgt
+    : null;
 
   return (
     <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden shadow-sm border border-slate-200 bg-slate-100`}>
-      <APIProvider apiKey={apiKey}>
+      <APIProvider apiKey={apiKey} onError={() => markGoogleMapsFailed()}>
         <Map
           defaultCenter={mapCenter}
           defaultZoom={zoom}
@@ -336,22 +419,35 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
           mapTypeId={mapType}
           style={{ width: '100%', height: '100%' }}
         >
-          {/* Map Pan / View Controller */}
-          <MapPanController center={mapCenter} zoom={zoom} />
+          {/* Map Pan / View Controller (only when not displaying an active route fitBounds) */}
+          <MapPanController center={mapCenter} zoom={zoom} enabled={!allRoutes?.length && !routeCoordinates?.fastest?.length} />
 
-          {/* Microclimate Heat Risk Polygons */}
-          <HeatRiskPolygons
-            centerLat={mapCenter.lat}
-            centerLng={mapCenter.lng}
-            riskScore={currentRiskScore}
-            activeLayer={activeLayer}
-          />
-
-          {/* Real Routes Polylines */}
+          {/* Real Routes Polylines (active route highlighted on top + automatic fitBounds) */}
           <RoutePolylines
             fastestCoords={routeCoordinates?.fastest}
             safeCoords={routeCoordinates?.safe}
+            allRoutes={allRoutes}
+            originPoint={originPoint}
+            destPoint={destPoint}
+            focusPoint={focusPoint}
+            onSelectRoute={onSelectRoute}
           />
+
+          {/* Explicit Start (A) and Destination (B) markers in route mode */}
+          {originPoint && (
+            <AdvancedMarker position={{ lat: originPoint.lat, lng: originPoint.lng }} title={`Start: ${originPoint.label || 'Origin'}`}>
+              <div className="w-8 h-8 rounded-full bg-emerald-600 border-2 border-white text-white font-black text-xs flex items-center justify-center shadow-lg">
+                A
+              </div>
+            </AdvancedMarker>
+          )}
+          {destPoint && (
+            <AdvancedMarker position={{ lat: destPoint.lat, lng: destPoint.lng }} title={`Destination: ${destPoint.label || 'Destination'}`}>
+              <div className="w-8 h-8 rounded-full bg-red-600 border-2 border-white text-white font-black text-xs flex items-center justify-center shadow-lg">
+                B
+              </div>
+            </AdvancedMarker>
+          )}
 
           {/* User's Current GPS Location Marker */}
           <AdvancedMarker
@@ -361,7 +457,7 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
               setSelectedPlace({
                 name: 'Your Real Location',
                 category: 'USER_LOCATION',
-                address: location.ward?.name || 'Active Neighborhood',
+                address: location.ward?.name || `${mapCenter.lat.toFixed(4)}, ${mapCenter.lng.toFixed(4)}`,
                 typeBadge: 'You Are Here',
                 lat: mapCenter.lat,
                 lng: mapCenter.lng,
@@ -495,22 +591,33 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
                     'Water & Hydration',
                     'Canopy & Tree Shade',
                   ] as GisLayerType[]
-                ).map((layer) => (
-                  <button
-                    key={layer}
-                    onClick={() => setActiveLayer(layer)}
-                    className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-all ${
-                      activeLayer === layer
-                        ? 'bg-blue-600 text-white shadow-xs font-semibold'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {layer === 'Cooling Shelters' && '❄️ '}
-                    {layer === 'Water & Hydration' && '💧 '}
-                    {layer === 'Canopy & Tree Shade' && '🌳 '}
-                    {layer}
-                  </button>
-                ))}
+                ).map((layer) => {
+                  const isUnavailableOverlay =
+                    layer === 'Thermal Stress (WBGT)' || layer === 'Heat Risk Composite';
+                  return (
+                    <button
+                      key={layer}
+                      type="button"
+                      disabled={isUnavailableOverlay}
+                      title={isUnavailableOverlay ? 'Overlay unavailable' : undefined}
+                      onClick={() => {
+                        if (!isUnavailableOverlay) setActiveLayer(layer);
+                      }}
+                      className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-all ${
+                        isUnavailableOverlay
+                          ? 'text-slate-400 bg-slate-100/70 cursor-not-allowed opacity-70'
+                          : activeLayer === layer
+                          ? 'bg-blue-600 text-white shadow-xs font-semibold'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {layer === 'Cooling Shelters' && '❄️ '}
+                      {layer === 'Water & Hydration' && '💧 '}
+                      {layer === 'Canopy & Tree Shade' && '🌳 '}
+                      {layer}
+                    </button>
+                  );
+                })}
               </div>
             </MapControl>
           )}
@@ -549,16 +656,20 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = ({
           <MapControl position={ControlPosition.BOTTOM_LEFT}>
             <div className="m-3 p-2.5 bg-slate-900/90 backdrop-blur-md text-white rounded-xl shadow-lg border border-white/10 flex items-center gap-4 text-xs font-medium">
               <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                <span className="text-slate-300">Live Google Weather:</span>
+                <span className={`w-2 h-2 rounded-full ${weatherCurrent ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'}`}></span>
+                <span className="text-slate-300">Open-Meteo (model analysis):</span>
                 <span className="font-bold text-white">
-                  {weatherCurrent ? formatTemp(weatherCurrent.temp) : '32°C'}
+                  {weatherCurrent && typeof weatherCurrent.temp === 'number'
+                    ? formatTemp(weatherCurrent.temp)
+                    : 'N/A'}
                 </span>
               </div>
               <div className="h-3 w-px bg-white/20"></div>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-300">WBGT:</span>
-                <span className="font-bold text-amber-400">{currentWbgt.toFixed(1)}°C</span>
+                <span className="font-bold text-amber-400">
+                  {currentWbgt !== null ? `${currentWbgt.toFixed(1)}°C` : 'N/A'}
+                </span>
               </div>
               <div className="h-3 w-px bg-white/20"></div>
               <div className="flex items-center gap-1.5">

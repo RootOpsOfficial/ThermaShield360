@@ -23,7 +23,7 @@ export const MunicipalSettingsPage: React.FC = () => {
   const [wbgtThreshold, setWbgtThreshold] = useState(29.5);
   const [tempThreshold, setTempThreshold] = useState(38.0);
   const [autoDispatch, setAutoDispatch] = useState(true);
-  const [imdTelemetry, setImdTelemetry] = useState(true);
+  const [imdTelemetry, setImdTelemetry] = useState(false);
   const [savedMsg, setSavedMsg] = useState(false);
 
   const handleSave = (e: React.FormEvent) => {
@@ -171,17 +171,18 @@ export const MunicipalSettingsPage: React.FC = () => {
             <label className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer">
               <div>
                 <span className="text-xs font-bold text-slate-800 block">
-                  IMD Doppler / AWS feed (not connected)
+                  IMD API v1 Gateway (server-side)
                 </span>
                 <span className="text-[11px] text-slate-500">
-                  Continuous 15-minute sync with Shivajinagar and Lohegaon meteorological sensors.
+                  Managed strictly on the backend (`/api/imd/*`: current_wx, cityforecastloc, districtnowcast) with IPv4 allowlisting and freshness checks.
                 </span>
               </div>
               <input
                 type="checkbox"
                 checked={imdTelemetry}
+                disabled
                 onChange={(e) => setImdTelemetry(e.target.checked)}
-                className="w-4 h-4 accent-orange-600 rounded"
+                className="w-4 h-4 accent-orange-600 rounded opacity-50 cursor-not-allowed"
               />
             </label>
 

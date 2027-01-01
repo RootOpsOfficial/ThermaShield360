@@ -1,5 +1,5 @@
 import { supabase } from './supabase.js';
-import { isDemoAlertRow, isDemoActionRow, isDemoAssetRow, isDemoDemographicsRow } from './demoSeed.js';
+import { isDemoAlertRow, isDemoActionRow, isDemoAssetRow, isDemoDemographicsRow, isDemoWardRow } from './demoSeed.js';
 
 export interface WardRow {
   id: string;
@@ -233,7 +233,7 @@ export async function getWards(): Promise<WardRow[]> {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row) => !isDemoWardRow(row));
 }
 
 /**
@@ -278,7 +278,7 @@ export async function getWardDemographics(wardId?: string): Promise<WardDemograp
   }
 
   // Drop DEMO_IMPORT / unverified seed rows: they hold invented figures
-  return (data || []).filter((row: any) => !isDemoDemographicsRow(row));
+  return (data || []).filter((row) => !isDemoDemographicsRow(row));
 }
 
 /**
@@ -312,7 +312,7 @@ export async function getProtectionAssets(options?: {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return (data || []).filter((row: any) => !isDemoAssetRow(row));
+  return (data || []).filter((row) => !isDemoAssetRow(row));
 }
 
 /**
@@ -325,6 +325,12 @@ export async function getProtectionPointsForCitizen(): Promise<any[]> {
     if (a.asset_type === 'cooling_centre') pointType = 'cooling';
     else if (a.asset_type === 'water_kiosk') pointType = 'water';
 
+    const capacity = typeof a.daily_capacity === 'number' && Number.isFinite(a.daily_capacity) ? a.daily_capacity : null;
+    const currentOccupancy =
+      typeof a.current_occupancy === 'number' && Number.isFinite(a.current_occupancy) ? a.current_occupancy : null;
+    const availableCapacity =
+      capacity !== null && currentOccupancy !== null ? Math.max(0, capacity - currentOccupancy) : null;
+
     return {
       id: a.legacy_id || a.id,
       name: a.name,
@@ -333,15 +339,15 @@ export async function getProtectionPointsForCitizen(): Promise<any[]> {
       lat: Number(a.lat),
       lng: Number(a.lng),
       address: a.address,
-      wardId: a.ward_id || 'ward-21',
-      zone: a.ward_id ? `Zone ${a.ward_id.replace('ward-', '')}` : 'Central Zone',
-      status: a.operational_status || 'Available',
-      capacity: a.daily_capacity || 100,
-      currentOccupancy: a.current_occupancy || 0,
-      availableCapacity: Math.max(0, (a.daily_capacity || 100) - (a.current_occupancy || 0)),
+      wardId: a.ward_id ?? null,
+      zone: a.ward_id ? `Zone ${a.ward_id.replace('ward-', '')}` : null,
+      status: a.operational_status || null,
+      capacity,
+      currentOccupancy,
+      availableCapacity,
       amenities: a.amenities || [],
       contact: a.contact_phone || undefined,
-      operatingHours: a.operating_hours_text || '09:00 AM - 06:00 PM',
+      operatingHours: a.operating_hours_text || null,
       isEmergencyReady: a.is_emergency_activation_ready,
     };
   });
@@ -366,7 +372,7 @@ export async function getHealthcareFacilities(options?: {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row) => !isDemoWardRow(row));
 }
 
 /**
@@ -395,7 +401,7 @@ export async function getActiveMunicipalAlerts(options?: {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return (data || []).filter((row: any) => !isDemoAlertRow(row));
+  return (data || []).filter((row) => !isDemoAlertRow(row));
 }
 
 /**
@@ -444,7 +450,7 @@ export async function getMunicipalActions(options?: {
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return (data || []).filter((row: any) => !isDemoActionRow(row));
+  return (data || []).filter((row) => !isDemoActionRow(row));
 }
 
 /**
@@ -499,7 +505,7 @@ export async function getWeatherObservations(locationKey?: string): Promise<Weat
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row) => !isDemoWardRow(row));
 }
 
 /**
@@ -511,11 +517,25 @@ export async function saveWeatherObservations(
 ): Promise<void> {
   if (!observations || observations.length === 0) return;
 
-  // Integrity guard: never persist demo/synthetic rows or rows missing a measurement into production tables.
+  // Integrity guard: match thermashield_360_final.sql column names.
+  // Never persist DEMO_IMPORT rows or rows with missing/non-finite core measurements.
+  // Derived physiological indices (calculated_wbgt_c, calculated_utci_c, calculated_heat_index_c)
+  // are nullable in the schema and rejected only when provided as non-finite values.
+  const isNullableFinite = (v: number | null | undefined): boolean =>
+    v === null || v === undefined || (typeof v === 'number' && Number.isFinite(v));
+
   const clean = observations.filter(
     (o) =>
-      (o as any).data_source_type !== 'DEMO_IMPORT' &&
-      Object.values(o as Record<string, unknown>).length > 0 && [(o as any).temp_c, (o as any).wbgt_c, (o as any).utci_c, (o as any).heat_index_c].every((v) => typeof v === 'number' && Number.isFinite(v))
+      o.provenance_type !== 'DEMO_IMPORT' &&
+      Boolean(o.location_key) &&
+      Boolean(o.observed_at) &&
+      typeof o.lat === 'number' && Number.isFinite(o.lat) &&
+      typeof o.lng === 'number' && Number.isFinite(o.lng) &&
+      typeof o.temp_c === 'number' && Number.isFinite(o.temp_c) &&
+      typeof o.humidity_pct === 'number' && Number.isFinite(o.humidity_pct) &&
+      isNullableFinite(o.calculated_wbgt_c) &&
+      isNullableFinite(o.calculated_utci_c) &&
+      isNullableFinite(o.calculated_heat_index_c)
   );
   if (clean.length !== observations.length) {
     console.warn(`[DatabaseService] saveWeatherObservations: rejected ${observations.length - clean.length} incomplete/demo row(s)`);
@@ -552,7 +572,7 @@ export async function getWeatherForecasts(locationKey?: string): Promise<Weather
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row) => !isDemoWardRow(row));
 }
 
 /**
@@ -594,7 +614,7 @@ export async function getWardRiskSnapshots(wardId?: string): Promise<WardRiskSna
     throw new Error(`Database error: ${error.message}`);
   }
 
-  return data || [];
+  return (data || []).filter((row) => !isDemoWardRow(row));
 }
 
 /**

@@ -108,7 +108,8 @@ export async function fetchNasaFirmsRaw(
   const east = lng + FIRMS_BBOX_HALF_DEG;
   // FIRMS area API expects: west,south,east,north
   const bboxParam = `${west.toFixed(4)},${south.toFixed(4)},${east.toFixed(4)},${north.toFixed(4)}`;
-  const endpoint = `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${mapKey || 'MAP_KEY'}/${FIRMS_SOURCE}/${bboxParam}/${FIRMS_DAY_RANGE}`;
+  const endpoint = `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${encodeURIComponent(mapKey || 'MAP_KEY')}/${FIRMS_SOURCE}/${bboxParam}/${FIRMS_DAY_RANGE}`;
+  const publicSourceUrl = `https://firms.modaps.eosdis.nasa.gov/api/area/csv/[REDACTED]/${FIRMS_SOURCE}/${bboxParam}/${FIRMS_DAY_RANGE}`;
   const startTime = Date.now();
 
   const bbox: [number, number, number, number] = [south, west, north, east];
@@ -152,7 +153,7 @@ export async function fetchNasaFirmsRaw(
       return createUnavailablePayload({
         provider: 'NASA FIRMS',
         providerId: 'nasaFirms',
-        sourceUrl: endpoint,
+        sourceUrl: publicSourceUrl,
         model: 'VIIRS 375m / MODIS 1km',
         availability: avail,
         httpStatus: response.status,
@@ -177,7 +178,7 @@ export async function fetchNasaFirmsRaw(
       return createUnavailablePayload({
         provider: 'NASA FIRMS',
         providerId: 'nasaFirms',
-        sourceUrl: endpoint,
+        sourceUrl: publicSourceUrl,
         model: 'VIIRS 375m / MODIS 1km',
         availability: 'INVALID_RESPONSE',
         httpStatus: 200,
@@ -207,7 +208,7 @@ export async function fetchNasaFirmsRaw(
       fireRadiativePowerMw: totalFrp,
       confidenceCategory: classifyConfidence(hotspots),
       retrievalDate: now.toISOString(),
-      sourceUrl: endpoint,
+      sourceUrl: publicSourceUrl,
       hotspots,
       temporalWindowStart: windowStart,
       temporalWindowEnd: windowEnd,
@@ -217,7 +218,7 @@ export async function fetchNasaFirmsRaw(
     return {
       provider: 'NASA FIRMS',
       providerId: 'nasaFirms',
-      sourceUrl: endpoint,
+      sourceUrl: publicSourceUrl,
       model: 'VIIRS 375m NRT Active Fire',
       run: now.toISOString(),
       issuedAt: now.toISOString(),
@@ -247,14 +248,14 @@ export async function fetchNasaFirmsRaw(
     return createUnavailablePayload({
       provider: 'NASA FIRMS',
       providerId: 'nasaFirms',
-      sourceUrl: endpoint,
+      sourceUrl: publicSourceUrl,
       model: 'VIIRS 375m / MODIS 1km',
       availability: avail,
       httpStatus: 0,
       responseTimeMs,
       dataType: 'NOT_AVAILABLE',
       sourceRole: 'DERIVED_ENVIRONMENTAL',
-      errorMessage: err.message || 'FIRMS connection failure',
+      errorMessage: (err?.message || 'FIRMS connection failure').replaceAll(mapKey, '[REDACTED]'),
       latitude: lat,
       longitude: lng,
       sourceLatitude: lat,

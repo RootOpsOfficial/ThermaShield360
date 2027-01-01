@@ -1,4 +1,4 @@
-export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Extreme';
+export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Extreme' | 'UNKNOWN';
 export type DataSourceLabel = 'LIVE' | 'MODELLED' | 'ESTIMATED' | 'CURATED' | 'STALE';
 export type FacilityStatus = 'Available' | 'Limited' | 'Unavailable';
 
@@ -29,7 +29,7 @@ export interface WardInfo {
 
 export interface WeatherCurrent {
   temp: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   windSpeed: number;
   windDirection: number | null;
@@ -53,13 +53,13 @@ export interface WeatherHourly {
   time: string;
   hour: number;
   temp: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   windSpeed: number;
   solarRadiation: number;
-  wbgt: number;
-  utci: number;
-  heatIndex: number;
+  wbgt: number | null;
+  utci: number | null;
+  heatIndex: number | null;
   riskLevel: RiskLevel;
 }
 
@@ -68,7 +68,7 @@ export interface WeatherDailyForecast {
   dayName: string;
   tempMax: number;
   tempMin: number;
-  feelsLikeMax: number;
+  feelsLikeMax: number | null;
   humidityAvg: number;
   solarRadiationMax: number;
   riskLevel: RiskLevel;
@@ -89,7 +89,7 @@ export interface WeatherDailyForecast {
 export interface ThermalCurrent {
   overallLevel: RiskLevel;
   wbgt: number;
-  utci: number;
+  utci: number | null;
   heatIndex: number;
   ambientTemp: number;
   humidity: number;
@@ -154,7 +154,7 @@ export interface ModelConfidenceData {
 
 export interface UnifiedHeatwaveVerdict {
   isHeatwaveComing: boolean;
-  verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING';
+  verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING' | 'SEASONAL_WARM_CLIMATOLOGY';
   /** Inter-model agreement (%) when real; null = no validated confidence (never 0) */
   unifiedConfidencePct: number | null;
   confidenceGrade: 'Very High' | 'High' | 'Moderate' | 'Low' | null;
@@ -195,7 +195,7 @@ export interface EarlyWarningHorizon {
   targetWindow: string;
   isHeatwaveComing: boolean;
   heatwaveStatus: HeatwavePredictionStatus;
-  verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING';
+  verdict: 'HEATWAVE IS COMING' | 'NO HEATWAVE COMING' | 'SEASONAL_WARM_CLIMATOLOGY';
   statusHeadline: string;
   unifiedConfidencePct: number | null;
   consensusConfidencePct: number | null;
@@ -300,6 +300,8 @@ export interface ProtectionPoint {
   contact?: string;
   operatingHours: string;
   isEmergencyReady?: boolean;
+  dataSource?: string;
+  lastUpdated?: string;
 }
 
 export interface ProtectionSummary {
@@ -375,6 +377,7 @@ export interface HealthcareRouteResponse {
 export interface RouteWaypoint {
   lat: number;
   lng: number;
+  coords?: [number, number];
   instruction: string;
   distanceMeters: number;
   durationSeconds?: number;
@@ -442,15 +445,22 @@ export interface SafeRouteOption {
   timeMins: number;
   durationSeconds?: number;
   heatExposureLevel: RiskLevel;
-  heatExposureScore: number;
-  treeCanopyPct: number;
-  perceivedTempDeltaDegC: number;
-  protectionPointsCount: {
+  heatExposureScore?: number;
+  heatDoseWbgtMin?: number;
+  ambientWbgtC?: number;
+  treeCanopyPct?: number;
+  perceivedTempDeltaDegC?: number;
+  greenCoverCount?: number | null;
+  greenCoverSource?: 'OpenStreetMap Overpass' | 'Google Places' | 'UNAVAILABLE';
+  isCoolerReference?: boolean;
+  warnings?: string[];
+  protectionPointsCount?: {
     water: number;
     cooling: number;
     shade: number;
     healthcare: number;
     parks?: number;
+    greenCover?: number | null;
   };
   protectionSummary?: RouteProtectionSummary;
   pathCoordinates: [number, number][];
@@ -484,6 +494,16 @@ export interface RouteApiResponse {
   departureAdvice?: DepartureAdvice;
   routes: SafeRouteOption[];
   nearbyResources?: RouteResourcePoint[];
+  assessment?: {
+    routeSource: string;
+    protectionSource: string;
+    greenCoverSource?: string;
+    protectionRadiusMeters: number;
+    canopyData: string;
+    routeHeatScoring: string;
+    municipalCoolingNotice?: string;
+    note: string;
+  };
 }
 
 export interface AdaptiveRecommendation {
@@ -604,13 +624,13 @@ export interface PersonalHeatImpactInput {
 }
 
 export interface PersonalHeatImpact {
-  riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical';
+  riskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical' | 'UNKNOWN';
   headline: string;
   meaningForUser: string;
   thermalStress: {
-    wbgt: number;
-    utci: number;
-    heatIndex: number;
+    wbgt: number | null;
+    utci: number | null;
+    heatIndex: number | null;
     category: string;
   };
   environmentalFactors: {
@@ -635,13 +655,13 @@ export interface PersonalHeatImpact {
   riskReasons: string[];
   destinationComparison?: {
     destinationName: string;
-    destinationRiskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical';
+    destinationRiskLevel: 'Low' | 'Moderate' | 'High' | 'Extreme' | 'Critical' | 'UNKNOWN';
     differenceSummary: string;
     isHigherRisk: boolean;
     factors: string[];
     recommendations: string[];
   };
-  dataStatus: 'LIVE' | 'MODELLED' | 'DEMO';
+  dataStatus: 'LIVE' | 'MODELLED' | 'DEMO' | 'STALE' | 'UNAVAILABLE';
 }
 
 export interface LocalRiskMapAreaFeature {
@@ -765,13 +785,13 @@ export interface CitizenMyRiskData {
   riskLevel: RiskLevel;
   riskScore: number;
   temperature: number;
-  feelsLike: number;
+  feelsLike: number | null;
   humidity: number;
   wind: number;
   solarRadiation: number;
   uvIndex: number | null;
   wbgt: number;
-  utci: number;
+  utci: number | null;
   heatIndex: number;
   thermalStress: {
     level: RiskLevel;

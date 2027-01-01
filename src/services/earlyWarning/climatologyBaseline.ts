@@ -42,6 +42,7 @@ export interface MonthlyClimatologicalNormal {
   monthIndex: number;    // 0 = January
   monthLabel: string;    // 'January'
   normalMaxTempC: number | null;
+  normalMinTempC?: number | null;
   normalMeanTempC: number | null;
   normalRhPct: number | null;
 }
@@ -70,7 +71,28 @@ export interface ClimatologyBaseline {
 }
 
 const cache: Map<string, { timestamp: number; baseline: ClimatologyBaseline }> = new Map();
-const CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours — climatology changes on decade timescales
+const CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours — valid climatology changes on decade timescales
+const NEGATIVE_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes — never cache transient failures for 12h
+const MAX_CACHE_ENTRIES = 500;
+
+function lruGet(key: string): { timestamp: number; baseline: ClimatologyBaseline } | undefined {
+  const entry = cache.get(key);
+  if (!entry) return undefined;
+  // Refresh LRU order
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry;
+}
+
+function lruSet(key: string, baseline: ClimatologyBaseline): ClimatologyBaseline {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, { timestamp: Date.now(), baseline });
+  if (cache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  return baseline;
+}
 
 function round1(value: number): number {
   return Math.round(value * 10) / 10;
@@ -100,6 +122,7 @@ export function buildEmptyClimatologyBaseline(lat: number, lng: number, message:
       monthIndex,
       monthLabel: MONTH_LABELS[monthIndex],
       normalMaxTempC: null,
+      normalMinTempC: null,
       normalMeanTempC: null,
       normalRhPct: null,
     })),
@@ -123,20 +146,20 @@ export async function fetchClimatologyBaseline(
   heatwaveThresholdC: number
 ): Promise<ClimatologyBaseline> {
   const cacheKey = `${lat.toFixed(2)}:${lng.toFixed(2)}:${heatwaveThresholdC}`;
-  const cached = cache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.baseline;
+  const cached = lruGet(cacheKey);
+  if (cached) {
+    const ttl = cached.baseline.available ? CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS;
+    if (Date.now() - cached.timestamp < ttl) {
+      return cached.baseline;
+    }
   }
 
   const endpoint =
     `https://power.larc.nasa.gov/api/temporal/climatology/point` +
-    `?parameters=T2M,T2M_MAX,RH2M&community=RE` +
+    `?parameters=T2M,T2M_MAX,T2M_MIN,RH2M&community=RE` +
     `&longitude=${lng}&latitude=${lat}&format=JSON`;
 
-  const store = (baseline: ClimatologyBaseline): ClimatologyBaseline => {
-    cache.set(cacheKey, { timestamp: Date.now(), baseline });
-    return baseline;
-  };
+  const store = (baseline: ClimatologyBaseline): ClimatologyBaseline => lruSet(cacheKey, baseline);
 
   try {
     const controller = new AbortController();
@@ -163,11 +186,13 @@ export async function fetchClimatologyBaseline(
       );
     }
 
+    const t2mMin = params?.T2M_MIN || {};
     const t2m = params?.T2M || {};
     const rh2m = params?.RH2M || {};
 
     const monthlyNormals: MonthlyClimatologicalNormal[] = MONTH_KEYS.map((monthKey, monthIndex) => {
       const rawMax = numOrNull(t2mMax[monthKey]);
+      const rawMin = numOrNull(t2mMin[monthKey]);
       const rawMean = numOrNull(t2m[monthKey]);
       const rawRh = numOrNull(rh2m[monthKey]);
       return {
@@ -175,6 +200,7 @@ export async function fetchClimatologyBaseline(
         monthIndex,
         monthLabel: MONTH_LABELS[monthIndex],
         normalMaxTempC: rawMax !== null ? round1(rawMax) : null,
+        normalMinTempC: rawMin !== null ? round1(rawMin) : null,
         normalMeanTempC: rawMean !== null ? round1(rawMean) : null,
         normalRhPct: rawRh !== null && rawRh >= 0 ? Math.round(rawRh) : null,
       };

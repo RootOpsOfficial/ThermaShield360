@@ -17,13 +17,56 @@ import {
   Table as TableIcon,
   RotateCcw,
 } from 'lucide-react';
-import {
-  ProvenanceAuditEntry,
-  ProvenanceLedgerState,
-  ingestAndAuditAllSources,
-} from '../../services/validation/provenanceLedger.js';
-import { ValidationAuditResult } from '../../services/validation/validationEngine.js';
 import { getApiUrl } from '../../lib/api.js';
+
+// Local API response interfaces — keeps browser bundle free of server/provider ingestion clients.
+interface ValidationAuditCheck {
+  id: string;
+  name: string;
+  passed: boolean;
+  message: string;
+}
+
+interface ValidationAuditResult {
+  passedCount: number;
+  totalChecks: number;
+  checks: ValidationAuditCheck[];
+  warnings: string[];
+}
+
+interface ProvenanceAuditEntry {
+  source: string;
+  provider: string;
+  dataset: string;
+  model: string;
+  variable: string;
+  value: string | number;
+  unit?: string | null;
+  dataType: string;
+  run?: string | null;
+  issuedAt?: string | null;
+  validTime?: string | null;
+  forecastLead?: string | null;
+  latitude: number;
+  longitude: number;
+  sourceLatitude?: number | null;
+  sourceLongitude?: number | null;
+  spatialMethod?: string | null;
+  spatialDistanceKm?: number | null;
+  resolution?: string | null;
+  spatialResolution?: string | null;
+  retrievedAt: string;
+  availability: string;
+  validationStatus: string;
+  qualityStatus: string;
+  errorCode?: string | null;
+  recordId: string;
+}
+
+interface ProvenanceLedgerState {
+  entries: ProvenanceAuditEntry[];
+  auditResults?: Record<string, ValidationAuditResult>;
+}
 
 export interface SourceDataTableProps {
   lat?: number;
@@ -62,8 +105,19 @@ export const SourceDataTable: React.FC<SourceDataTableProps> = ({
   // View Mode: 'summary' (compact summary columns) vs 'full25' (all 25 columns side-by-side)
   const [viewMode, setViewMode] = useState<'summary' | 'full25'>('summary');
 
+  const hasValidCoords =
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    !(lat === 0 && lng === 0);
+
   const loadData = async (force = false) => {
-    if (lat === undefined || lng === undefined) return;
+    if (!hasValidCoords) {
+      setLedger(null);
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
       const res = await fetch(getApiUrl(`/api/data/provenance?lat=${lat}&lng=${lng}${force ? '&refresh=true' : ''}`));
@@ -71,22 +125,23 @@ export const SourceDataTable: React.FC<SourceDataTableProps> = ({
         const data = await res.json();
         setLedger(data);
       } else {
-        const localData = await ingestAndAuditAllSources(lat, lng, force);
-        setLedger(localData);
+        setLedger(null);
       }
     } catch {
-      const localData = await ingestAndAuditAllSources(lat, lng, force);
-      setLedger(localData);
+      setLedger(null);
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    if (lat !== undefined && lng !== undefined) {
+    if (hasValidCoords) {
       loadData();
+    } else {
+      setLedger(null);
+      setIsLoading(false);
     }
-  }, [lat, lng]);
+  }, [hasValidCoords, lat, lng]);
 
   // Extract raw entries and apply DEMO quarantine
   const rawEntries = useMemo(() => ledger?.entries || [], [ledger]);
@@ -330,7 +385,7 @@ export const SourceDataTable: React.FC<SourceDataTableProps> = ({
 
   return (
     <div
-      className={`bg-white/85 backdrop-blur-xl border border-black/5 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4 ${className}`}
+      className={`w-full max-w-full min-w-0 overflow-hidden bg-white/85 backdrop-blur-xl border border-black/5 rounded-3xl p-4 sm:p-6 shadow-sm space-y-4 ${className}`}
     >
       {/* ============================================================ */}
       {/* 1. HEADER SECTION                                            */}
@@ -526,8 +581,8 @@ export const SourceDataTable: React.FC<SourceDataTableProps> = ({
       {/* ============================================================ */}
       {viewMode === 'summary' ? (
         /* ------------------ A: SUMMARY VIEW (DEFAULT) ------------------ */
-        <div className="overflow-x-auto rounded-2xl border border-black/5 bg-white">
-          <table className="w-full text-left text-xs">
+        <div className="w-full max-w-full min-w-0 overflow-x-auto rounded-2xl border border-black/5 bg-white">
+          <table className="w-full min-w-[680px] text-left text-xs">
             <thead>
               <tr className="border-b border-black/5 bg-slate-50/80 text-slate-400 font-bold uppercase tracking-wider text-[10px]">
                 <th className="py-2.5 px-3">Variable</th>

@@ -1,54 +1,77 @@
 # ThermaShield 360 — Pre-Deployment Checklist
 
-Branch: `fix/real-data-integrity` (local only, nothing pushed). Backend: `https://thermashield360.onrender.com`.
-Pushing to the deployment branch may auto-deploy to Cloudflare Pages and Render.
+- **PR #1 (`fix/real-data-integrity`):** Merged into `main` at `6ef19c3` (deployment baseline: `0c85196`).
+- **Active remediation branch:** `feat/thermashield-remediation` (local; not pushed).
+- **Split production topology:** Frontend on **Cloudflare Pages**, backend API on **Render** (`https://thermashield360.onrender.com`).
 
 ## Steps (in order)
-1. **Review local changes**: `git log --oneline d9ee6ed..fix/real-data-integrity` and `git diff d9ee6ed --stat`. Read `docs/THERMASHIELD_TECHNICAL_AUDIT.md`.
-2. **Push the branch**: `git push -u origin fix/real-data-integrity`. Open a PR and review it.
-3. **Merge to the deployment branch** once satisfied.
-4. **Observe Cloudflare Pages**: build `npm run build:client` (or `npm run build`), output `dist`. SPA fallback comes from `public/_redirects`. Routing is hash-based.
-5. **Observe Render**: build `npm install && npm run build`, start `npm start`. The server binds `0.0.0.0:$PORT`. `render.yaml` says region `oregon`; you said Singapore. Check which is real in the dashboard. Nothing was changed here.
-6. **Add IMD variables later**: the IMD client is disabled and reads no variables. Names will be defined when the integration is enabled, after IMD authorisation and a static IPv4. Never use a `VITE_` prefix for it.
-7. **Verify Supabase**: project active; `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` set on Render only; schema applied. Without them the server still starts and DB features report unavailable.
-8. **Check backend health**: `GET /health` and `/api/health` should return `status: ok`. `/api/health/diagnostics` shows DB state and which provider keys are configured (booleans only). `/api/db/status` shows DB connectivity.
-9. **Open the deployed frontend** and confirm there are no CORS errors in the browser console.
-10. **Test the full app**: all five dashboards (Citizen, Outdoor Worker, Healthcare, Municipal, Disaster), safe routes, early warning, and a hard refresh on a deep link. Wake-from-sleep on Render free can take about 50 s on the first request.
+1. **Verify on Node `22.x` (mandatory before merge):**
+   ```bash
+   npm ci
+   npm run lint
+   npm run build
+   npm run test:unit
+   ```
+   *(Sandbox lacks Node/npm/tsc, so these were NOT run during remediation.)*
+2. **Rotate credentials & confirm hygiene:**
+   - Rotate the previously committed CARTO key (removed from HEAD in `34f98a6`) and any historical Google API keys if still active.
+   - Ensure `VITE_ENABLE_DEMO_LOGIN` is **unset** on Cloudflare Pages.
+   - Confirm no `service_role` or secret keys use a `VITE_` prefix.
+3. **Review and merge branch:**
+   - Inspect `git log --oneline main..feat/thermashield-remediation` and `git diff --stat main..feat/thermashield-remediation`.
+   - Read `PHASE_0_READINESS_REPORT.md` through `PHASE_5_QUALITY_AND_PERFORMANCE_REPORT.md` and `THERMASHIELD_IMPLEMENTATION_TRACKER.md`.
+   - Push and open a PR after Node `22.x` CI passes.
+4. **Live Supabase verification (before running any migration):**
+   - Take a backup (`pg_dump` or verify PITR).
+   - Run the read-only introspection queries from `PHASE_0_READINESS_REPORT.md` to confirm whether `thermashield_360_final.sql` or `supabase-schema.sql` is live and whether legacy `DEMO_IMPORT` rows exist.
+   - Review `supabase/migrations/20261230000001_phase4_additive_hardening.sql` and test on staging before applying to production with explicit approval.
+5. **Cloudflare Pages (frontend):**
+   - Build command: `npm run build:client`, output directory: `dist`.
+   - Confirm `public/_redirects` and `public/_headers` (CSP/HSTS) apply cleanly and do not block Google Maps / Supabase / Render / OSM tiles.
+   - Set `VITE_API_BASE_URL` to the exact Render HTTPS origin.
+6. **Render (backend):**
+   - Build command: `npm ci && npm run build`; start command: `npm start`; health check: `/health`.
+   - Confirm dashboard region (`render.yaml` lists `oregon`; verify vs intended Singapore region).
+   - Set `NODE_ENV=production` and `ALLOWED_ORIGINS` to the exact Cloudflare Pages origin (**CORS fails closed in production if unset**).
+7. **IMD API v1 & NDMA SACHET:**
+   - **NDMA SACHET CAP v1.2** (`GET /api/alerts/official-sachet`) requires no static IP or API key; verify live response after deploy.
+   - **Official IMD API v1** remains **disabled** until IMD registration, API key + JWT, and a **static outbound IPv4** (not available on Render Free) are provisioned.
+8. **Post-deploy smoke tests:**
+   - `GET /health` and `GET /api/health` return `200 { status: "ok" }`.
+   - `GET /api/db/status` reports real `isSupabaseConfigured` + connectivity.
+   - Unknown `/api/does-not-exist` returns JSON `404` (not `index.html` `200`).
+   - Unauthenticated `POST /api/municipal/alerts` and `POST /api/healthcare/workspace/profile` return `401`.
+   - Verify no CORS or CSP errors across all 5 workspaces and hard-refresh deep links.
 
-## Environment variables
-| Variable | Service | Required | Secret | Feature | Redeploy |
-|---|---|---|---|---|---|
-| `SUPABASE_URL` | Render | Yes | No | Database | Restart |
-| `SUPABASE_SERVICE_ROLE_KEY` | Render | Yes | **Yes** | Database (server only) | Restart |
-| `GOOGLE_MAPS_API_KEY` | Render | Optional | Yes | Safe routes, Places, geocoding | Restart |
-| `GOOGLE_PLACES_API_KEY` | Render | Optional | Yes | Places (falls back to the maps key) | Restart |
-| `ALLOWED_ORIGINS` | Render | Recommended | No | CORS, comma separated. Set to your Cloudflare Pages URL | Restart |
-| `FRONTEND_URL` | Render | Optional | No | CORS, single origin | Restart |
-| `NASA_FIRMS_MAP_KEY` | Render | Optional | Yes | Fire hotspots | Restart |
-| `OPENAQ_API_KEY` | Render | Optional | Yes | Air quality | Restart |
-| `COPERNICUS_CDS_API_KEY` | Render | Optional | Yes | ERA5 | Restart |
-| `NOAA_NCEI_TOKEN` | Render | Optional | Yes | NOAA NCEI | Restart |
-| `PROVIDER_REQUEST_TIMEOUT_MS` | Render | Optional | No | Provider timeout | Restart |
-| `ALLOW_DEMO_DATA` | Render | Keep unset | No | Test-only | Restart |
-| `PORT`, `NODE_ENV` | Render | Injected / `production` | No | Runtime | Restart |
-| `VITE_GOOGLE_MAPS_API_KEY` | Cloudflare Pages (build time) | Optional | Public by nature. Restrict by HTTP referrer in Google Cloud | Map display | **Rebuild** |
-| `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` | Cloudflare (build) | Only if the frontend uses Supabase directly | Anon key is public; RLS protects data | Auth | **Rebuild** |
+## Environment Variables
+| Variable | Service | Required | Secret | Purpose |
+|---|---|---|---|---|
+| `SUPABASE_URL` | Render | Yes | No | Database connection |
+| `SUPABASE_SERVICE_ROLE_KEY` | Render | Yes | **Yes** | Server-side DB operations |
+| `ALLOWED_ORIGINS` | Render | **Yes in prod** | No | Exact HTTPS CORS origins (fails closed if unset) |
+| `FRONTEND_URL` | Render | Optional | No | Single CORS origin |
+| `ALLOWED_ORIGIN_PATTERNS` | Render | Optional | No | Exact preview hostnames (HTTPS only) |
+| `GOOGLE_MAPS_API_KEY` | Render | Optional | Yes | Safe routes, Places, Geocoding |
+| `GOOGLE_PLACES_API_KEY` | Render | Optional | Yes | Places (falls back to `GOOGLE_MAPS_API_KEY`) |
+| `NASA_FIRMS_MAP_KEY` | Render | Optional | Yes | Thermal anomaly hotspots |
+| `OPENAQ_API_KEY` | Render | Optional | Yes | Air quality sensors |
+| `NOAA_NCEI_TOKEN` | Render | Optional | Yes | Historical climate token |
+| `PROVIDER_REQUEST_TIMEOUT_MS` | Render | Optional | No | Outbound provider timeout |
+| `COPERNICUS_CDS_API_KEY` | Render | Unused | Yes | Reserved (not wired; ERA5 uses Open-Meteo archive proxy) |
+| `ALLOW_DEMO_DATA` | Render | Keep unset | No | Test-only |
+| `PORT`, `NODE_ENV` | Render | Auto / `production` | No | Runtime |
+| `VITE_API_BASE_URL` | Cloudflare Pages | Yes (split deploy) | No | Backend HTTPS origin |
+| `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` | Cloudflare Pages | Yes (for auth) | Public/RLS | Frontend auth |
+| `VITE_GOOGLE_MAPS_API_KEY` | Cloudflare Pages | Optional | Public (restrict by referrer) | Map JS API |
+| `VITE_CARTO_API_KEY` | Cloudflare Pages | Optional | Public | Optional CARTO basemap (OSM fallback if unset) |
+| `VITE_ENABLE_DEMO_LOGIN` | Cloudflare Pages | Keep unset in prod | No | Dev-only demo buttons |
 
-`VITE_*` values are baked into the public bundle. Never put the service-role key or any IMD key there.
+## Legacy Demo Seed Rows in Supabase (Manual, Backup First)
+The backend filters legacy `DEMO_IMPORT` / demo IDs on read (`src/server/demoSeed.ts`), so they are not displayed. To archive/delete them manually, see the **commented** instructions in `supabase/migrations/20261230000001_phase4_additive_hardening.sql` (do not run without backup and approval).
 
-## Legacy demo seed rows in Supabase (optional, manual, destructive)
-`supabase-schema.sql` once inserted invented rows (`DEMO_IMPORT` demographics, alerts `al-1..3`, actions `act-1..4`, assets `cw-01..08`). The app filters them out on every read, so nothing is shown. Nothing was deleted. To remove them yourself, back up first, then review before running:
-```sql
-DELETE FROM municipal_alerts WHERE id IN ('al-1','al-2','al-3');
-DELETE FROM municipal_action_queue WHERE id IN ('act-1','act-2','act-3','act-4');
-DELETE FROM civic_protection_assets WHERE legacy_id IN ('cw-01','cw-02','cw-03','cw-04','cw-05','cw-06','cw-07','cw-08');
-DELETE FROM ward_demographics WHERE source_type = 'DEMO_IMPORT';
-```
-
-## Known limitations
-- No live provider verification was possible. GEFS member column naming (`temperature_2m_max_member01…`) is unverified live.
-- `npm run lint` is only `tsc --noEmit`. There is no ESLint config.
-- Ward and healthcare ward datasets in code are unverified project estimates and are labelled so.
-- CORS allows all origins if neither `ALLOWED_ORIGINS` nor `FRONTEND_URL` is set, and any `https://*.pages.dev`. Set `ALLOWED_ORIGINS` to tighten.
-- Most API routes have no authentication, and `/api/health/diagnostics` is public (booleans only). No rate limiting was added.
-- Mortality, hospitalization and demand models are not validated and are reported as NOT AVAILABLE.
+## Remaining Known Limitations
+- Node `22.x` builds, unit tests, and live provider checks have not yet been executed in this sandbox.
+- Live Supabase schema, RLS policies, and row contents remain unverified read-only.
+- Ward profiles in `src/server/geoData.ts` are unverified project estimates with approximate 4-vertex footprints.
+- Mortality, hospitalization, demand, protection-gap, and street-level canopy models are not validated and report `NOT AVAILABLE`.
+- `npm run lint` runs `tsc --noEmit` only (no ESLint configuration yet).

@@ -5,7 +5,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { checkSupabaseHealth } from './src/server/db.js';
+import { checkSupabaseHealth, isSupabaseConfigured } from './src/server/db.js';
 import {
   getWards,
   getWardById,
@@ -57,7 +57,6 @@ import {
   getHealthcareSummary,
   getFacilityProfile,
   updateFacilityProfile,
-  toggleDemoMode,
   toggleChecklistItem,
   getHealthcareSettings,
   updateHealthcareSettings,
@@ -77,6 +76,7 @@ import {
 import {
   requireAuth,
   requireApprover,
+  requireApprovedRole,
   AuthenticatedRequest,
 } from './src/server/authMiddleware.js';
 import { checkAllProvidersHealth } from './src/services/data/providerHealthService.js';
@@ -84,14 +84,141 @@ import { ingestAndAuditAllSources } from './src/services/validation/provenanceLe
 import { generateMultiHorizonLadder } from './src/services/earlyWarning/multiHorizonLadder.js';
 import { checkServerEnv } from './src/server/envCheck.js';
 import { fuseMultiSourceRecords } from './src/services/fusion/multiSourceFusionEngine.js';
+import { fetchSachetAlerts, matchAlertsForLocation } from './src/services/data/sachet/sachetCapClient.js';
+import {
+  getImdGatewayConfigStatus,
+  resolveNearestImdObservation,
+  resolveNearestImdCityForecast,
+  getActiveImdDistrictNowcasts,
+} from './src/services/data/imd/imdApiGateway.js';
+import { getGoogleApiTelemetry } from './src/services/data/google/googleMapsClient.js';
+import { supabase as serverSupabase } from './src/server/supabase.js';
+import { buildGroundedHeatContext } from './src/server/aiContextBuilder.js';
+import { getAiConfigStatus, runAiChat, runAiInsight } from './src/server/aiProviderRouter.js';
+import { AiInsightSurface, AiLanguage, AiModelChoice, AiWorkspaceRole } from './src/server/aiTypes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+
+// Zero-dependency baseline HTTP security headers
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src 'self' https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self';"
+    );
+  }
+  next();
+});
+
+// Zero-dependency bounded LRU/TTL in-memory rate limiter using req.ip (never raw X-Forwarded-For)
+interface RateLimitBucket {
+  count: number;
+  resetAt: number;
+}
+
+function createBoundedRateStore(maxKeys = 5000) {
+  const store = new Map<string, RateLimitBucket>();
+
+  const prune = (now: number) => {
+    if (store.size < maxKeys) return;
+    for (const [k, v] of store) {
+      if (now > v.resetAt) store.delete(k);
+    }
+    while (store.size >= maxKeys) {
+      const oldest = store.keys().next().value;
+      if (oldest === undefined) break;
+      store.delete(oldest);
+    }
+  };
+
+  return {
+    consume(key: string, max: number, windowMs: number): { allowed: boolean; retryAfterSec: number } {
+      const now = Date.now();
+      const existing = store.get(key);
+      if (!existing || now > existing.resetAt) {
+        prune(now);
+        store.set(key, { count: 1, resetAt: now + windowMs });
+        return { allowed: true, retryAfterSec: 0 };
+      }
+      // Refresh insertion order for approximate LRU behavior
+      store.delete(key);
+      existing.count += 1;
+      store.set(key, existing);
+      if (existing.count > max) {
+        return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)) };
+      }
+      return { allowed: true, retryAfterSec: 0 };
+    },
+  };
+}
+
+function getClientIp(req: Request): string {
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function createRateLimiter(opts: {
+  name: string;
+  windowMs: number;
+  max: number;
+  maxKeys?: number;
+  keyFn?: (req: Request) => string;
+}) {
+  const store = createBoundedRateStore(opts.maxKeys ?? 5000);
+  return (req: Request, res: Response, next: NextFunction) => {
+    const key = `${opts.name}:${opts.keyFn ? opts.keyFn(req) : getClientIp(req)}`;
+    const result = store.consume(key, opts.max, opts.windowMs);
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(result.retryAfterSec));
+      return res.status(429).json({
+        error: 'Too many requests. Please wait before trying again.',
+        retryAfterSec: result.retryAfterSec,
+      });
+    }
+    next();
+  };
+}
+
+const routeProxyLimiter = createRateLimiter({ name: 'route', windowMs: 60_000, max: 30 });
+const geoPlacesLimiter = createRateLimiter({ name: 'geo', windowMs: 60_000, max: 40 });
+const heatmapLimiter = createRateLimiter({ name: 'heatmap', windowMs: 60_000, max: 30 });
+const dataLayerLimiter = createRateLimiter({ name: 'data', windowMs: 60_000, max: 30 });
+const dataRefreshLimiter = createRateLimiter({ name: 'data-refresh', windowMs: 60_000, max: 6 });
+const sachetAlertsLimiter = createRateLimiter({ name: 'sachet', windowMs: 60_000, max: 20 });
+const aiChatLimiter = createRateLimiter({ name: 'ai-chat', windowMs: 60_000, max: 12 });
+const aiInsightsLimiter = createRateLimiter({ name: 'ai-insights', windowMs: 60_000, max: 10 });
+
+const dataEndpointRateLimit = (req: Request, res: Response, next: NextFunction) => {
+  if (req.query.refresh === 'true') {
+    return dataRefreshLimiter(req, res, next);
+  }
+  return dataLayerLimiter(req, res, next);
+};
+
+// Helper for strict coordinate validation across POST/GET handlers
+function isValidLatLng(lat: number, lng: number): boolean {
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+}
+
+// Helper to handle RiskLevel | 'UNKNOWN' | null safely across routes
+function normalizeThermalRisk(level: unknown): RiskLevel | null {
+  if (level === 'Low' || level === 'Moderate' || level === 'High' || level === 'Extreme') {
+    return level;
+  }
+  return null;
+}
 
 // ==========================================
 // ASYNC ERROR SAFETY (Express 4 does not catch rejected promises from async handlers)
@@ -119,11 +246,24 @@ for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
 }
 
 // ==========================================
-// PRODUCTION & DEVELOPMENT CORS
+// PRODUCTION & DEVELOPMENT CORS (fail-closed in production)
 // ==========================================
-const configuredOrigins = (process.env.ALLOWED_ORIGINS || process.env.FRONTEND_URL || '')
+function normalizeOrigin(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+const configuredOrigins = [
+  ...(process.env.ALLOWED_ORIGINS || '').split(','),
+  ...(process.env.FRONTEND_URL || '').split(','),
+]
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+// Optional explicit preview hostnames/patterns (comma-separated, e.g. "exact-preview.pages.dev")
+// No broad *.pages.dev or *.workers.dev wildcards are enabled by default.
+const configuredOriginHosts = (process.env.ALLOWED_ORIGIN_PATTERNS || '')
   .split(',')
-  .map((o) => o.trim())
+  .map((h) => h.trim().toLowerCase())
   .filter(Boolean);
 
 const devOrigins = [
@@ -135,7 +275,7 @@ const devOrigins = [
 
 function originHostname(origin: string): string | null {
   try {
-    return new URL(origin).hostname;
+    return new URL(origin).hostname.toLowerCase();
   } catch {
     return null;
   }
@@ -145,17 +285,19 @@ app.use((req, res, next) => {
   const origin = req.headers.origin;
 
   if (origin) {
-    const host = originHostname(origin);
-    // Cloudflare preview/production domains: match on the parsed hostname and require https.
-    const isCloudflareHost =
+    const normalized = normalizeOrigin(origin);
+    const host = originHostname(normalized);
+    const isProduction = process.env.NODE_ENV === 'production';
+
+    const matchesExplicitOrigin = configuredOrigins.includes(normalized);
+    const matchesExplicitPattern =
       !!host &&
-      origin.startsWith('https://') &&
-      (host.endsWith('.pages.dev') || host.endsWith('.workers.dev'));
-    const isAllowed =
-      configuredOrigins.includes(origin) ||
-      isCloudflareHost ||
-      (process.env.NODE_ENV !== 'production' && devOrigins.some((dev) => origin.startsWith(dev))) ||
-      configuredOrigins.length === 0;
+      normalized.startsWith('https://') &&
+      configuredOriginHosts.some((allowed) => host === allowed);
+    const matchesDevOrigin = !isProduction && devOrigins.includes(normalized);
+
+    // Fail closed in production when no origins are explicitly configured.
+    const isAllowed = matchesExplicitOrigin || matchesExplicitPattern || matchesDevOrigin;
 
     if (isAllowed) {
       res.setHeader('Access-Control-Allow-Origin', origin);
@@ -204,35 +346,69 @@ app.get('/api/health', (_req: Request, res: Response) => {
 app.get('/api/health/diagnostics', async (_req: Request, res: Response) => {
   try {
     const dbHealth = await checkSupabaseHealth();
+    const googleTelemetry = getGoogleApiTelemetry();
+    const imdStatus = getImdGatewayConfigStatus();
+    const hasGoogleKey = Boolean(process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY);
+    const hasOpenAqKey = Boolean(process.env.OPENAQ_API_KEY);
+    const hasFirmsKey = Boolean(process.env.NASA_FIRMS_MAP_KEY);
+    const hasCdsKey = Boolean(process.env.COPERNICUS_CDS_API_KEY);
+
+    // Honest per-provider capability & telemetry (never hardcode live availability as true).
+    const providerTelemetry = {
+      openMeteo: { supported: true, configured: true, requiresKey: false, transport: 'direct', lastStatus: 'UNKNOWN', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      ecmwf: { supported: true, configured: true, requiresKey: false, transport: 'open-meteo-proxy', lastStatus: 'UNKNOWN', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      noaaGfs: { supported: true, configured: true, requiresKey: false, transport: 'open-meteo-proxy', lastStatus: 'UNKNOWN', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      noaaGefs: { supported: true, configured: true, requiresKey: false, transport: 'open-meteo-proxy', lastStatus: 'UNKNOWN', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      era5: { supported: true, configured: true, requiresKey: false, transport: 'open-meteo-archive-proxy', lastStatus: 'UNKNOWN', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      imd: { supported: true, configured: imdStatus.configured, requiresKey: true, transport: 'direct-static-ip', lastStatus: imdStatus.configured ? 'UNKNOWN' : 'UNCONFIGURED', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      copernicusCds: { supported: false, configured: hasCdsKey, requiresKey: true, transport: 'not-wired', lastStatus: 'NOT_WIRED', lastSuccessAt: null, freshness: 'UNAVAILABLE' },
+      nasaFirms: { supported: true, configured: hasFirmsKey, requiresKey: true, transport: 'direct', lastStatus: hasFirmsKey ? 'UNKNOWN' : 'UNCONFIGURED', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      openAq: { supported: true, configured: hasOpenAqKey, requiresKey: true, transport: 'direct', lastStatus: hasOpenAqKey ? 'UNKNOWN' : 'UNCONFIGURED', lastSuccessAt: null, freshness: 'UNKNOWN' },
+      googleGeocoding: { supported: true, configured: hasGoogleKey, requiresKey: true, transport: 'direct', lastStatus: googleTelemetry.geocoding.status, lastSuccessAt: googleTelemetry.geocoding.lastSuccessAt, freshness: googleTelemetry.geocoding.lastCheckedAt ? 'RECORDED' : 'UNKNOWN' },
+      googlePlaces: { supported: true, configured: hasGoogleKey, requiresKey: true, transport: 'direct', lastStatus: googleTelemetry.places.status, lastSuccessAt: googleTelemetry.places.lastSuccessAt, freshness: googleTelemetry.places.lastCheckedAt ? 'RECORDED' : 'UNKNOWN' },
+      googleRoutes: { supported: true, configured: hasGoogleKey, requiresKey: true, transport: 'direct', lastStatus: googleTelemetry.routes.status, lastSuccessAt: googleTelemetry.routes.lastSuccessAt, freshness: googleTelemetry.routes.lastCheckedAt ? 'RECORDED' : 'UNKNOWN' },
+    };
+
     res.json({
       status: 'ok',
       timestamp: new Date().toISOString(),
       database: dbHealth,
-      dataMode: process.env.DATA_MODE || 'live',
+      dataMode: (process.env.DATA_MODE || 'live').trim().toLowerCase(),
+      // Backward-compatible summary flags: true means "keyless public endpoint supported" or "env key present",
+      // NOT live reachability. Use providerTelemetry or /api/data/health for actual live status.
       configuredProviders: {
         openMeteo: true,
         ecmwf: true,
         noaaGfs: true,
         noaaGefs: true,
-        copernicusEra5: Boolean(process.env.COPERNICUS_CDS_API_KEY),
-        nasaFirms: Boolean(process.env.NASA_FIRMS_MAP_KEY),
-        openAq: Boolean(process.env.OPENAQ_API_KEY),
-        googleMaps: Boolean(process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY),
+        imd: imdStatus.configured,
+        copernicusEra5: hasCdsKey,
+        copernicusEra5Wired: false,
+        nasaFirms: hasFirmsKey,
+        openAq: hasOpenAqKey,
+        googleMaps: hasGoogleKey,
+      },
+      providerTelemetry,
+      providerNotes: {
+        configuredVsLive: 'configuredProviders reflects configuration/support only, NOT live reachability. Check /api/data/health?lat=&lng= for probed status.',
+        ecmwfNoaaEra5Proxy: 'ECMWF IFS, NOAA GFS/GEFS, and recent T-7d ERA5 samples are fetched via Open-Meteo proxy endpoints.',
+        copernicusEra5: 'COPERNICUS_CDS_API_KEY is reported for diagnostics only and is not currently wired to a live CDS API client.',
       },
     });
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-    res.status(500).json({ status: 'degraded', error: err?.message || 'Diagnostic error' });
+    console.error('Error in /api/health/diagnostics:', err);
+    res.status(500).json({ status: 'degraded', error: 'Diagnostic error' });
   }
 });
 
 // Helper to parse query coords. Missing/invalid coordinates are an error (HTTP 400) — never a silent default.
 function parseCoords(req: Request): { lat: number; lng: number } {
   let lat = parseFloat(req.query.lat as string);
-  let lng = parseFloat(req.query.lng as string);
+  let lng = parseFloat((req.query.lng ?? req.query.lon) as string);
   if (isNaN(lat) || isNaN(lng)) {
     const bodyLat = (req as any).body?.lat;
-    const bodyLng = (req as any).body?.lng;
+    const bodyLng = (req as any).body?.lng ?? (req as any).body?.lon;
     if (bodyLat !== undefined && bodyLng !== undefined) {
       lat = parseFloat(bodyLat);
       lng = parseFloat(bodyLng);
@@ -270,7 +446,7 @@ async function resolveLocationOrWard(
     const wardToUse = customName && customName.trim()
       ? { ...matchedWard, name: customName.trim() }
       : matchedWard;
-    wardToUse.profileAvailable = true; // curated ward dataset (municipalData) — attributes are real curated values
+    wardToUse.profileAvailable = matchedWard.profileAvailable !== false && matchedWard.vulnerabilityIndex !== null; // true only for wards with curated demographic/UHI profiles
     return {
       ward: wardToUse,
       city: matchedWard.city || 'Urban District',
@@ -279,14 +455,21 @@ async function resolveLocationOrWard(
     };
   }
 
-  const geocoded = await reverseGeocodeGoogle(lat, lng);
+  let geocoded: Awaited<ReturnType<typeof reverseGeocodeGoogle>> | null = null;
 
-  const city = geocoded.locality || (customName ? customName.split(',')[0].trim() : (matchedWard.city || 'Local Area'));
-  const state = geocoded.administrativeArea || matchedWard.state || 'Maharashtra';
-  const name = customName && customName.trim() ? customName.trim() : geocoded.displayName;
+  try {
+    geocoded = await reverseGeocodeGoogle(lat, lng);
+  } catch (geoErr) {
+    console.warn('[resolveLocationOrWard] Reverse geocoding unavailable:', (geoErr as Error)?.message || geoErr);
+  }
+
+  const coordLabel = `Location (${lat.toFixed(4)}°, ${lng.toFixed(4)}°)`;
+  const city = geocoded?.locality || (customName ? customName.split(',')[0].trim() : '');
+  const state = geocoded?.administrativeArea || '';
+  const name = customName && customName.trim() ? customName.trim() : (geocoded?.displayName || coordLabel);
 
   const delta = 0.015;
-  const wardBounds: [number, number][] = geocoded.bounds
+  const wardBounds: [number, number][] = geocoded?.bounds
     ? [
         [geocoded.bounds.northeast.lat, geocoded.bounds.southwest.lng],
         [geocoded.bounds.northeast.lat, geocoded.bounds.northeast.lng],
@@ -299,7 +482,7 @@ async function resolveLocationOrWard(
   const ward: WardInfo = {
     id: `loc-${lat.toFixed(4)}-${lng.toFixed(4)}`,
     name,
-    zone: geocoded.sublocality || geocoded.neighborhood || matchedWard.zone || 'Urban District',
+    zone: geocoded?.sublocality || geocoded?.neighborhood || 'Unresolved area',
     city,
     state,
     regionType: (state.toLowerCase().includes('maharashtra') ? 'Maharashtra' : 'National') as any,
@@ -318,7 +501,7 @@ async function resolveLocationOrWard(
     profileAvailable: false,
   };
 
-  return { ward, city, state, formattedAddress: geocoded.formattedAddress };
+  return { ward, city, state, formattedAddress: geocoded?.formattedAddress || coordLabel };
 }
 
 // ==========================================
@@ -327,8 +510,6 @@ async function resolveLocationOrWard(
 app.get('/api/intelligence/readiness', async (req: Request, res: Response) => {
   try {
     const { lat, lng } = parseCoords(req);
-    const targetLat = !isNaN(lat) && lat !== 0 ? lat : 18.5204;
-    const targetLng = !isNaN(lng) && lng !== 0 ? lng : 73.8567;
 
     const dbHealth = await checkSupabaseHealth();
     let weatherStatus: 'verified' | 'degraded' | 'unavailable' = 'unavailable';
@@ -338,48 +519,82 @@ app.get('/api/intelligence/readiness', async (req: Request, res: Response) => {
     let hyperlocalStatus: 'ready' | 'partial' | 'unavailable' = 'partial';
 
     try {
-      const weather = await fetchWeatherData(targetLat, targetLng);
+      const weather = await fetchWeatherData(lat, lng);
       if (weather && weather.current) {
         if (weather.source === 'LIVE') {
           weatherStatus = 'verified';
           forecastStatus = weather.daily && weather.daily.length > 0 ? 'verified' : 'partial';
-        } else if (weather.source === 'MODELLED') {
+          thermalEngineStatus = 'ready';
+          riskEngineStatus = 'ready';
+        } else if (weather.source === 'STALE' || weather.status === 'STALE') {
           weatherStatus = 'degraded';
-          forecastStatus = 'degraded';
+          forecastStatus = weather.daily && weather.daily.length > 0 ? 'partial' : 'unavailable';
+          thermalEngineStatus = 'degraded';
+          riskEngineStatus = 'degraded';
+        } else {
+          weatherStatus = 'degraded';
+          forecastStatus = 'unavailable';
+          thermalEngineStatus = 'degraded';
+          riskEngineStatus = 'degraded';
         }
-        thermalEngineStatus = 'ready';
-        riskEngineStatus = 'ready';
       }
     } catch (wErr) {
-      console.warn('[Readiness] Weather probe notice:', wErr);
-      weatherStatus = 'degraded';
+      console.warn('[Readiness] Weather probe notice:', (wErr as Error)?.message || wErr);
+      weatherStatus = 'unavailable';
       forecastStatus = 'unavailable';
+      thermalEngineStatus = 'unavailable';
+      riskEngineStatus = 'unavailable';
     }
 
     if (dbHealth.connected) {
       hyperlocalStatus = 'ready';
     }
 
+    // Derive external provider statuses strictly from live probe results (never hardcoded VERIFIED).
+    const probeMap = new Map<string, string>();
+    try {
+      const reports = await checkAllProvidersHealth(lat, lng, false);
+      for (const r of reports) {
+        if (r?.id && r?.status) {
+          probeMap.set(r.id, r.status);
+        }
+      }
+    } catch (probeErr) {
+      console.warn('[Readiness] Provider health probe notice:', (probeErr as Error)?.message || probeErr);
+    }
+
+    const mapProbeStatus = (providerId: string): string => {
+      const s = probeMap.get(providerId);
+      if (!s) return 'NOT_PROBED';
+      if (s === 'LIVE') return 'VERIFIED';
+      return s;
+    };
+
     const sources = [
       {
         name: 'Open-Meteo NWP',
-        status: weatherStatus === 'verified' ? 'VERIFIED' : 'DEGRADED',
-        role: 'Atmospheric Observation & 16-Day Forecast',
+        status: weatherStatus === 'verified' ? 'VERIFIED' : weatherStatus === 'degraded' ? 'DEGRADED' : 'UNAVAILABLE',
+        role: 'Atmospheric Model Analysis & 16-Day Forecast',
       },
       {
         name: 'ECMWF IFS',
-        status: 'VERIFIED',
-        role: 'Global 51-Member Ensemble Forecast Core',
+        status: mapProbeStatus('ecmwf'),
+        role: 'Global Numerical Prediction (via Open-Meteo proxy)',
       },
       {
         name: 'NOAA GFS/GEFS',
-        status: 'VERIFIED',
+        status: mapProbeStatus('noaaGfs'),
         role: 'Global Numerical Prediction & Ensemble Spread',
       },
       {
         name: 'Copernicus CDS / ERA5',
-        status: 'VERIFIED',
-        role: '30-Year Climatological Baseline',
+        status: mapProbeStatus('copernicusEra5'),
+        role: 'ERA5 Reanalysis (via configured source / archive proxy)',
+      },
+      {
+        name: 'IMD (India Meteorological Dept)',
+        status: mapProbeStatus('imd'),
+        role: 'Official Surface Synoptic Obs & 7-Day City Forecasts (api.imd.gov.in)',
       },
       {
         name: 'Supabase PostgreSQL',
@@ -391,7 +606,7 @@ app.get('/api/intelligence/readiness', async (req: Request, res: Response) => {
     let overallStatus: 'ready' | 'warming' | 'degraded' | 'unavailable' = 'ready';
     if (!dbHealth.connected && weatherStatus === 'unavailable') {
       overallStatus = 'unavailable';
-    } else if (weatherStatus === 'degraded' || !dbHealth.connected) {
+    } else if (weatherStatus !== 'verified' || !dbHealth.connected) {
       overallStatus = 'degraded';
     }
 
@@ -405,7 +620,7 @@ app.get('/api/intelligence/readiness', async (req: Request, res: Response) => {
       riskEngine: riskEngineStatus,
       hyperlocal: hyperlocalStatus,
       timestamp: new Date().toISOString(),
-      location: { lat: targetLat, lng: targetLng },
+      location: { lat, lng },
       sources,
     });
   } catch (err: any) {
@@ -420,7 +635,7 @@ app.get('/api/intelligence/readiness', async (req: Request, res: Response) => {
       riskEngine: 'unavailable',
       hyperlocal: 'unavailable',
       timestamp: new Date().toISOString(),
-      error: err?.message || 'Readiness probe failed',
+      error: 'Readiness probe failed',
     });
   }
 });
@@ -451,9 +666,9 @@ interface HourlyRiskPoint {
   hour: number;
   timeLabel: string;
   temp: number;
-  wbgt: number;
-  utci: number;
-  heatIndex: number;
+  wbgt: number | null;
+  utci: number | null;
+  heatIndex: number | null;
   riskScore: number;
   riskLevel: RiskLevel;
   partial: boolean;
@@ -513,8 +728,8 @@ function riskPeriodsFromSeries(points: HourlyRiskPoint[]) {
 
 /** Drivers = the real additive terms of the composite score (see compositeRiskBreakdown). */
 function realRiskDrivers(
-  wbgt: number,
-  utci: number,
+  wbgt: number | null,
+  utci: number | null,
   current: { temp: number; humidity: number; solarIrradiance: number },
   ward: WardInfo,
   vuln: number | null,
@@ -523,7 +738,7 @@ function realRiskDrivers(
   const b = compositeRiskBreakdown(wbgt, vuln, localHour, ward.uhiOffsetDegC);
   const total = b.components.reduce((a, c) => a + c.points, 0) || 1;
   const labels: Record<string, { name: string; category: string; description: string }> = {
-    thermal_hazard: { name: 'Thermal Hazard (WBGT)', category: 'Atmospheric', description: `Calculated WBGT ${wbgt}°C (UTCI ${utci}°C) from ${current.temp}°C air, ${current.humidity}% humidity and ${current.solarIrradiance} W/m² solar irradiance.` },
+    thermal_hazard: { name: 'Thermal Hazard (WBGT)', category: 'Atmospheric', description: `Calculated WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'} (UTCI ${utci !== null ? `${utci}°C` : 'unavailable / OOB'}) from ${current.temp}°C air, ${current.humidity}% humidity and ${current.solarIrradiance} W/m² solar irradiance.` },
     uhi_offset: { name: 'Urban Heat Island Offset', category: 'Urban Environment', description: `Curated ward UHI offset of +${ward.uhiOffsetDegC}°C applied to WBGT.` },
     vulnerability: { name: 'Vulnerability', category: 'Community', description: `Ward/personal vulnerability index ${vuln}/100 (curated ward attribute plus personal profile adjustments).` },
     exposure: { name: 'Time-of-Day Exposure', category: 'Diurnal', description: `Local hour ${localHour}:00 exposure weighting ${Math.round(b.exposureFactor * 100)}%.` },
@@ -566,9 +781,9 @@ app.get('/api/citizen/heat-impact', async (req: Request, res: Response) => {
 
     // Peak heat hour from today's real remaining hourly WBGT series
     const localHourNow = locationLocalHour(weather.current.utcOffsetSeconds);
-    const remainingToday = (weather.hourly || []).filter((h) => h.hour >= localHourNow && h.hour >= 6 && h.hour <= 20);
-    const peakHour = remainingToday.length ? remainingToday.reduce((m, h) => (h.wbgt > m.wbgt ? h : m), remainingToday[0]) : null;
-    const peakRiskPeriod = peakHour
+    const remainingToday = (weather.hourly || []).filter((h) => h.hour >= localHourNow && h.hour >= 6 && h.hour <= 20 && h.wbgt !== null);
+    const peakHour = remainingToday.length ? remainingToday.reduce((m, h) => ((h.wbgt ?? -999) > (m.wbgt ?? -999) ? h : m), remainingToday[0]) : null;
+    const peakRiskPeriod = peakHour && peakHour.wbgt !== null
       ? `${((peakHour.hour + 11) % 12) + 1}:00 ${peakHour.hour < 12 ? 'AM' : 'PM'} (highest calculated WBGT ${peakHour.wbgt.toFixed(1)}°C)`
       : null;
 
@@ -625,7 +840,7 @@ app.get('/api/citizen/heat-impact', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/citizen/heat-impact:', err);
-    res.status(500).json({ error: err?.message || 'Failed to evaluate human heat impact' });
+    res.status(500).json({ error: 'Failed to evaluate human heat impact' });
   }
 });
 
@@ -702,7 +917,8 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
     // 7. Nearby Ward Risk (For Local Risk Map)
     // Curated wards exist only for the Pune pilot area: list them only when the user is inside it (and their
     // weather is representative of them). Elsewhere there are no ward comparisons.
-    const nearbyWardRisk = (ward.profileAvailable ? PUNE_WARDS : []).map((w) => {
+    const inPuneMetro = calculateDistanceKm(lat, lng, 18.5204, 73.8567) <= 35;
+    const nearbyWardRisk = (inPuneMetro ? PUNE_WARDS : []).map((w) => {
       const wComposite = calculateCompositeRiskScore(wbgt, utci, w.vulnerabilityIndex, currentHour, w.uhiOffsetDegC);
       let status = 'Normal heat conditions';
       if (wComposite.level === 'Extreme') status = 'Avoid unnecessary outdoor exposure';
@@ -727,7 +943,7 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
 
     // 8. Risk explanation: states the real numbers behind the score, nothing narrative that is not measured
     const riskExplanation =
-      `Calculated heat risk is ${riskLevel.toUpperCase()} (${riskScore}/100) for ${ward.name.split(':')[0]}: WBGT ${wbgt}°C, UTCI ${utci}°C at ${current.temp}°C air temperature and ${current.humidity}% humidity.` +
+      `Calculated heat risk is ${riskLevel.toUpperCase()} (${riskScore}/100) for ${ward.name.split(':')[0]}: WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}, UTCI ${utci !== null ? `${utci}°C` : 'unavailable / OOB'} at ${current.temp}°C air temperature and ${current.humidity}% humidity.` +
       (driverResult.partial
         ? ' Ward vulnerability data is not available for this location, so the score uses thermal hazard and time-of-day exposure only (partial).'
         : '');
@@ -778,9 +994,9 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
         try {
           const destWeather = await fetchWeatherData(destLat, destLng);
           const { ward: destWard } = await resolveLocationOrWard(req, destLat, destLng);
-          const destPlaces = await fetchNearbyProtectionPlaces(destLat, destLng, 2500);
-          const destCooling = destPlaces.filter((p) => p.category === 'COOLING_CENTER').length;
-          const destWater = destPlaces.filter((p) => p.category === 'WATER_POINT').length;
+          const destPlaces = await fetchNearbyProtectionPlaces(destLat, destLng, 2500).catch(() => null);
+          const destCooling = destPlaces ? destPlaces.filter((p) => p.category === 'COOLING_CENTER').length : undefined;
+          const destWater = destPlaces ? destPlaces.filter((p) => p.category === 'WATER_POINT').length : undefined;
 
           destinationContext = {
             name: destName,
@@ -804,8 +1020,8 @@ app.get('/api/citizen/heat-risk', async (req: Request, res: Response) => {
       windSpeedKmH: current.windSpeed,
       solarRadiation: current.solarIrradiance,
       uvIndex: current.uvIndex ?? undefined,
-      wbgt,
-      utci,
+      wbgt: wbgt ?? undefined,
+      utci: utci ?? undefined,
       ward,
       activityType,
       outdoorExposure,
@@ -874,10 +1090,13 @@ app.get('/api/citizen/local-risk-map', async (req: Request, res: Response) => {
     const now = new Date();
     const currentHour = locationLocalHour(current.utcOffsetSeconds);
 
-    // Areas shown on the map: ONLY real areas. Inside the curated ward dataset -> the curated wards within 15 km.
+    // Areas shown on the map: ONLY real areas. Inside Pune metro or near a curated ward -> show all real wards within 20 km.
     // Elsewhere -> just the resolved location itself (no synthetic neighbouring "sectors" with invented attributes).
-    const wardsList: WardInfo[] = currentWard.profileAvailable
-      ? ALL_REGIONAL_WARDS.filter((w) => calculateDistanceKm(lat, lon, w.center[0], w.center[1]) <= 15)
+    const inWardRegion =
+      currentWard.profileAvailable ||
+      calculateDistanceKm(lat, lon, 18.5204, 73.8567) <= 35;
+    const wardsList: WardInfo[] = inWardRegion
+      ? ALL_REGIONAL_WARDS.filter((w) => calculateDistanceKm(lat, lon, w.center[0], w.center[1]) <= 20)
       : [currentWard];
     if (wardsList.length === 0) wardsList.push(currentWard);
 
@@ -1014,7 +1233,8 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
     const wbgt = calculateWBGT(current.temp, current.humidity, current.solarIrradiance, windMs);
     const utci = calculateUTCI(current.temp, current.humidity, windMs, current.solarIrradiance);
     const heatIndex = calculateHeatIndex(current.temp, current.humidity);
-    const thermalStressLevel = categorizeThermalStress(wbgt, utci);
+    const rawThermalStress = categorizeThermalStress(wbgt, utci, current.temp);
+    const thermalStressLevel = normalizeThermalRisk(rawThermalStress) ?? 'Low';
     const thermalExp = getThermalCitizenExplanation(thermalStressLevel, wbgt, utci);
 
     // 2. Personal profile modifiers
@@ -1040,7 +1260,7 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
     // 5. Risk drivers = real additive terms of the composite score
     const driverResult = realRiskDrivers(wbgt, utci, current, ward, vulnerabilityScore, currentHour);
     const driverValue: Record<string, string> = {
-      'Thermal Hazard (WBGT)': `WBGT ${wbgt}°C · UTCI ${utci}°C`,
+      'Thermal Hazard (WBGT)': `WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'} · UTCI ${utci !== null ? `${utci}°C` : 'OOB'}`,
       'Urban Heat Island Offset': ward.uhiOffsetDegC !== null ? `+${ward.uhiOffsetDegC}°C` : 'n/a',
       Vulnerability: vulnerabilityScore !== null ? `${vulnerabilityScore}/100` : 'n/a',
       'Time-of-Day Exposure': `${exposureScore}% weighting`,
@@ -1090,17 +1310,22 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
         tempMin: x.d.tempMin,
         riskLevel: x.dComposite.level,
         riskScore: x.dComposite.score,
-        thermalStress: categorizeThermalStress(x.d.wbgtMax as number, x.d.utciMax as number, x.d.tempMax),
-        wbgt: x.d.wbgtMax as number,
-        utci: x.d.utciMax as number,
+        thermalStress: categorizeThermalStress(x.d.wbgtMax ?? null, x.d.utciMax ?? null, x.d.tempMax),
+        wbgt: x.d.wbgtMax ?? null,
+        utci: x.d.utciMax ?? null,
         trend,
       };
     });
 
     // 8. Nearby Protection (Spatial Calculation via Google Places API New)
-    const realPlaces = await fetchNearbyProtectionPlaces(lat, lng, 3500);
+    const placesLookup = await fetchNearbyProtectionPlaces(lat, lng, 3500).catch((pErr) => {
+      console.warn('[/api/citizen/my-risk] Nearby places unavailable:', (pErr as Error)?.message || pErr);
+      return null;
+    });
+    const realPlaces = placesLookup ?? [];
 
-    const pointsWithDist = realPlaces.map((p) => {
+    const verifiedPlaces = realPlaces.filter((p) => p.category !== 'UNVERIFIED_GENERAL_PLACE');
+    const pointsWithDist = verifiedPlaces.map((p) => {
       const distanceKm = Number((p.distanceMeters / 1000).toFixed(2));
       return {
         id: p.id,
@@ -1187,9 +1412,12 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
         status: nearestHealth ? nearestHealth.status : noneFound('hospital'),
       },
       totalFacilitiesCount: pointsWithDist.length + healthWithDist.length,
-      availabilityStatus: 'Locations from Google Places listings; live availability and capacity are not verified',
+      availabilityStatus:
+        placesLookup === null
+          ? 'Google Places API unavailable or not configured; nearby facility counts are unknown'
+          : 'Locations from Google Places listings; live availability and capacity are not verified',
       expectedProtectionDemand: (riskScore >= 75 ? 'Critical' : riskScore >= 50 ? 'High' : 'Moderate') as 'High' | 'Moderate' | 'Critical',
-      protectionGap: coolingList.length === 0 ? 'No cooling centre found within 3.5 km' : null,
+      protectionGap: placesLookup === null ? null : (coolingList.length === 0 ? 'No cooling centre found within 3.5 km' : null),
       nearestPoints: pointsWithDist.slice(0, 4).map((p) => ({
         id: p.id,
         name: p.name,
@@ -1216,8 +1444,8 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
       when: periods.peak ? `${periods.peak} (highest calculated risk today)` : 'Peak window unavailable',
       why:
         riskLevel === 'Extreme'
-          ? `Extreme thermal stress with WBGT ${wbgt}°C and UTCI ${utci}°C restricts core body cooling; severe heat stroke hazard.`
-          : `Calculated WBGT ${wbgt}°C with ${current.solarIrradiance} W/m² solar irradiance and ${current.humidity}% humidity.`,
+          ? `Extreme thermal stress with WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}${utci !== null ? ` and UTCI ${utci}°C` : ''} restricts core body cooling; severe heat stroke hazard.`
+          : `Calculated WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'} with ${current.solarIrradiance} W/m² solar irradiance and ${current.humidity}% humidity.`,
     };
 
     // 10. Safety Advice
@@ -1325,7 +1553,7 @@ app.get('/api/citizen/my-risk', async (req: Request, res: Response) => {
 app.get('/api/location/resolve', async (req: Request, res: Response) => {
   const { lat, lng } = parseCoords(req);
   const { ward, city, state, formattedAddress } = await resolveLocationOrWard(req, lat, lng);
-  const realNearbyPlaces = await fetchNearbyProtectionPlaces(lat, lng, 3500);
+  const realNearbyPlaces = await fetchNearbyProtectionPlaces(lat, lng, 3500).catch(() => []);
 
   const landmarks = realNearbyPlaces.slice(0, 8).map((p) => ({
     name: p.name,
@@ -1351,30 +1579,58 @@ app.get('/api/location/resolve', async (req: Request, res: Response) => {
 });
 
 // Real Google Geocoding & Places APIs
-app.get('/api/geocode/reverse', async (req: Request, res: Response) => {
+app.get('/api/geocode/reverse', geoPlacesLimiter, async (req: Request, res: Response) => {
   const { lat, lng } = parseCoords(req);
   const result = await reverseGeocodeGoogle(lat, lng);
   res.json(result);
 });
 
-app.get('/api/geocode/search', async (req: Request, res: Response) => {
+app.get('/api/geocode/search', geoPlacesLimiter, async (req: Request, res: Response) => {
   const q = req.query.q as string;
   const results = await searchAddressGoogle(q);
   res.json(results);
 });
 
-app.get('/api/places/nearby', async (req: Request, res: Response) => {
+app.get('/api/places/nearby', geoPlacesLimiter, async (req: Request, res: Response) => {
   const { lat, lng } = parseCoords(req);
   const radius = req.query.radius ? parseInt(req.query.radius as string, 10) : 3500;
   const places = await fetchNearbyProtectionPlaces(lat, lng, radius);
   res.json(places);
 });
 
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function mapImdHttpStatus(status: string): number {
+  if (status === 'VERIFIED' || status === 'STALE') return 200;
+  if (status === 'NOT_CONFIGURED' || status === 'MISSING_JWT') return 503;
+  return 502;
+}
+
 // 2. GET /api/weather/current
 app.get('/api/weather/current', async (req: Request, res: Response) => {
   const { lat, lng } = parseCoords(req);
   const data = await fetchWeatherData(lat, lng);
-  res.json(data.current);
+  let imdObservation: Awaited<ReturnType<typeof resolveNearestImdObservation>> | null = null;
+  if (getImdGatewayConfigStatus().configured) {
+    try {
+      imdObservation = await withTimeout(resolveNearestImdObservation(lat, lng), 4000);
+    } catch {
+      imdObservation = null;
+    }
+  }
+  res.json(imdObservation?.station ? { ...data.current, imdObservation } : data.current);
 });
 
 // 3. GET /api/weather/hourly
@@ -1500,12 +1756,12 @@ app.get('/api/risk/current', async (req: Request, res: Response) => {
 
   const humanExplanation =
     level === 'Extreme'
-      ? `Dangerous heat conditions in ${ward.name}: WBGT ${wbgt}°C, UTCI ${utci}°C. Limit outdoor exposure.`
+      ? `Dangerous heat conditions in ${ward.name}: WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}${utci !== null ? `, UTCI ${utci}°C` : ''}. Limit outdoor exposure.`
       : level === 'High'
-      ? `Elevated heat risk in ${ward.name}: WBGT ${wbgt}°C, UTCI ${utci}°C. Hydrate and prefer shaded routes.`
+      ? `Elevated heat risk in ${ward.name}: WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}${utci !== null ? `, UTCI ${utci}°C` : ''}. Hydrate and prefer shaded routes.`
       : level === 'Moderate'
-      ? `Moderate heat risk in ${ward.name}: WBGT ${wbgt}°C. Safe for short outdoor trips with hydration.`
-      : `Low thermal hazard in ${ward.name}: WBGT ${wbgt}°C.`;
+      ? `Moderate heat risk in ${ward.name}: WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}. Safe for short outdoor trips with hydration.`
+      : `Low thermal hazard in ${ward.name}: WBGT ${wbgt !== null ? `${wbgt}°C` : 'unavailable'}.`;
 
   // Trend from the real hourly series: compare the current local hour with the day's thermally worst hour
   const todayDaily = weather.daily[0];
@@ -1594,7 +1850,7 @@ app.get('/api/risk/long-range-warning', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('[ThermaShield] /api/risk/long-range-warning failed:', err?.message || err);
-    res.status(500).json({ error: err?.message || 'Failed to generate early warning report' });
+    res.status(500).json({ error: 'Failed to generate early warning report' });
   }
 });
 
@@ -1630,6 +1886,44 @@ app.get('/api/heatwave/status', async (req: Request, res: Response) => {
   const peakHour = today?.peakHour;
   const riskTrend = peakHour === undefined ? null : localHour < peakHour - 1 ? 'Rising toward daily peak' : localHour <= peakHour + 1 ? 'Peak window active' : 'Easing after daily peak';
 
+  let imdOfficialDeparture: {
+    stationCode: string;
+    stationName: string;
+    distanceKm: number | null;
+    isHyperlocal: boolean;
+    date: string | null;
+    todayMaxTempC: number | null;
+    todayMaxDepartureC: number | null;
+    todayMinTempC: number | null;
+    todayMinDepartureC: number | null;
+    previousDayMaxTempC: number | null;
+    previousDayMaxDepartureC: number | null;
+    source: string;
+  } | null = null;
+  if (getImdGatewayConfigStatus().configured) {
+    try {
+      const fc = await withTimeout(resolveNearestImdCityForecast(lat, lng), 4000);
+      if (fc?.forecast && fc.distanceKm !== null && fc.distanceKm <= 100) {
+        imdOfficialDeparture = {
+          stationCode: fc.forecast.stationCode,
+          stationName: fc.forecast.stationName,
+          distanceKm: fc.distanceKm,
+          isHyperlocal: fc.isHyperlocal,
+          date: fc.forecast.date,
+          todayMaxTempC: fc.forecast.todayMaxTempC,
+          todayMaxDepartureC: fc.forecast.todayMaxDepartureC,
+          todayMinTempC: fc.forecast.todayMinTempC,
+          todayMinDepartureC: fc.forecast.todayMinDepartureC,
+          previousDayMaxTempC: fc.forecast.previousDayMaxTempC,
+          previousDayMaxDepartureC: fc.forecast.previousDayMaxDepartureC,
+          source: 'India Meteorological Department (cityforecastloc)',
+        };
+      }
+    } catch {
+      imdOfficialDeparture = null;
+    }
+  }
+
   res.json({
     status,
     alertCode: meta.alertCode,
@@ -1638,6 +1932,8 @@ app.get('/api/heatwave/status', async (req: Request, res: Response) => {
     thresholdTemp: IMD_HEATWAVE_CRITERIA.minTmaxC[meta.region],
     departureFromNormalDegC: today?.departureC ?? null,
     normalTmaxC: today?.normalTmaxC ?? null,
+    warmNight: meta.warmNight ?? null,
+    imdOfficialDeparture,
     durationDays: ep?.episodeLengthDays ?? 0,
     dayOfEpisode: ep?.dayOfEpisode ?? 0,
     meetsTwoDayCondition: ep?.meetsTwoDayCondition ?? false,
@@ -1658,12 +1954,14 @@ app.get('/api/heatwave/status', async (req: Request, res: Response) => {
 });
 
 // 10. GET /api/protection/nearby
-app.get('/api/protection/nearby', async (req: Request, res: Response) => {
+app.get('/api/protection/nearby', geoPlacesLimiter, async (req: Request, res: Response) => {
   const { lat, lng } = parseCoords(req);
   const typeFilter = req.query.type as string; // 'water' | 'cooling' | 'shade' | 'healthcare'
 
   const realPlaces = await fetchNearbyProtectionPlaces(lat, lng, 4000);
-  const mapped = realPlaces.map((p) => ({
+  const mapped = realPlaces
+    .filter((p) => p.category !== 'UNVERIFIED_GENERAL_PLACE')
+    .map((p) => ({
     id: p.id,
     name: p.name,
     type:
@@ -1678,8 +1976,11 @@ app.get('/api/protection/nearby', async (req: Request, res: Response) => {
     lng: p.lng,
     address: p.address,
     amenities: [p.protectiveFeature],
-    availableCapacity: p.category === 'COOLING_CENTER' ? 300 : p.category === 'WATER_POINT' ? 600 : 150,
-    status: (p.openNow ?? true) ? 'Available' : 'Limited',
+    // Google Places does not supply live facility capacity or guaranteed opening state: never fabricate.
+    availableCapacity: null,
+    capacitySource: 'UNAVAILABLE',
+    openNow: typeof p.openNow === 'boolean' ? p.openNow : null,
+    status: p.openNow === true ? 'Available' : p.openNow === false ? 'Closed' : 'Unknown',
     distanceKm: Number((p.distanceMeters / 1000).toFixed(2)),
     walkingTimeMins: p.walkingTimeMinutes,
     dataSource: 'LIVE',
@@ -1692,53 +1993,71 @@ app.get('/api/protection/nearby', async (req: Request, res: Response) => {
 // 11. GET /api/protection/summary
 app.get('/api/protection/summary', async (req: Request, res: Response) => {
   const { lat, lng } = parseCoords(req);
-  const ward = resolveWardByCoords(lat, lng);
+  const { ward } = await resolveLocationOrWard(req, lat, lng);
 
-  let basePoints = PROTECTION_POINTS;
+  let dbPoints: Awaited<ReturnType<typeof getProtectionPointsForCitizen>> = [];
+  let dbHealthcareCount: number | null = null;
+  let dbAvailable = false;
+
   try {
-    const dbPoints = await getProtectionPointsForCitizen();
-    if (dbPoints && dbPoints.length > 0) {
-      basePoints = dbPoints;
-    }
+    dbPoints = await getProtectionPointsForCitizen();
+    const healthRows = await getHealthcareFacilities();
+    dbHealthcareCount = Array.isArray(healthRows) ? healthRows.length : null;
+    dbAvailable = Array.isArray(dbPoints) && dbPoints.length > 0;
   } catch (err) {
-    console.warn('[Database] Using fallback protection points for /api/protection/summary:', err);
+    console.warn('[Database] Protection summary store unavailable:', (err as Error)?.message || err);
+    dbAvailable = false;
   }
 
-  // Calculate municipal capacity vs vulnerable demand for this ward
-  const waterCount = basePoints.filter((p) => p.type === 'water').length;
-  const coolingCount = basePoints.filter((p) => p.type === 'cooling').length;
-  const shadeCount = basePoints.filter((p) => p.type === 'shade').length;
-  const healthcareCount = HEALTHCARE_FACILITIES.length;
-
-  let totalAvailableCap = 0;
-  for (const pt of basePoints) {
-    totalAvailableCap += pt.availableCapacity;
+  if (!dbAvailable) {
+    return res.json({
+      available: false,
+      dataStatus: 'UNAVAILABLE',
+      wardName: ward.name,
+      zoneName: ward.zone,
+      totalFacilities: null,
+      waterPointsCount: null,
+      coolingCentresCount: null,
+      shadeAreasCount: null,
+      healthcareCount: dbHealthcareCount,
+      expectedPeopleRequiringProtection: null,
+      availableCapacity: null,
+      protectionDemand: null,
+      protectionGap: null,
+      capacityFulfillmentPct: null,
+      overallStatus: 'Unavailable',
+      dataSource: 'UNAVAILABLE',
+      message: 'Verified civic protection registry data is unavailable; static fallback counts and demand ratios are disabled.',
+    });
   }
 
-  // Estimated demand: ~8% of ward vulnerable demographic requiring daytime relief
-  const expectedPeopleRequiringProtection = Math.round(ward.vulnerableCount * 0.12);
-  const protectionDemand = expectedPeopleRequiringProtection;
-  const protectionGap = Math.max(0, protectionDemand - totalAvailableCap);
-  const fulfillmentPct = Math.min(100, Math.round((totalAvailableCap / protectionDemand) * 100));
+  const waterCount = dbPoints.filter((p) => p.type === 'water').length;
+  const coolingCount = dbPoints.filter((p) => p.type === 'cooling').length;
+  const shadeCount = dbPoints.filter((p) => p.type === 'shade').length;
+  const statedCaps = dbPoints
+    .map((p) => p.availableCapacity)
+    .filter((c): c is number => typeof c === 'number' && Number.isFinite(c));
+  const totalAvailableCap = statedCaps.length > 0 ? statedCaps.reduce((sum, c) => sum + c, 0) : null;
 
-  const summary: ProtectionSummary = {
+  // No validated municipal protection-demand model exists; demand/gap/fulfillment stay null.
+  res.json({
+    available: true,
+    dataStatus: totalAvailableCap !== null ? 'VERIFIED' : 'PARTIAL',
     wardName: ward.name,
     zoneName: ward.zone,
-    totalFacilities: basePoints.length,
+    totalFacilities: dbPoints.length,
     waterPointsCount: waterCount,
     coolingCentresCount: coolingCount,
     shadeAreasCount: shadeCount,
-    healthcareCount,
-    expectedPeopleRequiringProtection,
+    healthcareCount: dbHealthcareCount,
+    expectedPeopleRequiringProtection: null,
     availableCapacity: totalAvailableCap,
-    protectionDemand,
-    protectionGap,
-    capacityFulfillmentPct: fulfillmentPct,
-    overallStatus: fulfillmentPct > 70 ? 'Available' : fulfillmentPct > 40 ? 'Limited' : 'Unavailable',
-    dataSource: 'CURATED',
-  };
-
-  res.json(summary);
+    protectionDemand: null,
+    protectionGap: null,
+    capacityFulfillmentPct: null,
+    overallStatus: 'Unknown',
+    dataSource: 'DATABASE',
+  });
 });
 
 // 12. GET /api/healthcare/nearby?lat={lat}&lon={lon}&radius={meters}
@@ -1785,7 +2104,10 @@ app.get('/api/healthcare/search-locations', async (req: Request, res: Response) 
     try {
       const nomRes = await fetch(
         `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&countrycodes=in&format=json&limit=8&addressdetails=1`,
-        { headers: { 'User-Agent': 'ThermaShield-Healthcare/1.0' } }
+        {
+          headers: { 'User-Agent': 'ThermaShield-Healthcare/1.0' },
+          signal: AbortSignal.timeout(5000),
+        }
       );
       if (nomRes.ok) {
         const nomData: any = await nomRes.json();
@@ -1859,7 +2181,10 @@ app.get('/api/healthcare/location-heat-check', async (req: Request, res: Respons
       try {
         const nomRes = await fetch(
           `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&countrycodes=in&format=json&limit=1&addressdetails=1`,
-          { headers: { 'User-Agent': 'ThermaShield-Healthcare/1.0' } }
+          {
+            headers: { 'User-Agent': 'ThermaShield-Healthcare/1.0' },
+            signal: AbortSignal.timeout(5000),
+          }
         );
         if (nomRes.ok) {
           const nomData: any = await nomRes.json();
@@ -1877,7 +2202,7 @@ app.get('/api/healthcare/location-heat-check', async (req: Request, res: Respons
     }
 
     // Default fallback if still unresolved — return error, DO NOT default to Pune
-    if (isNaN(lat) || isNaN(lng) || lat < 1 || lat > 85 || lng < -180 || lng > 180) {
+    if (!isValidLatLng(lat, lng)) {
       return res.status(400).json({
         error: 'Unable to resolve location. Please provide valid latitude/longitude or a recognized location name.',
         location: null,
@@ -1892,30 +2217,30 @@ app.get('/api/healthcare/location-heat-check', async (req: Request, res: Respons
     const current = weatherData.current;
     const dailyToday = weatherData.daily?.[0];
 
-    // Compute thermal stresses
+    // Compute thermal stresses using canonical engine
     const windMs = current.windSpeed / 3.6;
     const currentWbgt = calculateWBGT(current.temp, current.humidity, current.solarIrradiance, windMs);
     const currentUtci = calculateUTCI(current.temp, current.humidity, windMs, current.solarIrradiance);
-    const currentStress = categorizeThermalStress(currentWbgt, currentUtci);
+    const currentStress = categorizeThermalStress(currentWbgt, currentUtci, current.temp);
 
     // daily[0] (today) is guaranteed by the weather service or the request fails as unavailable
     const peakTemp = dailyToday.tempMax;
     const peakFeelsLike = dailyToday.feelsLikeMax;
     const peakStress = dailyToday.riskLevel;
 
-    // Helper to evaluate heat risk level: High (Red), Moderate (Yellow), Low (Green)
-    const evaluateHeat = (temp: number, feelsLike: number, stress: string) => {
-      if (stress === 'Critical' || stress === 'High' || temp >= 37.0 || feelsLike >= 39.0) {
+    // Map canonical thermal stress category (never invent ad-hoc °C cutoffs that override engine output)
+    const evaluateHeat = (stress: string | null) => {
+      if (stress === 'Extreme' || stress === 'Critical' || stress === 'High') {
         return {
           level: 'High' as const,
           circleColor: 'red' as const,
           hex: '#EF4444',
-          label: 'High Heat Risk',
+          label: stress === 'Extreme' || stress === 'Critical' ? 'Extreme Heat Risk' : 'High Heat Risk',
           badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
           advice: 'High thermal hazard. Prolonged exposure poses serious heat strain and dehydration risk.',
         };
       }
-      if (stress === 'Moderate' || temp >= 32.0 || feelsLike >= 35.0) {
+      if (stress === 'Moderate') {
         return {
           level: 'Moderate' as const,
           circleColor: 'yellow' as const,
@@ -1925,18 +2250,28 @@ app.get('/api/healthcare/location-heat-check', async (req: Request, res: Respons
           advice: 'Moderate thermal stress. Caution advised during peak afternoon sunshine.',
         };
       }
+      if (stress === 'Low') {
+        return {
+          level: 'Low' as const,
+          circleColor: 'green' as const,
+          hex: '#22C55E',
+          label: 'Low Heat Risk',
+          badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          advice: 'Normal thermal conditions. Safe for ordinary outdoor activity.',
+        };
+      }
       return {
-        level: 'Low' as const,
-        circleColor: 'green' as const,
-        hex: '#22C55E',
-        label: 'Low Heat Risk',
-        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-        advice: 'Normal thermal conditions. Safe for ordinary outdoor activity.',
+        level: 'Unavailable' as const,
+        circleColor: 'gray' as const,
+        hex: '#94A3B8',
+        label: 'Heat Risk Unavailable',
+        badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
+        advice: 'Required thermal inputs were unavailable for this location.',
       };
     };
 
-    const currentHeat = evaluateHeat(current.temp, current.feelsLike, currentStress);
-    const peakHeat = evaluateHeat(peakTemp, peakFeelsLike, peakStress);
+    const currentHeat = evaluateHeat(currentStress as string | null);
+    const peakHeat = evaluateHeat(peakStress as string | null);
 
     // Compute rich health demand drivers for this location
     const healthcareSummary = await getHealthcareSummary(lat, lng, resolvedName, req.query.isUserLocation === 'true');
@@ -1997,20 +2332,20 @@ app.get('/api/healthcare/:id', async (req: Request, res: Response) => {
 });
 
 // 12c. POST /api/healthcare/route
-app.post('/api/healthcare/route', async (req: Request, res: Response) => {
+app.post('/api/healthcare/route', routeProxyLimiter, async (req: Request, res: Response) => {
   try {
     const { origin, destination, facilityName } = req.body || {};
     if (!origin || !destination) {
       return res.status(400).json({ error: 'Both origin and destination coordinates are required' });
     }
 
-    const origLat = origin.lat;
-    const origLon = origin.lon !== undefined ? origin.lon : origin.lng;
-    const destLat = destination.lat;
-    const destLon = destination.lon !== undefined ? destination.lon : destination.lng;
+    const origLat = Number(origin.lat);
+    const origLon = Number(origin.lon !== undefined ? origin.lon : origin.lng);
+    const destLat = Number(destination.lat);
+    const destLon = Number(destination.lon !== undefined ? destination.lon : destination.lng);
 
-    if (origLat === undefined || origLon === undefined || destLat === undefined || destLon === undefined) {
-      return res.status(400).json({ error: 'Valid latitude and longitude are required for origin and destination' });
+    if (!isValidLatLng(origLat, origLon) || !isValidLatLng(destLat, destLon)) {
+      return res.status(400).json({ error: 'Valid finite latitude (-90..90) and longitude (-180..180) are required for origin and destination' });
     }
 
     const routeData = await calculateHealthcareRoute(
@@ -2026,8 +2361,78 @@ app.post('/api/healthcare/route', async (req: Request, res: Response) => {
   }
 });
 
+// 4. Additive Citizen Bundle Endpoint (single round-trip, partial failures allowed, old routes preserved)
+app.get('/api/citizen/bundle', dataEndpointRateLimit, async (req: Request, res: Response) => {
+  try {
+    const { lat, lng } = parseCoords(req);
+    const startedMs = Date.now();
+    const [locSettled, weatherSettled, sachetSettled] = await Promise.allSettled([
+      resolveLocationOrWard(req, lat, lng),
+      fetchWeatherData(lat, lng),
+      fetchSachetAlerts({ heatOnly: true }),
+    ]);
+
+    const errors: Record<string, string> = {};
+
+    const locationData =
+      locSettled.status === 'fulfilled' ? locSettled.value : null;
+    if (locSettled.status === 'rejected') {
+      errors.location = locSettled.reason?.message || 'Location resolution unavailable';
+    }
+
+    let weatherData: { current: unknown; forecastDays: number; thermal: unknown } | null = null;
+    if (weatherSettled.status === 'fulfilled') {
+      const w = weatherSettled.value;
+      const windMs = w.current.windSpeed / 3.6;
+      const wbgt = calculateWBGT(w.current.temp, w.current.humidity, w.current.solarIrradiance, windMs);
+      const utci = calculateUTCI(w.current.temp, w.current.humidity, windMs, w.current.solarIrradiance);
+      const heatIndex = calculateHeatIndex(w.current.temp, w.current.humidity);
+      weatherData = {
+        current: w.current,
+        forecastDays: w.daily?.length ?? 0,
+        thermal: {
+          wbgtC: wbgt,
+          utciC: utci,
+          heatIndexC: heatIndex,
+          category: categorizeThermalStress(wbgt, utci, w.current.temp),
+        },
+      };
+    } else {
+      errors.weather = weatherSettled.reason?.message || 'Weather feed unavailable';
+    }
+
+    let officialAlerts: { status: string; count: number; alerts: unknown[] } | null = null;
+    if (sachetSettled.status === 'fulfilled') {
+      const matched = matchAlertsForLocation(sachetSettled.value.alerts, lat, lng);
+      officialAlerts = {
+        status: sachetSettled.value.status,
+        count: matched.length,
+        alerts: matched.slice(0, 10),
+      };
+    } else {
+      errors.officialAlerts = sachetSettled.reason?.message || 'Official SACHET feed unavailable';
+    }
+
+    res.json({
+      coordinates: { lat, lng },
+      generatedAt: new Date().toISOString(),
+      elapsedMs: Date.now() - startedMs,
+      partial: Object.keys(errors).length > 0,
+      location: locationData,
+      weather: weatherData,
+      officialAlerts,
+      errors: Object.keys(errors).length > 0 ? errors : undefined,
+      disclaimer: 'Calculated thermal indices are model-derived screening values, not official IMD declarations.',
+    });
+  } catch (err) {
+    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+    console.error('Error in /api/citizen/bundle:', err);
+    res.status(500).json({ error: 'Failed to build citizen bundle' });
+  }
+});
+
 // 13. POST /api/routes
-app.post('/api/routes', async (req: Request, res: Response) => {
+app.post('/api/routes', routeProxyLimiter, async (req: Request, res: Response) => {
   try {
     const originParam = req.body?.start || req.body?.origin || {};
     const destParam = req.body?.destination || {};
@@ -2046,8 +2451,8 @@ app.post('/api/routes', async (req: Request, res: Response) => {
       ? Number(destParam.lon)
       : (req.body?.destLng !== undefined ? Number(req.body.destLng) : NaN));
 
-    if (isNaN(originLat) || isNaN(originLng) || isNaN(destLat) || isNaN(destLng)) {
-      return res.status(400).json({ error: 'Missing required origin and destination coordinates.' });
+    if (!isValidLatLng(originLat, originLng) || !isValidLatLng(destLat, destLng)) {
+      return res.status(400).json({ error: 'Valid finite origin and destination coordinates (lat -90..90, lng -180..180) are required.' });
     }
 
     const originLabel = originParam.label || req.body?.startLabel || 'Current GPS';
@@ -2057,30 +2462,32 @@ app.post('/api/routes', async (req: Request, res: Response) => {
     const windMs = weather.current.windSpeed / 3.6;
     const wbgt = calculateWBGT(weather.current.temp, weather.current.humidity, weather.current.solarIrradiance, windMs);
     const utci = calculateUTCI(weather.current.temp, weather.current.humidity, windMs, weather.current.solarIrradiance);
-    const riskLevel = categorizeThermalStress(wbgt, utci, weather.current.temp);
+    const rawRiskLevel = categorizeThermalStress(wbgt, utci, weather.current.temp);
+    const riskLevel = normalizeThermalRisk(rawRiskLevel) ?? 'Low';
 
     const result = await generateRoutes(
       { lat: originLat, lng: originLng, label: originLabel },
       { lat: destLat, lng: destLng, label: destLabel },
-      riskLevel
+      riskLevel,
+      wbgt
     );
 
     // Departure guidance from today's REAL remaining hourly series (calculated WBGT); no canned windows.
     const nowHour = locationLocalHour(weather.current.utcOffsetSeconds);
-    const remaining = (weather.hourly || []).filter((h) => h.hour >= nowHour && h.hour >= 6 && h.hour <= 20);
+    const remaining = (weather.hourly || []).filter((h) => h.hour >= nowHour && h.hour >= 6 && h.hour <= 20 && h.wbgt !== null);
     const hourText = (h: number) => `${((h + 11) % 12) + 1}:00 ${h < 12 ? 'AM' : 'PM'}`;
     let departureAdvice: Record<string, unknown> | null = null;
     if (remaining.length > 0) {
-      const lowest = remaining.reduce((m, h) => (h.wbgt < m.wbgt ? h : m), remaining[0]);
-      const highest = remaining.reduce((m, h) => (h.wbgt > m.wbgt ? h : m), remaining[0]);
+      const lowest = remaining.reduce((m, h) => ((h.wbgt ?? 999) < (m.wbgt ?? 999) ? h : m), remaining[0]);
+      const highest = remaining.reduce((m, h) => ((h.wbgt ?? -999) > (m.wbgt ?? -999) ? h : m), remaining[0]);
       departureAdvice = {
-        bestTimeToLeave: `${hourText(lowest.hour)} (lowest calculated WBGT ${lowest.wbgt.toFixed(1)}°C for the rest of today)`,
-        peakHeatPeriod: `${hourText(highest.hour)} (highest calculated WBGT ${highest.wbgt.toFixed(1)}°C)`,
+        bestTimeToLeave: `${hourText(lowest.hour)} (lowest calculated WBGT ${lowest.wbgt !== null ? lowest.wbgt.toFixed(1) : 'N/A'}°C for the rest of today)`,
+        peakHeatPeriod: `${hourText(highest.hour)} (highest calculated WBGT ${highest.wbgt !== null ? highest.wbgt.toFixed(1) : 'N/A'}°C)`,
         routeRisk: riskLevel,
-        advice: `Current ambient heat-stress category is ${riskLevel} (calculated WBGT ${wbgt.toFixed(1)}°C). Route heat exposure is not route-specific.`,
+        advice: `Current ambient heat-stress category is ${riskLevel} (calculated WBGT ${wbgt !== null ? wbgt.toFixed(1) : 'N/A'}°C). Route heat exposure is not route-specific.`,
         hourlyThermalProjection: remaining
-          .filter((h) => h.hour % 2 === 0)
-          .map((h) => ({ time: hourText(h.hour), wbgt: Number(h.wbgt.toFixed(1)), risk: h.riskLevel })),
+          .filter((h) => h.hour % 2 === 0 && h.wbgt !== null)
+          .map((h) => ({ time: hourText(h.hour), wbgt: Number((h.wbgt as number).toFixed(1)), risk: h.riskLevel })),
       };
     }
 
@@ -2112,9 +2519,25 @@ app.get('/api/adaptive-response', async (req: Request, res: Response) => {
   const { lat, lng } = parseCoords(req);
   const { ward } = await resolveLocationOrWard(req, lat, lng);
   const weather = await fetchWeatherData(lat, lng);
-  const wbgt = calculateWBGT(weather.current.temp, weather.current.humidity, weather.current.solarIrradiance, 2.5);
-  const utci = calculateUTCI(weather.current.temp, weather.current.humidity, 2.5, weather.current.solarIrradiance);
-  const riskLevel = categorizeThermalStress(wbgt, utci);
+  const windMs =
+    typeof weather.current.windSpeed === 'number' && Number.isFinite(weather.current.windSpeed)
+      ? weather.current.windSpeed / 3.6
+      : null;
+  const wbgt = calculateWBGT(weather.current.temp, weather.current.humidity, weather.current.solarIrradiance, windMs);
+  const utci = calculateUTCI(weather.current.temp, weather.current.humidity, windMs, weather.current.solarIrradiance);
+  const rawRiskLevel = categorizeThermalStress(wbgt, utci, weather.current.temp);
+  const riskLevel = normalizeThermalRisk(rawRiskLevel);
+
+  if (!riskLevel || wbgt === null) {
+    return res.status(503).json({
+      status: 'NOT AVAILABLE',
+      available: false,
+      wardName: ward.name,
+      currentRiskLevel: null,
+      recommendations: [],
+      message: 'Required meteorological inputs were unavailable to compute adaptive heat recommendations.',
+    });
+  }
 
   const ageGroup = (req.query.ageGroup as string) || 'Adult (18-64)';
   const isOutdoorWorker = req.query.isOutdoorWorker === 'true';
@@ -2141,8 +2564,13 @@ app.get('/api/alerts', async (req: Request, res: Response) => {
   const windMs = weather.current.windSpeed / 3.6;
   const wbgt = calculateWBGT(weather.current.temp, weather.current.humidity, weather.current.solarIrradiance, windMs);
   const utci = calculateUTCI(weather.current.temp, weather.current.humidity, windMs, weather.current.solarIrradiance);
-  const riskLevel = categorizeThermalStress(wbgt, utci, weather.current.temp);
+  const rawRiskLevel = categorizeThermalStress(wbgt, utci, weather.current.temp);
+  const riskLevel = normalizeThermalRisk(rawRiskLevel);
   const ep = weather.heatwave.episode;
+
+  if (riskLevel === null) {
+    return res.json([]);
+  }
 
   const alerts = getCitizenAlerts(riskLevel, ward, weather.current.temp, {
     wbgt,
@@ -2192,6 +2620,122 @@ app.get('/api/alerts/history', async (_req: Request, res: Response) => {
   }
 });
 
+// 15d. Official IMD API v1 read-only routes (server-side proxy; never exposes credentials)
+app.get('/api/imd/status', (_req: Request, res: Response) => {
+  const status = getImdGatewayConfigStatus();
+  const liveVerifiedCount = status.availableEndpoints.filter((e) => e.gatewayStatus === 'LIVE_VERIFIED').length;
+  res.json({
+    ...status,
+    liveVerifiedEndpointCount: liveVerifiedCount,
+    totalDocumentedEndpoints: status.availableEndpoints.length,
+    attribution: 'India Meteorological Department (IMD), Ministry of Earth Sciences, Government of India',
+  });
+});
+
+app.get('/api/imd/current', dataEndpointRateLimit, async (req: Request, res: Response) => {
+  try {
+    const { lat, lng } = parseCoords(req);
+    const bypassCache = req.query.refresh === 'true';
+    const result = await resolveNearestImdObservation(lat, lng, { bypassCache });
+    res.status(mapImdHttpStatus(result.status)).json(result);
+  } catch (err: any) {
+    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+    res.status(500).json({ error: 'Failed to retrieve IMD synoptic observation.' });
+  }
+});
+
+app.get('/api/imd/forecast', dataEndpointRateLimit, async (req: Request, res: Response) => {
+  try {
+    const { lat, lng } = parseCoords(req);
+    const bypassCache = req.query.refresh === 'true';
+    const result = await resolveNearestImdCityForecast(lat, lng, { bypassCache });
+    res.status(mapImdHttpStatus(result.status)).json(result);
+  } catch (err: any) {
+    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+    res.status(500).json({ error: 'Failed to retrieve IMD city forecast.' });
+  }
+});
+
+app.get('/api/imd/nowcast', dataEndpointRateLimit, async (req: Request, res: Response) => {
+  try {
+    const districtQuery = typeof req.query.district === 'string' ? req.query.district.trim() : undefined;
+    const activeOnly = req.query.activeOnly === 'true';
+    const bypassCache = req.query.refresh === 'true';
+    const result = await getActiveImdDistrictNowcasts({ districtQuery, activeOnly, bypassCache });
+    res.status(mapImdHttpStatus(result.status)).json(result);
+  } catch {
+    res.status(500).json({ error: 'Failed to retrieve IMD district nowcasts.' });
+  }
+});
+
+// 15c. GET /api/alerts/official-sachet — Official NDMA SACHET CAP v1.2 warnings (distinct from ThermaShield calculated alerts)
+app.get('/api/alerts/official-sachet', sachetAlertsLimiter, async (req: Request, res: Response) => {
+  try {
+    const stateSlugRaw = typeof req.query.state === 'string' ? req.query.state.trim().toLowerCase() : '';
+    const heatOnly = req.query.heatOnly !== 'false';
+    const latRaw = req.query.lat;
+    const lngRaw = req.query.lng ?? req.query.lon;
+
+    let filterCoords: { lat: number; lng: number } | null = null;
+    if (latRaw !== undefined || lngRaw !== undefined) {
+      const lat = Number(latRaw);
+      const lng = Number(lngRaw);
+      if (!isValidLatLng(lat, lng)) {
+        return res.status(400).json({
+          error: 'Invalid lat/lng query parameters. Provide finite latitude (-90..90) and longitude (-180..180).',
+        });
+      }
+      filterCoords = { lat, lng };
+    }
+
+    const result = await fetchSachetAlerts({
+      stateSlug: stateSlugRaw || undefined,
+      heatOnly,
+    });
+
+    const matchedAlerts = filterCoords
+      ? matchAlertsForLocation(result.alerts, filterCoords.lat, filterCoords.lng)
+      : result.alerts;
+
+    const httpStatus =
+      result.status === 'LIVE' || result.status === 'NOT_MODIFIED_CACHED'
+        ? 200
+        : result.status === 'BLOCKED'
+        ? 502
+        : 503;
+
+    res.status(httpStatus).json({
+      source: 'NDMA SACHET CAP v1.2',
+      warningType: 'OFFICIAL_BULLETIN',
+      isOfficialWarning: true,
+      distinctFromCalculatedRisk: true,
+      status: result.status,
+      httpStatus: result.httpStatus,
+      feedUrl: result.feedUrl,
+      fromCache: result.fromCache,
+      retrievedAt: result.retrievedAt,
+      heatOnly,
+      filteredByLocation: filterCoords,
+      feedEntryCount: result.feedEntryCount,
+      alertCount: matchedAlerts.length,
+      alerts: matchedAlerts,
+      attribution: result.attribution,
+      errorMessage: result.errorMessage ?? null,
+    });
+  } catch (err: any) {
+    console.error('Error in /api/alerts/official-sachet:', err?.message || err);
+    res.status(503).json({
+      source: 'NDMA SACHET CAP v1.2',
+      warningType: 'OFFICIAL_BULLETIN',
+      isOfficialWarning: true,
+      distinctFromCalculatedRisk: true,
+      status: 'ERROR',
+      alerts: [],
+      errorMessage: 'Official SACHET alert feed lookup failed.',
+    });
+  }
+});
+
 // --- HEALTHCARE WORKSPACE API ---
 app.get('/api/healthcare/workspace/summary', async (req: Request, res: Response) => {
   try {
@@ -2221,10 +2765,34 @@ app.get('/api/healthcare/workspace/summary', async (req: Request, res: Response)
   }
 });
 
-app.get('/api/healthcare/workspace/profile', (_req: Request, res: Response) => {
+async function hasValidBearerSession(req: Request): Promise<boolean> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  if (!token) return false;
+  try {
+    const { data, error } = await serverSupabase.auth.getUser(token);
+    return !error && Boolean(data?.user);
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/healthcare/workspace/profile', async (req: Request, res: Response) => {
   try {
     const profile = getFacilityProfile();
-    res.json(profile);
+    const authed = await hasValidBearerSession(req);
+    if (authed) {
+      return res.json(profile);
+    }
+    // Redact private staff contact details for unauthenticated / Judge Preview reads
+    return res.json({
+      ...profile,
+      contactPhone: '[Protected — sign in required]',
+      contactEmail: '[Protected — sign in required]',
+      medicalSuperintendent: 'Medical Superintendent (sign in to view contact)',
+      isRedacted: true,
+    });
   } catch (err) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/healthcare/workspace/profile:', err);
@@ -2232,53 +2800,66 @@ app.get('/api/healthcare/workspace/profile', (_req: Request, res: Response) => {
   }
 });
 
-app.post('/api/healthcare/workspace/profile', (req: Request, res: Response) => {
-  try {
-    const { updates, updatedBy } = req.body || {};
-    const updated = updateFacilityProfile(updates || {}, updatedBy);
-    res.json(updated);
-  } catch (err) {
-    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-    console.error('Error in /api/healthcare/workspace/profile:', err);
-    res.status(500).json({ error: 'Failed to update facility profile' });
-  }
-});
-
-app.post('/api/healthcare/workspace/demo-toggle', (req: Request, res: Response) => {
-  try {
-    const { enableDemo } = req.body || {};
-    // Demo facility capacity data is synthetic: only allowed when explicitly enabled outside production (ALLOW_DEMO_DATA=true).
-    if (Boolean(enableDemo) && process.env.ALLOW_DEMO_DATA !== 'true') {
-      return res.status(403).json({ error: 'Demo data is disabled on this deployment. Enter real facility capacity instead.' });
+app.post(
+  '/api/healthcare/workspace/profile',
+  requireAuth,
+  requireApprovedRole(['healthcare', 'disaster_management']),
+  (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { updates } = req.body || {};
+      const updatedBy = req.user!.email;
+      const updated = updateFacilityProfile(updates || {}, updatedBy);
+      res.json(updated);
+    } catch (err) {
+      if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+      console.error('Error in /api/healthcare/workspace/profile:', err);
+      res.status(500).json({ error: 'Failed to update facility profile' });
     }
-    const updated = toggleDemoMode(Boolean(enableDemo));
-    res.json(updated);
-  } catch (err) {
-    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-    console.error('Error in /api/healthcare/workspace/demo-toggle:', err);
-    res.status(500).json({ error: 'Failed to toggle demo mode' });
   }
-});
+);
 
-app.post('/api/healthcare/workspace/readiness/checklist', (req: Request, res: Response) => {
-  try {
-    const { id, isReady } = req.body || {};
-    if (!id || typeof isReady !== 'boolean') {
-      return res.status(400).json({ error: 'Valid item id and boolean isReady required' });
+app.post(
+  '/api/healthcare/workspace/demo-toggle',
+  requireAuth,
+  requireApprovedRole(['healthcare', 'disaster_management']),
+  (_req: AuthenticatedRequest, res: Response) => {
+    return res.status(410).json({ error: 'Demo simulation mode has been removed; enter real facility data.' });
+  }
+);
+
+app.post(
+  '/api/healthcare/workspace/readiness/checklist',
+  requireAuth,
+  requireApprovedRole(['healthcare', 'disaster_management']),
+  (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { id, isReady } = req.body || {};
+      if (!id || typeof isReady !== 'boolean') {
+        return res.status(400).json({ error: 'Valid item id and boolean isReady required' });
+      }
+      const updated = toggleChecklistItem(id, isReady);
+      res.json(updated);
+    } catch (err) {
+      if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+      console.error('Error in /api/healthcare/workspace/readiness/checklist:', err);
+      res.status(500).json({ error: 'Failed to update readiness checklist' });
     }
-    const updated = toggleChecklistItem(id, isReady);
-    res.json(updated);
-  } catch (err) {
-    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-    console.error('Error in /api/healthcare/workspace/readiness/checklist:', err);
-    res.status(500).json({ error: 'Failed to update readiness checklist' });
   }
-});
+);
 
-app.get('/api/healthcare/workspace/settings', (_req: Request, res: Response) => {
+app.get('/api/healthcare/workspace/settings', async (req: Request, res: Response) => {
   try {
     const settings = getHealthcareSettings();
-    res.json(settings);
+    const authed = await hasValidBearerSession(req);
+    if (authed) {
+      return res.json(settings);
+    }
+    // Redact private alert dispatch phone number for unauthenticated / Judge Preview reads
+    return res.json({
+      ...settings,
+      alertDispatchPhone: '[Protected — sign in required]',
+      isRedacted: true,
+    });
   } catch (err) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/healthcare/workspace/settings:', err);
@@ -2286,17 +2867,22 @@ app.get('/api/healthcare/workspace/settings', (_req: Request, res: Response) => 
   }
 });
 
-app.post('/api/healthcare/workspace/settings', (req: Request, res: Response) => {
-  try {
-    const updates = req.body || {};
-    const updated = updateHealthcareSettings(updates);
-    res.json(updated);
-  } catch (err) {
-    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-    console.error('Error in /api/healthcare/workspace/settings:', err);
-    res.status(500).json({ error: 'Failed to update healthcare settings' });
+app.post(
+  '/api/healthcare/workspace/settings',
+  requireAuth,
+  requireApprovedRole(['healthcare', 'disaster_management']),
+  (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const updates = req.body || {};
+      const updated = updateHealthcareSettings(updates);
+      res.json(updated);
+    } catch (err) {
+      if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+      console.error('Error in /api/healthcare/workspace/settings:', err);
+      res.status(500).json({ error: 'Failed to update healthcare settings' });
+    }
   }
-});
+);
 
 // --- MUNICIPAL CORPORATION WORKSPACE API ---
 app.get('/api/municipal/summary', async (req: Request, res: Response) => {
@@ -2352,14 +2938,35 @@ app.get('/api/disaster/area-weather', async (req: Request, res: Response) => {
     const k = `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`;
     const w = map.get(k);
     if (!w) continue;
-    const wind = Math.max(0.6, w.windSpeed / 3.6);
+    const wind =
+      typeof w.windSpeed === 'number' && Number.isFinite(w.windSpeed)
+        ? w.windSpeed / 3.6
+        : null;
     const wbgt = calculateWBGT(w.temp, w.humidity, w.solar, wind);
     const utci = calculateUTCI(w.temp, w.humidity, wind, w.solar);
     const hi = calculateHeatIndex(w.temp, w.humidity);
-    const cat = categorizeThermalStress(wbgt, utci, w.temp);
-    const risk = cat === 'Extreme' ? 'Critical' : cat === 'High' ? 'High' : cat === 'Moderate' ? 'Developing' : 'Normal';
+    const cat = categorizeThermalStress(wbgt, utci, w.temp) as string | null;
+    const risk =
+      cat === 'Extreme'
+        ? 'Critical'
+        : cat === 'High'
+        ? 'High'
+        : cat === 'Moderate'
+        ? 'Developing'
+        : cat === 'Low'
+        ? 'Normal'
+        : 'Unavailable';
     if (w.observedAt && (!latest || w.observedAt > latest)) latest = w.observedAt;
-    out[k] = { tempC: Math.round(w.temp * 10) / 10, humidity: Math.round(w.humidity), wbgtC: Math.round(wbgt * 10) / 10, utciC: Math.round(utci * 10) / 10, heatIndexC: Math.round(hi * 10) / 10, thermalStress: cat, heatRisk: risk, observedAt: w.observedAt };
+    out[k] = {
+      tempC: Math.round(w.temp * 10) / 10,
+      humidity: Math.round(w.humidity),
+      wbgtC: wbgt === null ? null : Math.round(wbgt * 10) / 10,
+      utciC: utci === null ? null : Math.round(utci * 10) / 10,
+      heatIndexC: hi === null ? null : Math.round(hi * 10) / 10,
+      thermalStress: cat === 'UNKNOWN' ? null : cat,
+      heatRisk: risk,
+      observedAt: w.observedAt,
+    };
   }
   if (Object.keys(out).length === 0) {
     throw new DataUnavailableError('Open-Meteo', 'INVALID_RESPONSE', 'No point returned complete, valid weather data');
@@ -2386,7 +2993,7 @@ app.get('/api/disaster/summary', async (req: Request, res: Response) => {
   const windMs = c.windSpeed / 3.6;
   const wbgt = calculateWBGT(c.temp, c.humidity, c.solarIrradiance, windMs);
   const utci = calculateUTCI(c.temp, c.humidity, windMs, c.solarIrradiance);
-  const level = categorizeThermalStress(wbgt, utci, c.temp);
+  const level = categorizeThermalStress(wbgt, utci, c.temp) as string | null;
   const hwCategory = weather.heatwave.episode?.todayCategory ?? 'INDETERMINATE';
 
   // Threat level from calculated thermal stress, escalated by IMD numeric heat-wave criteria
@@ -2394,7 +3001,8 @@ app.get('/api/disaster/summary', async (req: Request, res: Response) => {
     hwCategory === 'SEVERE_HEATWAVE' || level === 'Extreme' ? 'Critical'
     : hwCategory === 'HEATWAVE' || level === 'High' ? 'Harmful + Confidence'
     : level === 'Moderate' ? 'High'
-    : 'Normal';
+    : level === 'Low' ? 'Normal'
+    : 'Unavailable';
 
   // Municipal figures come from curated ward data for the Pune reference area only; null elsewhere.
   const isPuneArea = Math.abs(lat - MUNICIPAL_REFERENCE.lat) < 0.5 && Math.abs(lng - MUNICIPAL_REFERENCE.lng) < 0.5;
@@ -2422,13 +3030,14 @@ app.get('/api/db/status', async (_req: Request, res: Response) => {
     const health = await checkSupabaseHealth();
     res.json({
       provider: 'Supabase PostgreSQL + PostGIS',
-      configured: Boolean(process.env.SUPABASE_URL),
+      configured: isSupabaseConfigured,
       authProviders: ['email', 'google'],
       ...health,
     });
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-    res.status(500).json({ error: err?.message || 'Database check failed' });
+    console.error('Error in /api/db/status:', err);
+    res.status(500).json({ error: 'Database check failed' });
   }
 });
 
@@ -2442,18 +3051,29 @@ app.get('/api/wards', async (req: Request, res: Response) => {
       const filtered = ALL_REGIONAL_WARDS.filter(
         (w) => (w.city || '').toLowerCase() === city.toLowerCase()
       );
-      if (filtered.length > 0) return res.json(filtered);
+      if (filtered.length > 0) {
+        res.setHeader('X-Data-Provenance', 'CURATED_STATIC_UNVERIFIED');
+        return res.json(filtered);
+      }
     }
     const wards = await getWards();
     if (wards && wards.length > 0) {
       const existingIds = new Set(wards.map((w: any) => w.id));
       const additional = ALL_REGIONAL_WARDS.filter((w) => !existingIds.has(w.id));
-      res.json([...wards, ...additional]);
-    } else {
-      res.json(ALL_REGIONAL_WARDS);
+      if (additional.length > 0) {
+        res.setHeader('X-Data-Provenance', 'DATABASE_PLUS_CURATED_STATIC_UNVERIFIED');
+      }
+      return res.json([...wards, ...additional]);
     }
+    res.setHeader('X-Data-Provenance', 'CURATED_STATIC_UNVERIFIED');
+    return res.json(ALL_REGIONAL_WARDS);
   } catch (err: any) {
-    res.json(ALL_REGIONAL_WARDS);
+    console.error('Error in /api/wards:', err?.message || err);
+    return res.status(503).json({
+      status: 'NOT AVAILABLE',
+      available: false,
+      error: 'Database unavailable for wards lookup',
+    });
   }
 });
 
@@ -2469,7 +3089,7 @@ app.get('/api/wards/:id', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error(`Error in /api/wards/${req.params.id}:`, err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch ward' });
+    res.status(500).json({ error: 'Failed to fetch ward' });
   }
 });
 
@@ -2482,7 +3102,7 @@ app.get('/api/wards/:id/demographics', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error(`Error in /api/wards/${req.params.id}/demographics:`, err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch ward demographics' });
+    res.status(500).json({ error: 'Failed to fetch ward demographics' });
   }
 });
 
@@ -2496,7 +3116,7 @@ app.get('/api/protection-assets', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/protection-assets:', err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch protection assets' });
+    res.status(500).json({ error: 'Failed to fetch protection assets' });
   }
 });
 
@@ -2509,7 +3129,7 @@ app.get('/api/healthcare', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/healthcare:', err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch healthcare facilities' });
+    res.status(500).json({ error: 'Failed to fetch healthcare facilities' });
   }
 });
 
@@ -2522,7 +3142,7 @@ app.get('/api/municipal/risk', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/municipal/risk:', err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch municipal risk snapshots' });
+    res.status(500).json({ error: 'Failed to fetch municipal risk snapshots' });
   }
 });
 
@@ -2540,7 +3160,7 @@ app.get('/api/weather/observations', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/weather/observations:', err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch weather observations' });
+    res.status(500).json({ error: 'Failed to fetch weather observations' });
   }
 });
 
@@ -2558,7 +3178,7 @@ app.get('/api/weather/forecasts', async (req: Request, res: Response) => {
   } catch (err: any) {
     if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
     console.error('Error in /api/weather/forecasts:', err);
-    res.status(500).json({ error: err?.message || 'Failed to fetch weather forecasts' });
+    res.status(500).json({ error: 'Failed to fetch weather forecasts' });
   }
 });
 
@@ -2573,21 +3193,34 @@ app.get('/api/municipal/actions', async (_req: Request, res: Response) => {
   }
 });
 
-app.post('/api/municipal/actions/:id/status', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const { status } = req.body;
-    const updated = await updateMunicipalActionStatus(id, status);
-    if (!updated) {
-      return res.status(404).json({ error: 'Action item not found' });
+const ALLOWED_ACTION_STATUSES = new Set(['Approved', 'In Progress', 'Completed', 'Review']);
+const ALLOWED_ALERT_SEVERITIES = new Set(['Critical', 'Harmful + Confidence', 'High', 'Developing', 'Normal']);
+
+app.post(
+  '/api/municipal/actions/:id/status',
+  requireAuth,
+  requireApprovedRole(['municipal', 'disaster_management']),
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { id } = req.params;
+      const { status } = req.body || {};
+      if (!id || typeof status !== 'string' || !ALLOWED_ACTION_STATUSES.has(status)) {
+        return res.status(400).json({
+          error: `Invalid action status. Must be one of: ${Array.from(ALLOWED_ACTION_STATUSES).join(', ')}`,
+        });
+      }
+      const updated = await updateMunicipalActionStatus(id, status as any);
+      if (!updated) {
+        return res.status(404).json({ error: 'Action item not found' });
+      }
+      res.json(updated);
+    } catch (err) {
+      if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+      console.error('Error in /api/municipal/actions/:id/status:', err);
+      res.status(500).json({ error: 'Failed to update action status' });
     }
-    res.json(updated);
-  } catch (err) {
-    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-    console.error('Error in /api/municipal/actions/:id/status:', err);
-    res.status(500).json({ error: 'Failed to update action status' });
   }
-});
+);
 
 app.get('/api/municipal/resources', (_req: Request, res: Response) => {
   try {
@@ -2611,28 +3244,41 @@ app.get('/api/municipal/alerts', async (_req: Request, res: Response) => {
   }
 });
 
-app.post('/api/municipal/alerts', async (req: Request, res: Response) => {
-  try {
-    const { what, where, when, why, action, severity } = req.body;
-    if (!what || !where) {
-      return res.status(400).json({ error: 'Missing required alert fields' });
+app.post(
+  '/api/municipal/alerts',
+  requireAuth,
+  requireApprovedRole(['municipal', 'disaster_management']),
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { what, where, when, why, action, severity } = req.body || {};
+      const cleanWhat = typeof what === 'string' ? what.trim() : '';
+      const cleanWhere = typeof where === 'string' ? where.trim() : '';
+      if (!cleanWhat || !cleanWhere || cleanWhat.length > 500 || cleanWhere.length > 300) {
+        return res.status(400).json({ error: 'Missing or invalid required alert fields (what, where)' });
+      }
+      const cleanSeverity = typeof severity === 'string' && severity.trim() ? severity.trim() : 'High';
+      if (!ALLOWED_ALERT_SEVERITIES.has(cleanSeverity)) {
+        return res.status(400).json({
+          error: `Invalid severity. Must be one of: ${Array.from(ALLOWED_ALERT_SEVERITIES).join(', ')}`,
+        });
+      }
+      const created = await addMunicipalAlert({
+        what: cleanWhat,
+        where: cleanWhere,
+        when: typeof when === 'string' && when.trim() ? when.trim().slice(0, 200) : 'Immediate',
+        why: typeof why === 'string' && why.trim() ? why.trim().slice(0, 500) : 'High heat risk and protection deficit',
+        action: typeof action === 'string' && action.trim() ? action.trim().slice(0, 500) : 'Review deployment',
+        severity: cleanSeverity as any,
+        status: 'Active',
+      });
+      res.status(201).json(created);
+    } catch (err) {
+      if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
+      console.error('Error in /api/municipal/alerts:', err);
+      res.status(500).json({ error: 'Failed to broadcast municipal alert' });
     }
-    const created = await addMunicipalAlert({
-      what,
-      where,
-      when: when || 'Immediate',
-      why: why || 'High heat risk and protection deficit',
-      action: action || 'Review deployment',
-      severity: severity || 'High',
-      status: 'Active',
-    });
-    res.status(201).json(created);
-  } catch (err) {
-    if (err instanceof DataUnavailableError) return res.status(err.code === 'INVALID_COORDINATES' ? 400 : 503).json(unavailableBody(err));
-    console.error('Error in /api/municipal/alerts:', err);
-    res.status(500).json({ error: 'Failed to broadcast municipal alert' });
   }
-});
+);
 
 // --- AUTH & USER PROFILE API ---
 // Authenticated user only: accesses own profile, cannot modify other users, cannot elevate role
@@ -2712,20 +3358,11 @@ app.post('/api/auth/onboarding', requireAuth, async (req: AuthenticatedRequest, 
 
 // --- INSTITUTIONAL APPROVAL WORKFLOW API ---
 
-// In-memory rate limiter for institutional submission anti-abuse (5 attempts per 15 minutes)
-const instSubmissionRateLimit = new Map<string, { count: number; resetAt: number }>();
-function checkInstitutionalRateLimit(key: string, maxRequests = 5, windowMs = 15 * 60 * 1000): boolean {
-  const now = Date.now();
-  const record = instSubmissionRateLimit.get(key);
-  if (!record || now > record.resetAt) {
-    instSubmissionRateLimit.set(key, { count: 1, resetAt: now + windowMs });
-    return true;
-  }
-  if (record.count >= maxRequests) {
-    return false;
-  }
-  record.count++;
-  return true;
+// Bounded in-memory rate limiter for institutional submission anti-abuse (5 attempts per 15 minutes)
+const instSubmissionRateStore = createBoundedRateStore(5000);
+const INST_RATE_WINDOW_MS = 15 * 60 * 1000;
+function checkInstitutionalRateLimit(key: string, maxRequests = 5, windowMs = INST_RATE_WINDOW_MS): boolean {
+  return instSubmissionRateStore.consume(key, maxRequests, windowMs).allowed;
 }
 
 // Publicly accessible for submission only; does NOT require an existing Supabase account.
@@ -2744,7 +3381,7 @@ const handleInstitutionalSubmission = async (req: Request, res: Response) => {
       justification,
     } = req.body;
 
-    const clientIp = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown_ip';
+    const clientIp = getClientIp(req);
     const trimmedEmail = (email || '').trim().toLowerCase();
 
     // Anti-abuse rate limiting check
@@ -2885,7 +3522,7 @@ app.get('/api/institutional/configs', requireAuth, requireApprover, async (_req:
 // ==========================================
 // SPATIAL HEATMAP API — Thermal risk grid for map visualization
 // ==========================================
-app.get('/api/weather/spatial-heatmap', async (req: Request, res: Response) => {
+app.get('/api/weather/spatial-heatmap', heatmapLimiter, async (req: Request, res: Response) => {
   try {
     const north = parseFloat(req.query.north as string);
     const south = parseFloat(req.query.south as string);
@@ -2911,7 +3548,7 @@ app.get('/api/weather/spatial-heatmap', async (req: Request, res: Response) => {
 // ==========================================
 
 // 1. Provider Health & Connectivity Probes (All 11 Providers)
-app.get('/api/data/health', async (req: Request, res: Response) => {
+app.get('/api/data/health', dataEndpointRateLimit, async (req: Request, res: Response) => {
   try {
     const { lat, lng } = parseCoords(req);
     const forceRefresh = req.query.refresh === 'true';
@@ -2925,7 +3562,7 @@ app.get('/api/data/health', async (req: Request, res: Response) => {
 });
 
 // 2. Data Validation & Provenance Ledger
-app.get('/api/data/provenance', async (req: Request, res: Response) => {
+app.get('/api/data/provenance', dataEndpointRateLimit, async (req: Request, res: Response) => {
   try {
     const { lat, lng } = parseCoords(req);
     const forceRefresh = req.query.refresh === 'true';
@@ -2939,7 +3576,7 @@ app.get('/api/data/provenance', async (req: Request, res: Response) => {
 });
 
 // 3. Multi-Horizon Early Warning Ladder (0d to 12m)
-app.get('/api/data/ladder', async (req: Request, res: Response) => {
+app.get('/api/data/ladder', dataEndpointRateLimit, async (req: Request, res: Response) => {
   try {
     const { lat, lng } = parseCoords(req);
     const locationName = (req.query.location as string) || `Location (${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E)`;
@@ -2955,7 +3592,7 @@ app.get('/api/data/ladder', async (req: Request, res: Response) => {
 });
 
 // 4. Multi-Source Fusion & Inter-Model Agreement
-app.get('/api/data/fusion', async (req: Request, res: Response) => {
+app.get('/api/data/fusion', dataEndpointRateLimit, async (req: Request, res: Response) => {
   try {
     const { lat, lng } = parseCoords(req);
     const forceRefresh = req.query.refresh === 'true';
@@ -2969,8 +3606,90 @@ app.get('/api/data/fusion', async (req: Request, res: Response) => {
   }
 });
 
+// ============================================================
+// AI HEAT ADVISOR & GROUNDED INSIGHTS API (Server-side only)
+// ============================================================
+const VALID_AI_MODELS = new Set<AiModelChoice>([
+  'auto',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash',
+  'openrouter/free',
+  'freellmapi',
+]);
+const VALID_AI_LANGS = new Set<AiLanguage>(['en', 'hi', 'mr']);
+const VALID_AI_ROLES = new Set<AiWorkspaceRole>(['citizen', 'worker', 'healthcare', 'municipal', 'disaster']);
+const VALID_AI_SURFACES = new Set<AiInsightSurface>([
+  'citizen_home',
+  'citizen_risk',
+  'worker_shift',
+  'healthcare_forecast',
+  'municipal_action',
+  'disaster_sitrep',
+]);
+
+app.get('/api/ai/status', (_req: Request, res: Response) => {
+  try {
+    res.json(getAiConfigStatus());
+  } catch (err) {
+    console.error('Error in GET /api/ai/status:', err);
+    res.status(500).json({ error: 'Failed to read AI status' });
+  }
+});
+
+app.post('/api/ai/chat', aiChatLimiter, async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    if (!message || message.length > 1000) {
+      return res.status(400).json({ error: 'Message is required and must be between 1 and 1000 characters.' });
+    }
+    const role: AiWorkspaceRole = VALID_AI_ROLES.has(body.role) ? body.role : 'citizen';
+    const language: AiLanguage = VALID_AI_LANGS.has(body.language) ? body.language : 'en';
+    const requestedModel: AiModelChoice = VALID_AI_MODELS.has(body.modelChoice) ? body.modelChoice : 'auto';
+    const history = Array.isArray(body.history) ? body.history.slice(-10) : [];
+    const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) && body.lat >= -90 && body.lat <= 90 ? body.lat : null;
+    const lng = typeof body.lng === 'number' && Number.isFinite(body.lng) && body.lng >= -180 && body.lng <= 180 ? body.lng : null;
+    const locationName = typeof body.locationName === 'string' ? body.locationName.slice(0, 140) : undefined;
+
+    const context = await buildGroundedHeatContext({ lat, lng, locationName, role });
+    const response = await runAiChat({ message, history, context, requestedModel, language });
+    // Strip verbose internal attempt details before returning to browser clients
+    const { attempts: _attempts, ...publicPayload } = response;
+    res.json(publicPayload);
+  } catch (err) {
+    console.error('Error in POST /api/ai/chat:', err);
+    res.status(500).json({ error: 'Failed to process AI chat request' });
+  }
+});
+
+app.post('/api/ai/insights', aiInsightsLimiter, async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const surface: AiInsightSurface = VALID_AI_SURFACES.has(body.surface) ? body.surface : 'citizen_home';
+    const role: AiWorkspaceRole = VALID_AI_ROLES.has(body.role) ? body.role : 'citizen';
+    const language: AiLanguage = VALID_AI_LANGS.has(body.language) ? body.language : 'en';
+    const requestedModel: AiModelChoice = VALID_AI_MODELS.has(body.modelChoice) ? body.modelChoice : 'auto';
+    const lat = typeof body.lat === 'number' && Number.isFinite(body.lat) && body.lat >= -90 && body.lat <= 90 ? body.lat : null;
+    const lng = typeof body.lng === 'number' && Number.isFinite(body.lng) && body.lng >= -180 && body.lng <= 180 ? body.lng : null;
+    const locationName = typeof body.locationName === 'string' ? body.locationName.slice(0, 140) : undefined;
+
+    const context = await buildGroundedHeatContext({ lat, lng, locationName, role });
+    const response = await runAiInsight({ surface, context, requestedModel, language });
+    res.json(response);
+  } catch (err) {
+    console.error('Error in POST /api/ai/insights:', err);
+    res.status(500).json({ error: 'Failed to generate AI insight' });
+  }
+});
+
 // Mount Vite or static build
 async function startServer() {
+  // Ensure unknown /api/* routes always return JSON 404 instead of falling through to SPA index.html
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API route not found' });
+  });
+
   const distPath = path.join(__dirname, 'dist');
   const distExists = fs.existsSync(path.join(distPath, 'index.html'));
   const isProduction = process.env.NODE_ENV === 'production' || (distExists && process.env.NODE_ENV !== 'development');

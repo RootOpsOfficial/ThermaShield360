@@ -86,15 +86,16 @@ export const NearbyHealthcarePage: React.FC = () => {
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/healthcare/nearby?lat=${lat}&lon=${lon}&radius=${radius}`);
+      const res = await fetch(`/api/healthcare/nearby?lat=${lat}&lng=${lon}&radius=${radius}`);
       if (!res.ok) {
         throw new Error(`Server returned HTTP ${res.status}`);
       }
       const data: HealthcareFacility[] = await res.json();
-      setFacilities(data);
+      setFacilities(Array.isArray(data) ? data : []);
     } catch (err: any) {
       console.error('Failed to load healthcare facilities:', err);
-      setError('Unable to fetch live OpenStreetMap healthcare data. Using cached medical directory.');
+      setFacilities([]);
+      setError('Unable to load live healthcare facilities. Please retry.');
     } finally {
       setIsLoading(false);
     }
@@ -1037,7 +1038,7 @@ export const NearbyHealthcarePage: React.FC = () => {
               </div>
 
               {/* Website */}
-              {selectedFacility.website && (
+              {selectedFacility.website && /^https?:\/\//i.test(selectedFacility.website.trim()) && (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between">
                   <div>
                     <span className="font-extrabold text-slate-400 text-[10px] uppercase block">Website</span>
@@ -1046,9 +1047,9 @@ export const NearbyHealthcarePage: React.FC = () => {
                     </span>
                   </div>
                   <a
-                    href={selectedFacility.website}
+                    href={selectedFacility.website.trim()}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="p-1.5 rounded-lg bg-slate-100 text-slate-600 hover:text-slate-900"
                   >
                     <ExternalLink className="w-4 h-4" />

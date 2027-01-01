@@ -1,16 +1,19 @@
 /**
  * Google Places API (New) Service for ThermaShield 360
- * Searches real points of interest for:
- * - Cooling Centres / Indoor AC shelters
- * - Drinking Water / Hydration stations
- * - Shaded Parks / Tree Canopies
- * - Emergency Healthcare & Heatstroke Stabilization Centers
+ * Searches real points of interest near a coordinate.
+ *
+ * Google Places does NOT verify potable water access, AC availability, canopy cooling,
+ * or hospital bed capacity. Those claims must never be fabricated; when the API key is
+ * missing or the request fails, this service throws DataUnavailableError.
  */
+import { DataUnavailableError } from './dataStatus.js';
+import { calculateDistanceKm } from './geoData.js';
+import { recordGoogleApiTelemetry } from '../services/data/google/googleMapsClient.js';
 
 export interface RealProtectionPoint {
   id: string;
   name: string;
-  category: 'COOLING_CENTER' | 'WATER_POINT' | 'SHADE_CANOPY' | 'HEALTHCARE';
+  category: 'COOLING_CENTER' | 'WATER_POINT' | 'SHADE_CANOPY' | 'HEALTHCARE' | 'UNVERIFIED_GENERAL_PLACE';
   lat: number;
   lng: number;
   distanceMeters: number;
@@ -25,27 +28,31 @@ export interface RealProtectionPoint {
 
 const cache = new Map<string, { timestamp: number; data: RealProtectionPoint[] }>();
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 mins cache
+const MAX_CACHE_ENTRIES = 200;
+
+function setCachedPlaces(key: string, data: RealProtectionPoint[]): void {
+  const now = Date.now();
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    for (const [k, v] of cache) {
+      if (now - v.timestamp >= CACHE_TTL_MS) {
+        cache.delete(k);
+      }
+    }
+    if (cache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, { timestamp: now, data });
+}
 
 function getApiKey(): string {
   return (
     process.env.GOOGLE_MAPS_API_KEY ||
+    process.env.GOOGLE_PLACES_API_KEY ||
     process.env.VITE_GOOGLE_MAPS_API_KEY ||
     ''
   );
-}
-
-function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371; // Earth's radius in km
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
 }
 
 export async function fetchNearbyProtectionPlaces(
@@ -53,13 +60,26 @@ export async function fetchNearbyProtectionPlaces(
   lng: number,
   radiusMeters = 3000
 ): Promise<RealProtectionPoint[]> {
-  const cacheKey = `places_${lat.toFixed(3)}_${lng.toFixed(3)}_${radiusMeters}`;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    throw new DataUnavailableError('Google Places API', 'INVALID_COORDINATES', 'Invalid latitude/longitude coordinates');
+  }
+
+  const clampedRadius = Math.min(50000, Math.max(100, Math.round(radiusMeters)));
+  const cacheKey = `places_${lat.toFixed(3)}_${lng.toFixed(3)}_${clampedRadius}`;
   const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
     return cached.data;
   }
 
   const key = getApiKey();
+  if (!key || !key.trim()) {
+    throw new DataUnavailableError(
+      'Google Places API',
+      'NOT_AVAILABLE',
+      'GOOGLE_MAPS_API_KEY is not configured on the server'
+    );
+  }
+
   const url = 'https://places.googleapis.com/v1/places:searchNearby';
 
   const includedTypes = [
@@ -73,8 +93,6 @@ export async function fetchNearbyProtectionPlaces(
     'transit_station',
     'subway_station',
     'train_station',
-    'cafe',
-    'convenience_store',
   ];
 
   try {
@@ -92,10 +110,11 @@ export async function fetchNearbyProtectionPlaces(
       body: JSON.stringify({
         includedTypes,
         maxResultCount: 20,
+        languageCode: 'en-IN',
         locationRestriction: {
           circle: {
             center: { latitude: lat, longitude: lng },
-            radius: radiusMeters,
+            radius: clampedRadius,
           },
         },
       }),
@@ -105,154 +124,97 @@ export async function fetchNearbyProtectionPlaces(
 
     if (!res.ok) {
       const errText = await res.text();
+      recordGoogleApiTelemetry('places', false, res.status, `HTTP ${res.status}`);
       console.warn(`[Places API] Nearby search error HTTP ${res.status}:`, errText);
-      throw new Error(`Places API searchNearby error: ${res.status}`);
+      throw new DataUnavailableError(
+        'Google Places API',
+        res.status === 429 ? 'RATE_LIMITED' : 'FAILED',
+        `Places API searchNearby returned HTTP ${res.status}`
+      );
     }
 
     const data = await res.json();
-    const rawPlaces = data.places || [];
+    recordGoogleApiTelemetry('places', true, res.status);
+    const rawPlaces: any[] = Array.isArray(data.places) ? data.places : [];
 
-    const mapped: RealProtectionPoint[] = rawPlaces.map((p: any) => {
-      const pLat = p.location?.latitude ?? lat;
-      const pLng = p.location?.longitude ?? lng;
-      const distKm = calculateDistanceKm(lat, lng, pLat, pLng);
-      const distM = Math.round(distKm * 1000);
-      const walkMin = Math.max(1, Math.round(distM / 75)); // ~4.5 km/h walking speed
+    const mapped: RealProtectionPoint[] = rawPlaces
+      .filter(
+        (p) =>
+          typeof p.location?.latitude === 'number' &&
+          Number.isFinite(p.location.latitude) &&
+          typeof p.location?.longitude === 'number' &&
+          Number.isFinite(p.location.longitude)
+      )
+      .map((p: any) => {
+        const pLat = p.location.latitude;
+        const pLng = p.location.longitude;
+        const distKm = calculateDistanceKm(lat, lng, pLat, pLng);
+        const distM = Math.round(distKm * 1000);
+        const walkMin = Math.max(1, Math.round(distM / 75)); // ~4.5 km/h walking speed estimate
 
-      const types: string[] = p.types || [];
-      const name = p.displayName?.text || 'Civic Point';
-      const address = p.formattedAddress || 'Nearby vicinity';
-      const rating = p.rating;
-      const openNow = p.currentOpeningHours?.openNow;
+        const types: string[] = p.types || [];
+        const name = p.displayName?.text || 'Civic Point';
+        const address = p.formattedAddress || 'Address not provided';
+        const rating = p.rating;
+        const openNow = p.currentOpeningHours?.openNow;
 
-      let category: RealProtectionPoint['category'] = 'WATER_POINT';
-      let typeBadge = 'Hydration';
-      let protectiveFeature = 'Potable water access & cool fluids';
-      let coolingScore = 50;
+        let category: RealProtectionPoint['category'] = 'UNVERIFIED_GENERAL_PLACE';
+        let typeBadge = 'General Place (Unverified)';
+        let protectiveFeature = 'Public venue — drinking water and cooling availability not verified';
 
-      if (types.some((t) => ['hospital', 'pharmacy', 'doctor', 'medical_lab'].includes(t))) {
-        category = 'HEALTHCARE';
-        typeBadge = types.includes('hospital') ? 'Hospital & Emergency Care' : 'Pharmacy & Medical Aid';
-        protectiveFeature = 'Heat exhaustion stabilization, IV hydration fluids & ORS';
-        coolingScore = 95;
-      } else if (
-        types.some((t) =>
-          [
-            'shopping_mall',
-            'library',
-            'community_center',
-            'transit_station',
-            'subway_station',
-            'train_station',
-          ].includes(t)
-        )
-      ) {
-        category = 'COOLING_CENTER';
-        typeBadge = types.includes('shopping_mall')
-          ? 'Air-Conditioned Mall Shelter'
-          : types.includes('library')
-          ? 'Public Cool Library'
-          : 'Air-Conditioned Transit Concourse';
-        protectiveFeature = 'High-capacity indoor AC cooling zone & public rest seating';
-        coolingScore = 90;
-      } else if (types.some((t) => ['park', 'garden', 'campground'].includes(t))) {
-        category = 'SHADE_CANOPY';
-        typeBadge = 'Urban Tree Canopy & Park';
-        protectiveFeature = 'Dense tree canopy shade, 2.5°C localized microclimate cooling';
-        coolingScore = 75;
-      } else {
-        category = 'WATER_POINT';
-        typeBadge = 'Hydration Point';
-        protectiveFeature = 'Chilled drinking water & electrolyte refreshments';
-        coolingScore = 60;
-      }
+        if (types.some((t) => ['hospital', 'pharmacy', 'doctor', 'medical_lab'].includes(t))) {
+          category = 'HEALTHCARE';
+          typeBadge = types.includes('hospital') ? 'Hospital (Google Places)' : 'Pharmacy / Medical Aid';
+          protectiveFeature = types.includes('hospital')
+            ? 'Hospital listed on Google Places (bed/ER capacity not live-verified)'
+            : 'Pharmacy listed on Google Places (ORS/IV stock not verified)';
+        } else if (types.some((t) => ['shopping_mall', 'library', 'community_center'].includes(t))) {
+          category = 'COOLING_CENTER';
+          typeBadge = types.includes('shopping_mall')
+            ? 'Shopping Mall (Indoor Shelter)'
+            : types.includes('library')
+            ? 'Public Library'
+            : 'Community Center';
+          protectiveFeature = 'Public indoor venue (air-conditioning and seating availability not live-verified)';
+        } else if (types.some((t) => ['transit_station', 'subway_station', 'train_station'].includes(t))) {
+          category = 'UNVERIFIED_GENERAL_PLACE';
+          typeBadge = 'Transit Station (AC Unverified)';
+          protectiveFeature = 'Transit concourse; indoor air-conditioning and seating not verified';
+        } else if (types.some((t) => ['park', 'garden', 'campground'].includes(t))) {
+          category = 'SHADE_CANOPY';
+          typeBadge = 'Public Park / Green Space';
+          protectiveFeature = 'Mapped park / green space (tree canopy density and cooling effect not measured)';
+        }
 
-      return {
-        id: p.id || `point_${pLat}_${pLng}`,
-        name,
-        category,
-        lat: pLat,
-        lng: pLng,
-        distanceMeters: distM,
-        walkingTimeMinutes: walkMin,
-        address,
-        rating,
-        openNow,
-        typeBadge,
-        protectiveFeature,
-        coolingCapacityWattsOrScore: coolingScore,
-      };
-    });
+        return {
+          id: p.id || `point_${pLat}_${pLng}`,
+          name,
+          category,
+          lat: pLat,
+          lng: pLng,
+          distanceMeters: distM,
+          walkingTimeMinutes: walkMin,
+          address,
+          rating,
+          openNow,
+          typeBadge,
+          protectiveFeature,
+          coolingCapacityWattsOrScore: undefined,
+        };
+      });
 
     // Sort by distance from user
     mapped.sort((a, b) => a.distanceMeters - b.distanceMeters);
 
-    cache.set(cacheKey, { timestamp: Date.now(), data: mapped });
+    setCachedPlaces(cacheKey, mapped);
     return mapped;
-  } catch (err) {
-    console.warn('[Places API] Failed to fetch real places, returning generated local protection centers:', err);
-    // If rate limit or offline, return localized synthetic offsets from user coords
-    return [
-      {
-        id: `cp_1_${lat.toFixed(4)}`,
-        name: 'Community Climate Resilience Center',
-        category: 'COOLING_CENTER',
-        lat: lat + 0.0032,
-        lng: lng + 0.0028,
-        distanceMeters: 480,
-        walkingTimeMinutes: 6,
-        address: 'Civic Resilience Building',
-        rating: 4.6,
-        openNow: true,
-        typeBadge: 'Municipal Air-Conditioned Shelter',
-        protectiveFeature: 'High-volume AC, mist fans, hydration salts & seating',
-        coolingCapacityWattsOrScore: 92,
-      },
-      {
-        id: `wp_1_${lat.toFixed(4)}`,
-        name: 'Public Potable Water Hydration Kiosk',
-        category: 'WATER_POINT',
-        lat: lat - 0.0025,
-        lng: lng + 0.0019,
-        distanceMeters: 360,
-        walkingTimeMinutes: 5,
-        address: 'Transit Junction Main Road',
-        rating: 4.4,
-        openNow: true,
-        typeBadge: 'Cold Drinking Water Station',
-        protectiveFeature: 'Chilled RO drinking water dispenser & shaded awning',
-        coolingCapacityWattsOrScore: 65,
-      },
-      {
-        id: `sp_1_${lat.toFixed(4)}`,
-        name: 'Municipal Shaded Green Corridor & Park',
-        category: 'SHADE_CANOPY',
-        lat: lat + 0.0041,
-        lng: lng - 0.0035,
-        distanceMeters: 620,
-        walkingTimeMinutes: 8,
-        address: 'Park Avenue Green Belt',
-        rating: 4.8,
-        openNow: true,
-        typeBadge: 'Dense Tree Canopy Buffer',
-        protectiveFeature: 'Continuous neem/banyan tree cover, reduces ambient radiant heat by 2.2°C',
-        coolingCapacityWattsOrScore: 80,
-      },
-      {
-        id: `hc_1_${lat.toFixed(4)}`,
-        name: 'Urban Primary Health Centre (UPHC)',
-        category: 'HEALTHCARE',
-        lat: lat - 0.0048,
-        lng: lng - 0.0021,
-        distanceMeters: 710,
-        walkingTimeMinutes: 10,
-        address: 'Government Health Complex',
-        rating: 4.3,
-        openNow: true,
-        typeBadge: 'Heatstroke Emergency Unit',
-        protectiveFeature: 'Emergency saline infusions, cold packs & thermal stabilization',
-        coolingCapacityWattsOrScore: 98,
-      },
-    ];
+  } catch (err: any) {
+    if (err instanceof DataUnavailableError) throw err;
+    console.warn('[Places API] Failed to fetch real places:', err);
+    throw new DataUnavailableError(
+      'Google Places API',
+      err?.name === 'AbortError' ? 'TIMEOUT' : 'FAILED',
+      'Google Places request failed; no synthetic fallback places generated'
+    );
   }
 }
