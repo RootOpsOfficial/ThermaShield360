@@ -61,6 +61,6 @@ export function useGoogleMapsStatus(): {
     hasKey,
     failed,
     canUseGoogle,
-    defaultEngine: canUseGoogle ? 'google' : 'osm',
+    defaultEngine: 'osm',
   };
 }

@@ -31,6 +31,21 @@ export const MapEngineToggle: React.FC<MapEngineToggleProps> = ({
     >
       <button
         type="button"
+        onClick={() => onChange('osm')}
+        title="Switch to free OpenStreetMap (Leaflet — default)"
+        className={`inline-flex items-center gap-1 rounded-lg font-bold transition-all cursor-pointer ${
+          compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px]'
+        } ${
+          value === 'osm' || !googleAvailable
+            ? 'bg-slate-900 text-white shadow-xs'
+            : 'text-slate-600 hover:text-slate-900'
+        }`}
+      >
+        <MapIcon className="w-3 h-3 shrink-0" />
+        <span>OpenStreetMap</span>
+      </button>
+      <button
+        type="button"
         onClick={() => onChange('google')}
         title={effectiveGoogleTitle}
         className={`inline-flex items-center gap-1 rounded-lg font-bold transition-all cursor-pointer ${
@@ -45,21 +60,6 @@ export const MapEngineToggle: React.FC<MapEngineToggleProps> = ({
       >
         <Globe2 className="w-3 h-3 shrink-0" />
         <span>Google Maps</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => onChange('osm')}
-        title="Switch to free OpenStreetMap (Leaflet)"
-        className={`inline-flex items-center gap-1 rounded-lg font-bold transition-all cursor-pointer ${
-          compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px]'
-        } ${
-          value === 'osm' || !googleAvailable
-            ? 'bg-slate-900 text-white shadow-xs'
-            : 'text-slate-600 hover:text-slate-900'
-        }`}
-      >
-        <MapIcon className="w-3 h-3 shrink-0" />
-        <span>OpenStreetMap</span>
       </button>
     </div>
   );
