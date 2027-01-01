@@ -83,7 +83,7 @@ export const SafeRoutePage: React.FC = () => {
   const [destSearchResults, setDestSearchResults] = useState<any[]>([]);
   const [isSearchingDest, setIsSearchingDest] = useState<boolean>(false);
   const { canUseGoogle, failed: googleMapsFailed } = useGoogleMapsStatus();
-  const [mapEngine, setMapEngine] = useState<'google' | 'leaflet'>(canUseGoogle ? 'google' : 'leaflet');
+  const [mapEngine, setMapEngine] = useState<'google' | 'leaflet'>('leaflet');
   const [mapEngineHint, setMapEngineHint] = useState<string | null>(null);
   const [focusPoint, setFocusPoint] = useState<{ lat: number; lng: number; zoom?: number; key: string } | null>(null);
 

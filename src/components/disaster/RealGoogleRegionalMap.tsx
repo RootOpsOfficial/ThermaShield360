@@ -157,7 +157,7 @@ export const RealGoogleRegionalMap: React.FC<RealGoogleRegionalMapProps> = ({
   };
 
   const { failed: googleFailed, canUseGoogle } = useGoogleMapsStatus();
-  const [engine, setEngine] = useState<MapEngineChoice>(canUseGoogle ? 'google' : 'osm');
+  const [engine, setEngine] = useState<MapEngineChoice>('osm');
   const [engineHint, setEngineHint] = useState<string | null>(null);
 
   useEffect(() => {

@@ -258,7 +258,7 @@ export const GoogleThermalGisMap: React.FC<GoogleThermalGisMapProps> = (props) =
                 ? 'OpenStreetMap active · switch to Google Maps anytime'
                 : failed
                 ? 'Auto-fallback to OpenStreetMap (Google Maps error)'
-                : 'OpenStreetMap active (add VITE_GOOGLE_MAPS_API_KEY to prioritize Google Maps)'}
+                : 'OpenStreetMap active (optional Google Maps toggle)'}
             </span>
           </div>
         )}
